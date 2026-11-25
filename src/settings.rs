@@ -21,6 +21,7 @@ pub struct Settings {
     pub keys: KeysCfg,
     pub particles: ParticlesCfg,
     pub ripples: RipplesCfg,
+    pub smoke: SmokeCfg,
     pub background: BackgroundCfg,
     pub bloom: BloomCfg,
     pub post: PostCfg,
@@ -211,6 +212,11 @@ pub struct NotesCfg {
     pub outline: f32,
     /// Outline brightness multiplier.
     pub outline_brightness: f32,
+    /// "solid", "neon" (white-hot core), "glass" (see-through with bright edges), "gem" (beveled, sparkling),
+    /// "hollow" (outline only; width from `outline`, min 1.6 px).
+    pub style: String,
+    /// Strength of the style's highlight (neon core, glass shine, gem sparkle), 0..2.
+    pub style_amount: f32,
 }
 impl Default for NotesCfg {
     fn default() -> Self {
@@ -229,6 +235,8 @@ impl Default for NotesCfg {
             gradient: 0.25,
             outline: 0.0,
             outline_brightness: 1.8,
+            style: "solid".into(),
+            style_amount: 1.0,
         }
     }
 }
@@ -307,6 +315,16 @@ pub struct KeysCfg {
     pub shadows: bool,
     /// Pressed keys glow softly into the bloom.
     pub key_glow: f32,
+    /// Colored light pooling along the keyboard edge, like an LED strip.
+    pub led_strip: bool,
+    pub led_intensity: f32,
+    /// How far each key's light spreads along the strip, in key widths.
+    pub led_spread: f32,
+    /// Wide glow rising from the hit line, brighter while you play.
+    pub horizon_glow: f32,
+    pub horizon_color: String,
+    /// Light from each pressed key spilling down into the keys around it.
+    pub light_spill: f32,
 }
 impl Default for KeysCfg {
     fn default() -> Self {
@@ -329,6 +347,12 @@ impl Default for KeysCfg {
             felt_color: "#5c0f1a".into(),
             shadows: true,
             key_glow: 0.6,
+            led_strip: true,
+            led_intensity: 1.0,
+            led_spread: 5.0,
+            horizon_glow: 0.0,
+            horizon_color: "#ff7a3a".into(),
+            light_spill: 0.0,
         }
     }
 }
@@ -355,6 +379,14 @@ pub struct ParticlesCfg {
     /// Blend toward white at birth, 0..1.
     pub white_core: f32,
     pub max: usize,
+    /// "dots" (soft glowing points), "sparks" (streaks that stretch with speed), "embers" (flickering, drifting).
+    pub style: String,
+    /// "note" (note color), "fire" (white to orange to red), "white".
+    pub color_mode: String,
+    /// Streak length per unit of speed (sparks style).
+    pub stretch: f32,
+    /// Random twinkle (0 = steady, 1 = sparkly).
+    pub twinkle: f32,
 }
 impl Default for ParticlesCfg {
     fn default() -> Self {
@@ -374,6 +406,10 @@ impl Default for ParticlesCfg {
             brightness: 1.8,
             white_core: 0.4,
             max: 40000,
+            style: "dots".into(),
+            color_mode: "note".into(),
+            stretch: 0.045,
+            twinkle: 0.0,
         }
     }
 }
@@ -393,6 +429,47 @@ impl Default for RipplesCfg {
     }
 }
 
+/// GPU fluid simulation: colored smoke that rises from pressed keys and swirls.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SmokeCfg {
+    pub enabled: bool,
+    /// Brightness of the smoke.
+    pub intensity: f32,
+    /// How much smoke each key puts out.
+    pub amount: f32,
+    /// How fast it rises (px/s).
+    pub speed: f32,
+    /// Puff size, in key widths.
+    pub size: f32,
+    /// How long smoke lingers (s).
+    pub linger: f32,
+    /// Swirliness (vorticity).
+    pub swirl: f32,
+    /// Extra puff on each note-on, scaled by velocity.
+    pub burst: f32,
+    /// Simulation detail: 1 = quarter resolution (default), 2 = half (sharper, more GPU).
+    pub quality: u32,
+    /// Rising notes stir the smoke as they pass.
+    pub notes_stir: bool,
+}
+impl Default for SmokeCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            intensity: 0.9,
+            amount: 1.0,
+            speed: 420.0,
+            size: 1.6,
+            linger: 2.2,
+            swirl: 18.0,
+            burst: 1.0,
+            quality: 1,
+            notes_stir: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct BackgroundCfg {
@@ -405,6 +482,17 @@ pub struct BackgroundCfg {
     pub image: String,
     /// Picture brightness, 0..1.
     pub image_brightness: f32,
+    /// "gradient", "nebula" (drifting colored clouds), "aurora" (moving light curtains).
+    pub style: String,
+    /// Accent color for nebula/aurora.
+    pub accent: String,
+    pub accent2: String,
+    /// Brightness of the nebula/aurora.
+    pub intensity: f32,
+    /// How fast it drifts.
+    pub motion: f32,
+    /// How much it brightens while you play, 0..2.
+    pub react: f32,
 }
 impl Default for BackgroundCfg {
     fn default() -> Self {
@@ -416,6 +504,12 @@ impl Default for BackgroundCfg {
             star_twinkle: 1.0,
             image: String::new(),
             image_brightness: 0.45,
+            style: "gradient".into(),
+            accent: "#3a1c8c".into(),
+            accent2: "#0c6f8f".into(),
+            intensity: 0.5,
+            motion: 1.0,
+            react: 0.6,
         }
     }
 }
@@ -427,12 +521,14 @@ pub struct BloomCfg {
     pub threshold: f32,
     pub soft_knee: f32,
     pub intensity: f32,
-    /// Blur passes (1-8). More = wider glow.
+    /// Glow size (1-8). Each step doubles how far the glow reaches.
     pub radius: u32,
+    /// How much the wide glow contributes vs the tight one, 0..1.
+    pub scatter: f32,
 }
 impl Default for BloomCfg {
     fn default() -> Self {
-        Self { enabled: true, threshold: 0.85, soft_knee: 0.5, intensity: 0.9, radius: 4 }
+        Self { enabled: true, threshold: 0.85, soft_knee: 0.5, intensity: 0.9, radius: 6, scatter: 0.65 }
     }
 }
 
@@ -443,10 +539,29 @@ pub struct PostCfg {
     pub tonemap: String,
     pub exposure: f32,
     pub vignette: f32,
+    /// Horizontal lens streaks from bright lights (anamorphic flare), 0..2.
+    pub streaks: f32,
+    pub streak_tint: String,
+    /// Color fringing toward the screen edges, 0..1.
+    pub chromatic: f32,
+    /// Film grain, 0..1.
+    pub grain: f32,
+    pub saturation: f32,
+    pub contrast: f32,
 }
 impl Default for PostCfg {
     fn default() -> Self {
-        Self { tonemap: "aces".into(), exposure: 1.0, vignette: 0.35 }
+        Self {
+            tonemap: "aces".into(),
+            exposure: 1.0,
+            vignette: 0.35,
+            streaks: 0.0,
+            streak_tint: "#8fb4ff".into(),
+            chromatic: 0.0,
+            grain: 0.0,
+            saturation: 1.0,
+            contrast: 1.0,
+        }
     }
 }
 
@@ -489,6 +604,10 @@ pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("4-ripples.toml", include_str!("../presets/4-ripples.toml")),
     ("5-rainbow-galaxy.toml", include_str!("../presets/5-rainbow-galaxy.toml")),
     ("6-minimal.toml", include_str!("../presets/6-minimal.toml")),
+    ("7-cinematic-smoke.toml", include_str!("../presets/7-cinematic-smoke.toml")),
+    ("8-aurora-glass.toml", include_str!("../presets/8-aurora-glass.toml")),
+    ("9-fire.toml", include_str!("../presets/9-fire.toml")),
+    ("10-gem-galaxy.toml", include_str!("../presets/10-gem-galaxy.toml")),
 ];
 
 pub struct SettingsManager {
@@ -515,10 +634,12 @@ impl SettingsManager {
         if !config_path.exists() {
             let _ = std::fs::write(&config_path, DEFAULT_CONFIG);
         }
-        if !presets_dir.exists() {
-            let _ = std::fs::create_dir_all(&presets_dir);
-            for (name, body) in DEFAULT_PRESETS {
-                let _ = std::fs::write(presets_dir.join(name), body);
+        // Install any built-in preset that isn't there yet (new versions add presets).
+        let _ = std::fs::create_dir_all(&presets_dir);
+        for (name, body) in DEFAULT_PRESETS {
+            let f = presets_dir.join(name);
+            if !f.exists() {
+                let _ = std::fs::write(f, body);
             }
         }
         let mut m = Self {
@@ -542,7 +663,12 @@ impl SettingsManager {
                     .collect()
             })
             .unwrap_or_default();
-        files.sort();
+        // natural order: 2-x before 10-x
+        files.sort_by_key(|p| {
+            let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let num: String = stem.chars().take_while(|c| c.is_ascii_digit()).collect();
+            (num.parse::<u32>().unwrap_or(u32::MAX), stem.to_lowercase())
+        });
         self.preset_files = files;
     }
 

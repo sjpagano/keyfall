@@ -23,15 +23,19 @@ message arriving to the frame being handed to the GPU, which is typically well u
 Everything is adjustable live from the menu, and changes save automatically:
 
 - **Presets**: one-click looks; save your own.
-- **Notes**: speed, fade, sustain-pedal growth, roundness, gap, outline, brightness, glow, hit flash,
-  rim light, gradient.
+- **Notes**: look (solid glow, neon tube with a white-hot core, glass, gem, hollow outline), speed,
+  fade, sustain-pedal growth, roundness, gap, outline, brightness, glow, hit flash, rim light, gradient.
 - **Colors**: per hand (with split point), single, velocity, rainbow, by note name, circle of fifths,
   per MIDI channel; saturation/hue; soft-note dimming.
 - **Keyboard**: position, height, key range (88/76/61/49), key colors, key lighting, press depth,
-  hit line, flares, light beams.
-- **Effects**: particles (burst, stream, speed, spread, gravity, drag, turbulence, lifetime, size,
-  glow), ripples, bloom, tone mapping, exposure, vignette.
-- **Background**: gradient, your own picture, starfield, octave guide lines.
+  hit line, LED strip, horizon glow, light spilling into the keys, flares, light beams.
+- **Effects**: smoke (a GPU fluid simulation: colored smoke rises from the keys, swirls, and is
+  stirred by rising notes), particles (dots, sparks that streak with speed, flickering embers; note,
+  fire or white colors; twinkle, burst, stream, speed, spread, gravity, drag, turbulence, lifetime,
+  size), ripples, multi-scale bloom, lens streaks, chromatic aberration, film grain, saturation,
+  contrast, tone mapping, exposure, vignette.
+- **Background**: animated nebula or aurora that brightens while you play, gradient, your own
+  picture, starfield, octave guide lines.
 - **Sound**: SoundFont switcher (Browse, or drop an .sf2 on the window), volume, boost, limiter,
   bass/treble, reverb (decay, wet, dry, pre-delay, low cut, damping, width), polyphony.
 - **Devices**: MIDI input, MIDI output for playback, audio output, audio buffer size.
@@ -43,7 +47,7 @@ Everything is adjustable live from the menu, and changes save automatically:
 | Key | Action |
 | --- | --- |
 | Tab or F1 | Open/close settings |
-| 1-9 | Load preset from `presets/` (sorted by name) |
+| 1-9 | Load preset from `presets/` (in number order) |
 | 0 | Back to plain `config.toml` |
 | Ctrl+S | Save current look as a new preset |
 | C | Cycle color scheme (hands, single, velocity, rainbow, chromatic, fifths, channel) |
@@ -99,8 +103,13 @@ tails and the spectrum matched. Settings > Sound > "Reset sound to SeeMusic matc
 - **Immediate present + 1 frame in flight** by default: no vsync queue. It renders at hundreds or
   thousands of FPS, so a frame with your note is on screen within about one monitor refresh.
   Set `max_fps` (e.g. 360) if you'd rather spare the GPU.
-- Everything is drawn by one instanced shader plus a half-resolution bloom, which is light even on
-  laptop GPUs.
+- Everything is drawn by one instanced shader, a mip-chain bloom and (if on) a quarter-resolution
+  smoke simulation. All effects run on the GPU; the CPU only uploads a few hundred small structs per
+  frame, so turning effects on doesn't delay when your note is read. On a weak GPU, set smoke detail
+  to Fast and lower bloom Size if the FPS counter drops below your monitor's refresh rate.
+
+Presets 7 to 10 (Cinematic smoke, Aurora glass, Fire, Gem galaxy) show off the newer effects. Press
+the number keys 7, 8 and 9, or pick one in the Presets tab.
 
 ## Build from source
 
@@ -125,7 +134,8 @@ src/song.rs       .mid loading, playback, recording
 src/settings.rs   config + presets + hot reload + migration
 src/ui.rs         settings menu (egui)
 src/log.rs        log file + in-app log
-src/gfx/          wgpu renderer, quad.wgsl (all shapes), post.wgsl (bloom + tonemap)
+src/gfx/          wgpu renderer, quad.wgsl (all shapes), post.wgsl (bloom, streaks, grade),
+                  fluid.rs + fluid.wgsl (smoke simulation)
 ```
 
 See CREDITS.md for the soundfont credit (CC-BY 3.0).

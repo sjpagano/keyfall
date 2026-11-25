@@ -1,4 +1,7 @@
-//! wgpu renderer: instanced quads into an HDR target, half-res bloom, tonemapped composite.
+//! wgpu renderer: instanced quads into an HDR target, GPU smoke, mip-chain bloom, lens streaks,
+//! tonemapped composite.
+
+pub mod fluid;
 
 use crate::settings::Settings;
 use bytemuck::{Pod, Zeroable};
@@ -14,6 +17,8 @@ pub const K_BG: f32 = 5.0;
 pub const K_RING: f32 = 6.0;
 pub const K_BEAM: f32 = 7.0;
 pub const K_SHADOW: f32 = 8.0;
+pub const K_STREAK: f32 = 9.0;
+pub const K_SKY: f32 = 10.0;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable, Default)]
@@ -39,6 +44,12 @@ pub struct DrawList {
     pub batches: Vec<(Blend, Range<u32>)>,
     /// Batches from this index on are drawn after the bloom pass (they don't glow themselves).
     pub overlay_from: Option<usize>,
+    /// Smoke is drawn just before this batch (after the background).
+    pub smoke_at: Option<usize>,
+    pub vel_splats: Vec<fluid::Splat>,
+    pub dye_splats: Vec<fluid::Splat>,
+    /// Seconds since the previous frame (for the smoke simulation).
+    pub dt: f32,
 }
 
 impl DrawList {
@@ -46,6 +57,15 @@ impl DrawList {
         self.quads.clear();
         self.batches.clear();
         self.overlay_from = None;
+        self.smoke_at = None;
+        self.vel_splats.clear();
+        self.dye_splats.clear();
+    }
+    /// Mark where the smoke layer goes (between what's already pushed and what comes next).
+    pub fn mark_smoke(&mut self) {
+        let n = self.quads.len() as u32;
+        self.batches.push((Blend::Alpha, n..n));
+        self.smoke_at = Some(self.batches.len() - 1);
     }
     /// Everything pushed after this call is drawn on top of the bloom source.
     pub fn begin_overlay(&mut self, b: Blend) {
@@ -92,21 +112,35 @@ struct PostParams {
     vignette: f32,
     tonemap: f32,
     texel: [f32; 2],
-    pad: [f32; 2],
+    scatter: f32,
+    time: f32,
+    streaks: f32,
+    chromatic: f32,
+    grain: f32,
+    saturation: f32,
+    contrast: f32,
+    dither: f32,
+    pad2: [f32; 2],
+    tint: [f32; 4],
 }
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const MAX_BLUR: usize = 8;
+const MAX_MIPS: usize = 8;
+const STREAK_PASSES: usize = 3;
 
 struct Targets {
     scene: wgpu::TextureView,
     bg_bright: wgpu::BindGroup,
-    bg_blur_h: Vec<wgpu::BindGroup>,
-    bg_blur_v: Vec<wgpu::BindGroup>,
+    /// mips[0] is half resolution, each next one half again
+    mips: Vec<(wgpu::TextureView, (u32, u32))>,
+    /// bg_down[i] reads mips[i] (writes mips[i+1]); bg_up[i] reads mips[i+1] (adds into mips[i])
+    bg_down: Vec<wgpu::BindGroup>,
+    bg_up: Vec<wgpu::BindGroup>,
+    streak: [wgpu::TextureView; 2],
+    streak_size: (u32, u32),
+    /// first reads mips[1], then ping-pong
+    bg_streak: Vec<wgpu::BindGroup>,
     bg_composite: wgpu::BindGroup,
-    half_a: wgpu::TextureView,
-    half_b: wgpu::TextureView,
-    half_size: (u32, u32),
 }
 
 /// egui output for one frame.
@@ -135,13 +169,17 @@ pub struct Gfx {
     post_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     p_bright: wgpu::RenderPipeline,
-    p_blur: wgpu::RenderPipeline,
     p_composite: wgpu::RenderPipeline,
+    p_down: wgpu::RenderPipeline,
+    p_up: wgpu::RenderPipeline,
+    p_streak: wgpu::RenderPipeline,
     u_bright: wgpu::Buffer,
-    u_blur_h: Vec<wgpu::Buffer>,
-    u_blur_v: Vec<wgpu::Buffer>,
+    u_down: Vec<wgpu::Buffer>,
+    u_up: Vec<wgpu::Buffer>,
+    u_streak: Vec<wgpu::Buffer>,
     u_composite: wgpu::Buffer,
     targets: Targets,
+    fluid: Option<fluid::Fluid>,
     pub info: String,
 }
 
@@ -284,6 +322,7 @@ impl Gfx {
             entries: &[
                 tex_entry(0),
                 tex_entry(1),
+                tex_entry(4),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -307,7 +346,12 @@ impl Gfx {
             bind_group_layouts: &[Some(&post_layout)],
             immediate_size: 0,
         });
-        let mk_post = |entry: &str, fmt: wgpu::TextureFormat| {
+        let add = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let mk_post_b = |entry: &str, fmt: wgpu::TextureFormat, blend: Option<wgpu::BlendState>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&post_pl),
@@ -326,7 +370,7 @@ impl Gfx {
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: fmt,
-                        blend: None,
+                        blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -334,8 +378,11 @@ impl Gfx {
                 cache: None,
             })
         };
+        let mk_post = |entry: &str, fmt: wgpu::TextureFormat| mk_post_b(entry, fmt, None);
         let p_bright = mk_post("fs_bright", HDR);
-        let p_blur = mk_post("fs_blur", HDR);
+        let p_down = mk_post("fs_down", HDR);
+        let p_up = mk_post_b("fs_up", HDR, Some(wgpu::BlendState { color: add, alpha: add }));
+        let p_streak = mk_post("fs_streak", HDR);
         let p_composite = mk_post("fs_composite", format);
         let p_image = mk_post("fs_image", HDR);
         let egui = egui_wgpu::Renderer::new(&device, format, egui_wgpu::RendererOptions::default());
@@ -356,13 +403,14 @@ impl Gfx {
             })
         };
         let u_bright = ubuf("u-bright");
-        let u_blur_h: Vec<_> = (0..MAX_BLUR).map(|_| ubuf("u-blur-h")).collect();
-        let u_blur_v: Vec<_> = (0..MAX_BLUR).map(|_| ubuf("u-blur-v")).collect();
+        let u_down: Vec<_> = (0..MAX_MIPS).map(|_| ubuf("u-down")).collect();
+        let u_up: Vec<_> = (0..MAX_MIPS).map(|_| ubuf("u-up")).collect();
+        let u_streak: Vec<_> = (0..STREAK_PASSES).map(|_| ubuf("u-streak")).collect();
         let u_composite = ubuf("u-composite");
         let u_image = ubuf("u-image");
 
         let targets = make_targets(
-            &device, &post_layout, &sampler, &u_bright, &u_blur_h, &u_blur_v, &u_composite, config.width, config.height,
+            &device, &post_layout, &sampler, &u_bright, &u_down, &u_up, &u_streak, &u_composite, config.width, config.height,
         );
 
         Ok(Self {
@@ -384,13 +432,17 @@ impl Gfx {
             post_layout,
             sampler,
             p_bright,
-            p_blur,
             p_composite,
+            p_down,
+            p_up,
+            p_streak,
             u_bright,
-            u_blur_h,
-            u_blur_v,
+            u_down,
+            u_up,
+            u_streak,
             u_composite,
             targets,
+            fluid: None,
             info,
         })
     }
@@ -430,6 +482,7 @@ impl Gfx {
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: self.u_image.as_entire_binding() },
             ],
@@ -506,8 +559,9 @@ impl Gfx {
             &self.post_layout,
             &self.sampler,
             &self.u_bright,
-            &self.u_blur_h,
-            &self.u_blur_v,
+            &self.u_down,
+            &self.u_up,
+            &self.u_streak,
             &self.u_composite,
             w,
             h,
@@ -548,13 +602,16 @@ impl Gfx {
         }
 
         let bloom_on = s.bloom.enabled && s.bloom.intensity > 0.0;
-        let iters = s.bloom.radius.clamp(1, MAX_BLUR as u32) as usize;
-        let (hw, hh) = self.targets.half_size;
-        let half_texel = [1.0 / hw as f32, 1.0 / hh as f32];
+        let streaks_on = s.post.streaks > 0.0 && s.bloom.radius >= 2 && self.targets.mips.len() > 1;
+        let levels = (s.bloom.radius.clamp(1, MAX_MIPS as u32) as usize).min(self.targets.mips.len());
+        let scatter = s.bloom.scatter.clamp(0.0, 1.0);
+        // keep overall bloom energy roughly constant as levels/scatter change
+        let norm: f32 = (0..levels).map(|i| scatter.powi(i as i32)).sum::<f32>().max(1.0);
+        let tint = crate::scene::hex(&s.post.streak_tint);
         let base = PostParams {
             threshold: s.bloom.threshold,
             knee: s.bloom.soft_knee.max(0.001),
-            intensity: if bloom_on { s.bloom.intensity } else { 0.0 },
+            intensity: if bloom_on { s.bloom.intensity * 1.6 / norm.sqrt() } else { 0.0 },
             exposure: s.post.exposure,
             vignette: s.post.vignette,
             tonemap: match s.post.tonemap.to_lowercase().as_str() {
@@ -562,20 +619,39 @@ impl Gfx {
                 "reinhard" => 2.0,
                 _ => 1.0,
             },
+            scatter,
+            time,
+            streaks: if streaks_on && bloom_on { s.post.streaks } else { 0.0 },
+            chromatic: s.post.chromatic.max(0.0),
+            grain: s.post.grain.max(0.0),
+            saturation: s.post.saturation.max(0.0),
+            contrast: s.post.contrast.clamp(0.2, 3.0),
+            dither: 1.0 / 255.0,
+            tint: [tint[0], tint[1], tint[2], 1.0],
             ..Default::default()
         };
         if bloom_on {
             let mut p = base;
             p.texel = [0.5 / w as f32, 0.5 / h as f32];
             self.queue.write_buffer(&self.u_bright, 0, bytemuck::bytes_of(&p));
-            for i in 0..iters {
-                let spread = 1.0 + i as f32 * 0.75;
-                let mut ph = base;
-                ph.texel = half_texel;
-                ph.dir = [spread, 0.0];
-                self.queue.write_buffer(&self.u_blur_h[i], 0, bytemuck::bytes_of(&ph));
-                ph.dir = [0.0, spread];
-                self.queue.write_buffer(&self.u_blur_v[i], 0, bytemuck::bytes_of(&ph));
+            for i in 0..levels.saturating_sub(1) {
+                let (sw, sh) = self.targets.mips[i].1;
+                let mut pd = base;
+                pd.texel = [1.0 / sw as f32, 1.0 / sh as f32];
+                self.queue.write_buffer(&self.u_down[i], 0, bytemuck::bytes_of(&pd));
+                let (sw, sh) = self.targets.mips[i + 1].1;
+                let mut pu = base;
+                pu.texel = [1.0 / sw as f32, 1.0 / sh as f32];
+                self.queue.write_buffer(&self.u_up[i], 0, bytemuck::bytes_of(&pu));
+            }
+            if streaks_on {
+                let (sw, sh) = self.targets.streak_size;
+                for i in 0..STREAK_PASSES {
+                    let mut ps = base;
+                    ps.texel = [1.0 / sw as f32, 1.0 / sh as f32];
+                    ps.dir = [[1.5, 4.0, 11.0][i], 0.0];
+                    self.queue.write_buffer(&self.u_streak[i], 0, bytemuck::bytes_of(&ps));
+                }
             }
         }
         self.queue.write_buffer(&self.u_composite, 0, bytemuck::bytes_of(&base));
@@ -586,8 +662,31 @@ impl Gfx {
             self.queue.write_buffer(&self.u_image, 0, bytemuck::bytes_of(&p));
         }
 
+        // smoke simulation state
+        let smoke_on = s.smoke.enabled && list.smoke_at.is_some();
+        if smoke_on {
+            let div = if s.smoke.quality >= 2 { 2 } else { 4 };
+            if !self.fluid.as_ref().map(|f| f.matches(w, h, div)).unwrap_or(false) {
+                self.fluid = Some(fluid::Fluid::new(&self.device, w, h, div, HDR));
+            }
+        } else {
+            self.fluid = None;
+        }
+
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+        let smoke_bg = if let Some(f) = self.fluid.as_mut() {
+            let prm = fluid::Params {
+                dt: list.dt,
+                linger: s.smoke.linger,
+                swirl: s.smoke.swirl,
+                intensity: s.smoke.intensity,
+            };
+            f.step(&self.device, &self.queue, &mut enc, &list.vel_splats, &list.dye_splats, &prm);
+            Some(f.show_bg(&self.device))
+        } else {
+            None
+        };
         {
             let mut pass = begin(&mut enc, &self.targets.scene, "scene");
             if let Some((bg, _)) = &self.bg_image {
@@ -596,13 +695,45 @@ impl Gfx {
                 pass.draw(0..3, 0..1);
             }
             let split = list.overlay_from.unwrap_or(list.batches.len());
-            self.draw_batches(&mut pass, &list.batches[..split]);
+            match (list.smoke_at, &smoke_bg, &self.fluid) {
+                (Some(at), Some(bg), Some(f)) if at <= split => {
+                    self.draw_batches(&mut pass, &list.batches[..at]);
+                    pass.set_pipeline(&f.p_show);
+                    pass.set_bind_group(0, bg, &[]);
+                    pass.draw(0..3, 0..1);
+                    self.draw_batches(&mut pass, &list.batches[at..split]);
+                }
+                _ => self.draw_batches(&mut pass, &list.batches[..split]),
+            }
         }
         if bloom_on {
-            fullscreen(&mut enc, &self.targets.half_a, &self.p_bright, &self.targets.bg_bright, "bright");
-            for i in 0..iters {
-                fullscreen(&mut enc, &self.targets.half_b, &self.p_blur, &self.targets.bg_blur_h[i], "blur-h");
-                fullscreen(&mut enc, &self.targets.half_a, &self.p_blur, &self.targets.bg_blur_v[i], "blur-v");
+            let t = &self.targets;
+            fullscreen(&mut enc, &t.mips[0].0, &self.p_bright, &t.bg_bright, "bright");
+            for i in 0..levels.saturating_sub(1) {
+                fullscreen(&mut enc, &t.mips[i + 1].0, &self.p_down, &t.bg_down[i], "bloom-down");
+            }
+            if streaks_on && t.mips.len() > 1 {
+                for i in 0..STREAK_PASSES {
+                    fullscreen(&mut enc, &t.streak[(i + 1) % 2], &self.p_streak, &t.bg_streak[i], "streak");
+                }
+            }
+            for i in (0..levels.saturating_sub(1)).rev() {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("bloom-up"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &t.mips[i].0,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.p_up);
+                pass.set_bind_group(0, &t.bg_up[i], &[]);
+                pass.draw(0..3, 0..1);
             }
         }
         if let Some(split) = list.overlay_from {
@@ -724,36 +855,60 @@ fn make_targets(
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
     u_bright: &wgpu::Buffer,
-    u_blur_h: &[wgpu::Buffer],
-    u_blur_v: &[wgpu::Buffer],
+    u_down: &[wgpu::Buffer],
+    u_up: &[wgpu::Buffer],
+    u_streak: &[wgpu::Buffer],
     u_composite: &wgpu::Buffer,
     w: u32,
     h: u32,
 ) -> Targets {
     let scene = make_tex(device, w, h, "scene");
-    let half_size = ((w / 2).max(1), (h / 2).max(1));
-    let half_a = make_tex(device, half_size.0, half_size.1, "half-a");
-    let half_b = make_tex(device, half_size.0, half_size.1, "half-b");
-    let bg = |a: &wgpu::TextureView, b: &wgpu::TextureView, u: &wgpu::Buffer| {
+    let mut mips = Vec::new();
+    let (mut mw, mut mh) = ((w / 2).max(1), (h / 2).max(1));
+    for _ in 0..MAX_MIPS {
+        mips.push((make_tex(device, mw, mh, "bloom-mip"), (mw, mh)));
+        if mw < 8 || mh < 8 {
+            break;
+        }
+        mw = (mw / 2).max(1);
+        mh = (mh / 2).max(1);
+    }
+    let streak_size = mips.get(1).map(|m| m.1).unwrap_or(mips[0].1);
+    let streak = [make_tex(device, streak_size.0, streak_size.1, "streak-a"), make_tex(device, streak_size.0, streak_size.1, "streak-b")];
+    let bg = |a: &wgpu::TextureView, b: &wgpu::TextureView, c: &wgpu::TextureView, u: &wgpu::Buffer| {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("post"),
             layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(a) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(b) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(c) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: u.as_entire_binding() },
             ],
         })
     };
+    let n = mips.len();
+    let bg_down = (0..n.saturating_sub(1)).map(|i| bg(&mips[i].0, &mips[i].0, &mips[i].0, &u_down[i])).collect();
+    let bg_up = (0..n.saturating_sub(1)).map(|i| bg(&mips[i + 1].0, &mips[i + 1].0, &mips[i + 1].0, &u_up[i])).collect();
+    let src = &mips.get(1).unwrap_or(&mips[0]).0;
+    let bg_streak = (0..STREAK_PASSES)
+        .map(|i| {
+            let from = if i == 0 { src } else { &streak[i % 2] };
+            bg(from, from, from, &u_streak[i])
+        })
+        .collect();
+    // after STREAK_PASSES passes writing streak[(i+1)%2], the last result is in streak[STREAK_PASSES % 2]
+    let bg_composite = bg(&scene, &mips[0].0, &streak[STREAK_PASSES % 2], u_composite);
     Targets {
-        bg_bright: bg(&scene, &scene, u_bright),
-        bg_blur_h: u_blur_h.iter().map(|u| bg(&half_a, &half_a, u)).collect(),
-        bg_blur_v: u_blur_v.iter().map(|u| bg(&half_b, &half_b, u)).collect(),
-        bg_composite: bg(&scene, &half_a, u_composite),
+        bg_bright: bg(&scene, &scene, &scene, u_bright),
+        mips,
+        bg_down,
+        bg_up,
+        streak,
+        streak_size,
+        bg_streak,
+        bg_composite,
         scene,
-        half_a,
-        half_b,
-        half_size,
     }
 }

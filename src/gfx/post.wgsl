@@ -1,4 +1,4 @@
-// Bloom (bright-pass + separable gaussian at half resolution) and final composite/tonemap.
+// Bloom (bright-pass + mip-chain downsample/upsample), lens streaks, and the final composite.
 
 struct P {
     dir: vec2<f32>,
@@ -9,12 +9,22 @@ struct P {
     vignette: f32,
     tonemap: f32,
     texel: vec2<f32>,
-    pad: vec2<f32>,
+    scatter: f32,
+    time: f32,
+    streaks: f32,
+    chromatic: f32,
+    grain: f32,
+    saturation: f32,
+    contrast: f32,
+    dither: f32,
+    pad2: vec2<f32>,
+    tint: vec4<f32>,
 };
 @group(0) @binding(0) var ta: texture_2d<f32>;
 @group(0) @binding(1) var tb: texture_2d<f32>;
 @group(0) @binding(2) var s: sampler;
 @group(0) @binding(3) var<uniform> p: P;
+@group(0) @binding(4) var tc: texture_2d<f32>;
 
 struct V { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
 
@@ -28,49 +38,135 @@ fn vs_full(@builtin(vertex_index) i: u32) -> V {
     return o;
 }
 
+fn A(uv: vec2<f32>) -> vec3<f32> { return textureSampleLevel(ta, s, uv, 0.0).rgb; }
+
+// Full-res scene -> half-res, soft threshold. Karis average on the 4 taps tames single-pixel fireflies.
 @fragment
 fn fs_bright(v: V) -> @location(0) vec4<f32> {
     let o = p.texel;
-    var c = textureSample(ta, s, v.uv + vec2<f32>(-o.x, -o.y)).rgb;
-    c += textureSample(ta, s, v.uv + vec2<f32>(o.x, -o.y)).rgb;
-    c += textureSample(ta, s, v.uv + vec2<f32>(-o.x, o.y)).rgb;
-    c += textureSample(ta, s, v.uv + vec2<f32>(o.x, o.y)).rgb;
-    c *= 0.25;
-    let br = max(c.r, max(c.g, c.b));
+    let a = A(v.uv + vec2<f32>(-o.x, -o.y));
+    let b = A(v.uv + vec2<f32>(o.x, -o.y));
+    let c = A(v.uv + vec2<f32>(-o.x, o.y));
+    let d = A(v.uv + vec2<f32>(o.x, o.y));
+    let wa = 1.0 / (1.0 + max(a.r, max(a.g, a.b)));
+    let wb = 1.0 / (1.0 + max(b.r, max(b.g, b.b)));
+    let wc = 1.0 / (1.0 + max(c.r, max(c.g, c.b)));
+    let wd = 1.0 / (1.0 + max(d.r, max(d.g, d.b)));
+    let col = (a * wa + b * wb + c * wc + d * wd) / (wa + wb + wc + wd);
+    let br = max(col.r, max(col.g, col.b));
     var soft = clamp(br - p.threshold + p.knee, 0.0, 2.0 * p.knee);
     soft = soft * soft / (4.0 * p.knee + 0.0001);
     let contrib = max(soft, br - p.threshold) / max(br, 0.0001);
-    return vec4<f32>(c * contrib, 1.0);
+    return vec4<f32>(col * contrib, 1.0);
 }
 
+// 13-tap downsample (Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare").
 @fragment
-fn fs_blur(v: V) -> @location(0) vec4<f32> {
-    let w = array<f32, 5>(0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
-    let step = p.dir * p.texel;
-    var c = textureSample(ta, s, v.uv).rgb * w[0];
-    for (var i = 1; i < 5; i++) {
-        let off = step * f32(i);
-        c += textureSample(ta, s, v.uv + off).rgb * w[i];
-        c += textureSample(ta, s, v.uv - off).rgb * w[i];
+fn fs_down(v: V) -> @location(0) vec4<f32> {
+    let t = p.texel;
+    let uv = v.uv;
+    let a = A(uv + t * vec2<f32>(-2.0, -2.0));
+    let b = A(uv + t * vec2<f32>(0.0, -2.0));
+    let c = A(uv + t * vec2<f32>(2.0, -2.0));
+    let d = A(uv + t * vec2<f32>(-2.0, 0.0));
+    let e = A(uv);
+    let f = A(uv + t * vec2<f32>(2.0, 0.0));
+    let g = A(uv + t * vec2<f32>(-2.0, 2.0));
+    let h = A(uv + t * vec2<f32>(0.0, 2.0));
+    let i = A(uv + t * vec2<f32>(2.0, 2.0));
+    let j = A(uv + t * vec2<f32>(-1.0, -1.0));
+    let k = A(uv + t * vec2<f32>(1.0, -1.0));
+    let l = A(uv + t * vec2<f32>(-1.0, 1.0));
+    let m = A(uv + t * vec2<f32>(1.0, 1.0));
+    var o = e * 0.125;
+    o += (a + c + g + i) * 0.03125;
+    o += (b + d + f + h) * 0.0625;
+    o += (j + k + l + m) * 0.125;
+    return vec4<f32>(o, 1.0);
+}
+
+// 9-tap tent upsample, added onto the next larger mip (additive blend), weighted by scatter.
+@fragment
+fn fs_up(v: V) -> @location(0) vec4<f32> {
+    let t = p.texel;
+    let uv = v.uv;
+    var o = A(uv) * 4.0;
+    o += (A(uv + vec2<f32>(-t.x, 0.0)) + A(uv + vec2<f32>(t.x, 0.0)) + A(uv + vec2<f32>(0.0, -t.y)) + A(uv + vec2<f32>(0.0, t.y))) * 2.0;
+    o += A(uv + vec2<f32>(-t.x, -t.y)) + A(uv + vec2<f32>(t.x, -t.y)) + A(uv + vec2<f32>(-t.x, t.y)) + A(uv + vec2<f32>(t.x, t.y));
+    return vec4<f32>(o / 16.0 * p.scatter, 1.0);
+}
+
+// Horizontal-only blur for anamorphic lens streaks. dir.x = tap spacing in texels.
+@fragment
+fn fs_streak(v: V) -> @location(0) vec4<f32> {
+    let step = vec2<f32>(p.dir.x * p.texel.x, 0.0);
+    var c = A(v.uv) * 0.2;
+    var wsum = 0.2;
+    for (var i = 1; i < 8; i++) {
+        let w = 0.2 * exp(-f32(i) * 0.45);
+        c += (A(v.uv + step * f32(i)) + A(v.uv - step * f32(i))) * w;
+        wsum += 2.0 * w;
     }
-    return vec4<f32>(c, 1.0);
+    return vec4<f32>(c / wsum, 1.0);
 }
 
 fn aces(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn to_srgb(x: vec3<f32>) -> vec3<f32> {
+    return select(1.055 * pow(x, vec3<f32>(1.0 / 2.4)) - 0.055, x * 12.92, x <= vec3<f32>(0.0031308));
+}
+fn to_linear(x: vec3<f32>) -> vec3<f32> {
+    return select(pow((x + 0.055) / 1.055, vec3<f32>(2.4)), x / 12.92, x <= vec3<f32>(0.04045));
+}
+
+fn hash(q: vec2<f32>) -> f32 {
+    let h = dot(q, vec2<f32>(127.1, 311.7));
+    return fract(sin(h) * 43758.5453);
+}
+
 @fragment
 fn fs_composite(v: V) -> @location(0) vec4<f32> {
-    var c = textureSample(ta, s, v.uv).rgb + textureSample(tb, s, v.uv).rgb * p.intensity;
+    var c: vec3<f32>;
+    let off = v.uv - vec2<f32>(0.5);
+    if (p.chromatic > 0.0) {
+        let k = off * dot(off, off) * p.chromatic * 0.014;
+        c = vec3<f32>(A(v.uv - k).r, A(v.uv).g, A(v.uv + k).b);
+    } else {
+        c = A(v.uv);
+    }
+    c += textureSampleLevel(tb, s, v.uv, 0.0).rgb * p.intensity;
+    if (p.streaks > 0.0) {
+        let st = textureSampleLevel(tc, s, v.uv, 0.0).rgb;
+        let lum = dot(st, vec3<f32>(0.3, 0.5, 0.2));
+        c += mix(st, p.tint.rgb * lum, 0.6) * p.streaks;
+    }
     c *= p.exposure;
     if (p.tonemap > 1.5) {
         c = c / (vec3<f32>(1.0) + c);
     } else if (p.tonemap > 0.5) {
         c = aces(c);
     }
-    let d = distance(v.uv, vec2<f32>(0.5));
-    c *= 1.0 - p.vignette * smoothstep(0.35, 0.85, d);
+    // grade (in linear light; contrast pivots around mid grey)
+    let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    c = max(mix(vec3<f32>(luma), c, p.saturation), vec3<f32>(0.0));
+    if (abs(p.contrast - 1.0) > 0.001) {
+        c = 0.18 * pow(c / 0.18, vec3<f32>(p.contrast));
+    }
+    let d = length(off * vec2<f32>(1.0, 0.85));
+    c *= 1.0 - p.vignette * smoothstep(0.3, 0.85, d);
+    let px = v.pos.xy;
+    if (p.grain > 0.0) {
+        let n = hash(px + vec2<f32>(fract(p.time * 7.13) * 97.0, fract(p.time * 3.71) * 61.0)) - 0.5;
+        let w = sqrt(clamp(luma, 0.0, 1.0)) * (1.0 - clamp(luma, 0.0, 1.0)) * 4.0 + 0.15;
+        c += vec3<f32>(n * p.grain * 0.06 * w);
+    }
+    // triangular dither against banding in dark gradients and smoke
+    let dn = hash(px * 1.37 + vec2<f32>(p.time, 0.0)) + hash(px * 0.71 + vec2<f32>(0.0, p.time)) - 1.0;
+    // dither in sRGB space (the swapchain encodes our linear output)
+    var e = to_srgb(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0))) + vec3<f32>(dn * p.dither);
+    c = to_linear(clamp(e, vec3<f32>(0.0), vec3<f32>(1.0)));
     return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 

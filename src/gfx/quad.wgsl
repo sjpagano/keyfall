@@ -29,7 +29,12 @@ fn vs_main(v: VIn) -> VOut {
     let half_size = v.rect.zw * 0.5;
     let margin = v.params.y;
     let local = (corner * 2.0 - 1.0) * (half_size + vec2<f32>(margin));
-    let p = v.rect.xy + half_size + local;
+    var p = v.rect.xy + half_size + local;
+    if (i32(v.params.z + 0.5) == 9) {
+        // streak: rotate so local +x points along extra.xy
+        let d = v.extra.xy;
+        p = v.rect.xy + half_size + vec2<f32>(local.x * d.x - local.y * d.y, local.x * d.y + local.y * d.x);
+    }
     var o: VOut;
     o.pos = vec4<f32>(p.x / g.screen.x * 2.0 - 1.0, 1.0 - p.y / g.screen.y * 2.0, 0.0, 1.0);
     o.local = local;
@@ -44,6 +49,31 @@ fn vs_main(v: VIn) -> VOut {
 fn sd_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     let q = abs(p) - b + vec2<f32>(r);
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+fn hash2(q: vec2<f32>) -> f32 {
+    return fract(sin(dot(q, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+fn vnoise(x: vec2<f32>) -> f32 {
+    let i = floor(x);
+    let f = fract(x);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash2(i);
+    let b = hash2(i + vec2<f32>(1.0, 0.0));
+    let c = hash2(i + vec2<f32>(0.0, 1.0));
+    let d = hash2(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+fn fbm(x0: vec2<f32>) -> f32 {
+    var x = x0;
+    var v = 0.0;
+    var a = 0.5;
+    for (var i = 0; i < 5; i++) {
+        v += a * vnoise(x);
+        x = vec2<f32>(x.x * 1.6 + x.y * 1.2, -x.x * 1.2 + x.y * 1.6) + vec2<f32>(3.1, 1.7);
+        a *= 0.5;
+    }
+    return v;
 }
 
 fn glow_of(d: f32, margin: f32, strength: f32) -> f32 {
@@ -70,6 +100,51 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
         let a = (exp(-d * d * 3.5) + 0.6 * smoothstep(0.35, 0.0, d)) * (1.0 - smoothstep(0.85, 1.0, d)) * c.a;
         return vec4<f32>(c.rgb * a, 0.0);
     }
+    // 9: spark streak. Head at +x, tail fades. rect w = length, h = thickness.
+    if (kind == 9) {
+        let q = vec2<f32>(max(abs(v.local.x) - (hs.x - hs.y), 0.0), v.local.y) / hs.y;
+        let core = exp(-dot(q, q) * 2.5);
+        let t = clamp(v.local.x / hs.x * 0.5 + 0.5, 0.0, 1.0);
+        let a = core * (0.08 + 0.92 * t * t) * c.a;
+        let hot = mix(c.rgb, vec3<f32>(max(c.r, max(c.g, c.b))), 0.5 * t * t * core);
+        return vec4<f32>(hot * a, 0.0);
+    }
+    // 10: animated sky (additive). color = accent, extra.rgb = accent2, extra2.x = time*motion,
+    // extra2.y = style (1 nebula, 2 aurora), params.w = brightness
+    if (kind == 10) {
+        let aspect = g.screen.x / g.screen.y;
+        let P = vec2<f32>(uv.x * aspect, uv.y);
+        let t = v.extra2.x;
+        var col = vec3<f32>(0.0);
+        if (v.extra2.y < 1.5) {
+            let q = vec2<f32>(fbm(P * 1.6 + vec2<f32>(t * 0.020, 0.0)), fbm(P * 1.6 + vec2<f32>(5.2, 1.3 - t * 0.015)));
+            let r = vec2<f32>(fbm(P * 1.6 + 3.5 * q + vec2<f32>(1.7, 9.2) + t * 0.03), fbm(P * 1.6 + 3.5 * q + vec2<f32>(8.3, 2.8) - t * 0.025));
+            let dns = fbm(P * 1.6 + 3.0 * r);
+            let k = smoothstep(0.25, 0.95, dns);
+            col = mix(c.rgb, v.extra.rgb, clamp(r.x * 1.4 - 0.2, 0.0, 1.0)) * k * k * 2.2;
+            col += vec3<f32>(0.9, 0.95, 1.0) * pow(k, 6.0) * 0.6 * length(c.rgb + v.extra.rgb);
+        } else {
+            // two curtains of light with vertical rays
+            for (var layer = 0; layer < 2; layer++) {
+                let fl = f32(layer);
+                let x = P.x * (0.9 + fl * 0.4) + fl * 7.3;
+                // the curtain's lower edge wanders up and down along x and over time
+                let wave = (fbm(vec2<f32>(x * 0.8 + t * 0.04, fl * 3.0 + t * 0.02)) - 0.5) * 0.45
+                    + 0.05 * sin(x * 2.3 + t * 0.25 + fl);
+                let edge_y = 0.36 + 0.14 * fl + wave;
+                let dy = edge_y - uv.y; // > 0 above the edge
+                // bright lower edge, rays fading upward, nothing below the edge
+                let a_edge = smoothstep(-0.045, 0.012, dy) * exp(-max(dy, 0.0) * (7.0 + fl * 4.0));
+                let rays = pow(vnoise(vec2<f32>(x * 30.0 + t * 0.5, fl * 11.0 + t * 0.15)), 2.0) * 1.6 + 0.2;
+                let fold = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(x * 5.0 + t * 0.3 + fbm(vec2<f32>(x * 1.7, t * 0.08)) * 7.0), 2.0);
+                let a = a_edge * rays * fold;
+                // top of the curtain shifts toward the second color
+                let lc = mix(c.rgb, v.extra.rgb, clamp(dy * 4.0 + fl * 0.5, 0.0, 1.0));
+                col += lc * a * (1.2 - fl * 0.4);
+            }
+        }
+        return vec4<f32>(col * v.params.w, 0.0);
+    }
     // 6: ring (ripples). rect is the circle's bounding square, params.x = thickness
     if (kind == 6) {
         let d = abs(length(v.local) - hs.x) - v.params.x * 0.5;
@@ -81,8 +156,10 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
     // 7: light beam. extra.x/y = alpha at top/bottom; soft horizontal falloff
     if (kind == 7) {
         let fx = v.local.x / hs.x;
-        let across = exp(-fx * fx * 3.0) * (1.0 - smoothstep(0.85, 1.0, abs(fx)));
-        let fade = mix(v.extra.x, v.extra.y, uv.y);
+        var across = exp(-fx * fx * 3.0) * (1.0 - smoothstep(0.85, 1.0, abs(fx)));
+        if (v.extra2.x > 0.5) { across = 1.0; }
+        // ease the vertical fade so it reads as glow rather than a linear ramp
+        let fade = pow(mix(v.extra.x, v.extra.y, uv.y), 2.2);
         return vec4<f32>(c.rgb * across * fade * c.a, 0.0);
     }
 
@@ -149,6 +226,52 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
     var outline = 0.0;
     if (v.extra2.x > 0.0) {
         outline = smoothstep(-v.extra2.x - 0.7, -v.extra2.x + 0.7, d) * fill * (v.extra2.y - 1.0);
+    }
+    let style = i32(v.extra2.z + 0.5);
+    let amt = v.extra2.w;
+    let sx = v.local.x / hs.x;
+    if (style == 1) {
+        // neon tube: white-hot core, saturated edges
+        let core = exp(-sx * sx / 0.10) * amt;
+        let body = mix(0.55, 1.0, 1.0 - sx * sx);
+        let hot = vec3<f32>(max(c.r, max(c.g, c.b)));
+        let col = c.rgb * body * grad * (1.0 + rim) + (hot * 0.9 + c.rgb * 0.4) * core * grad;
+        let rgb2 = (col * fill + c.rgb * glow * 1.3) * fade * c.a;
+        return vec4<f32>(rgb2, fill * fade * c.a);
+    }
+    if (style == 2) {
+        // glass: see-through body, bright edges, a specular stripe and a soft top highlight
+        let edge = smoothstep(-2.6, -0.3, d) * fill;
+        let spec = exp(-pow((sx + 0.5) / 0.13, 2.0)) * fill * amt;
+        let ty = select(uv.y, 1.0 - uv.y, v.extra.w < 0.0);
+        let top = exp(-ty * 9.0) * 0.6 * fill * amt;
+        let body_a = 0.30 * fill * grad;
+        let col = c.rgb * body_a + c.rgb * edge * 1.6 + vec3<f32>(0.9) * (spec * 0.45 + top * 0.4) + c.rgb * glow;
+        return vec4<f32>(col * fade * c.a, (body_a + edge * 0.5) * fade * c.a);
+    }
+    if (style == 3) {
+        // gem: beveled edges lit from the top-left, inner diagonal sheen, a twinkling sparkle
+        let bw = clamp(min(hs.x, hs.y) * 0.4, 1.5, 6.0);
+        let inside = clamp(-d / bw, 0.0, 1.0);
+        let n = normalize(v.local / max(hs - vec2<f32>(bw), vec2<f32>(0.5)) + vec2<f32>(1e-4));
+        let facet = 0.75 + 0.55 * dot(-n, normalize(vec2<f32>(-0.5, -0.85)));
+        let shade = mix(facet, 1.0, smoothstep(0.0, 1.0, inside));
+        let phase = (v.pos.x * 0.6 + v.pos.y) / 900.0 - g.time * 0.18;
+        let sheen = 0.9 * amt * smoothstep(0.035, 0.0, abs(fract(phase) - 0.5));
+        let sp_pos = vec2<f32>(hs.x * 0.35, -hs.y + min(hs.y, hs.x * 1.2));
+        let ds = v.local - sp_pos;
+        let tw = max(0.0, sin(g.time * 2.3 + hs.y * 0.05 + v.local.x * 0.0));
+        let star = (exp(-abs(ds.x) * 1.2) * exp(-abs(ds.y) * 0.25) + exp(-abs(ds.y) * 1.2) * exp(-abs(ds.x) * 0.25)) * tw * tw * amt;
+        let col = c.rgb * (shade * grad + sheen) * fill + c.rgb * glow + vec3<f32>(1.0) * star * 0.8 * fill;
+        return vec4<f32>(col * fade * c.a, fill * fade * c.a);
+    }
+    if (style == 4) {
+        // hollow: a bright outline with a faint tinted inside
+        let wdt = max(v.extra2.x, 1.6);
+        let ring = (1.0 - smoothstep(wdt - 0.7, wdt + 0.7, abs(d + wdt * 0.5))) ;
+        let inner = 0.10 * amt * fill;
+        let col = c.rgb * (ring * 1.6 * grad + inner) + c.rgb * glow;
+        return vec4<f32>(col * fade * c.a, (ring * 0.9 + inner) * fade * c.a);
     }
     let rgb = c.rgb * (fill * (grad * (1.0 + rim * 1.5) + outline) + glow) * fade * c.a;
     return vec4<f32>(rgb, fill * fade * c.a);

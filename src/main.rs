@@ -75,6 +75,7 @@ struct App {
     lat_n: u32,
     lat_max: f64,
     fps_last: f64,
+    work_sum: f64,
     lat_last: f64,
     title_extra: String,
     pending_file: Option<PathBuf>,
@@ -183,6 +184,7 @@ impl App {
             lat_n: 0,
             lat_max: 0.0,
             fps_last: 0.0,
+            work_sum: 0.0,
             lat_last: 0.0,
             title_extra: String::new(),
             pending_file,
@@ -604,6 +606,7 @@ impl App {
         let has_bg = gfx.has_background();
 
         // 3. sample input as late as possible
+        let sampled = Instant::now();
         let now = self.now();
         let mut oldest: Option<Instant> = None;
         while let Ok(ev) = self.hub.rx.try_recv() {
@@ -660,6 +663,7 @@ impl App {
         self.scene.update(now, dt, &self.s, &lay);
         self.scene.build(now, &self.s, &lay, self.player.as_ref(), has_bg, &mut self.list);
         let gfx = self.gfx.as_mut().unwrap();
+        self.list.dt = dt;
         gfx.render(frame, &self.list, &self.s, now as f32, ui_paint);
 
         if let Some(o) = oldest {
@@ -668,6 +672,7 @@ impl App {
             self.lat_n += 1;
             self.lat_max = self.lat_max.max(l);
         }
+        self.work_sum += sampled.elapsed().as_secs_f64() * 1000.0;
         self.frames += 1;
         self.update_title();
     }
@@ -697,6 +702,9 @@ impl App {
             if self.recorder.is_some() {
                 t += " | REC";
             }
+            if std::env::var("PV_STATS_LOG").is_ok() {
+                crate::log!("{t} | input->submit {:.2} ms", self.work_sum / self.frames.max(1) as f64);
+            }
             if !self.title_extra.is_empty() {
                 t += &format!(" | {}", self.title_extra);
             }
@@ -705,6 +713,7 @@ impl App {
             w.set_title(&t);
         }
         self.frames = 0;
+        self.work_sum = 0.0;
         self.lat_sum = 0.0;
         self.lat_n = 0;
         self.lat_max = 0.0;

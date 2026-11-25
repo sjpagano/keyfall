@@ -304,6 +304,21 @@ impl SettingsPanel {
 
     fn tab_background(&mut self, ui: &mut Ui, s: &mut Settings) {
         let b = &mut s.background;
+        section(ui, "Animated sky");
+        combo_str(
+            ui,
+            "sky",
+            "Style",
+            &mut b.style,
+            &[("gradient", "None (plain gradient)"), ("nebula", "Nebula clouds"), ("aurora", "Aurora curtains")],
+        );
+        if b.style != "gradient" {
+            color(ui, "Color 1", &mut b.accent);
+            color(ui, "Color 2", &mut b.accent2);
+            slider(ui, "Brightness", &mut b.intensity, 0.0..=2.0);
+            slider(ui, "Motion speed", &mut b.motion, 0.0..=5.0);
+            slider(ui, "Reacts to playing", &mut b.react, 0.0..=2.0);
+        }
         section(ui, "Gradient");
         color(ui, "Top", &mut b.top);
         color(ui, "Bottom", &mut b.bottom);
@@ -533,6 +548,23 @@ fn tab_notes(ui: &mut Ui, s: &mut Settings) {
     slider(ui, "Speed (px/s)", &mut n.speed, 20.0..=1500.0);
     slider(ui, "Fade starts at", &mut n.fade_start, 0.0..=1.0);
     ui.checkbox(&mut n.sustain_extends, "Sustain pedal keeps bars growing");
+    section(ui, "Style");
+    combo_str(
+        ui,
+        "note-style",
+        "Look",
+        &mut n.style,
+        &[
+            ("solid", "Solid glow"),
+            ("neon", "Neon tube (white-hot core)"),
+            ("glass", "Glass (see-through, bright edges)"),
+            ("gem", "Gem (beveled, sparkling)"),
+            ("hollow", "Hollow (outline only)"),
+        ],
+    );
+    if n.style != "solid" {
+        slider(ui, "Highlight strength", &mut n.style_amount, 0.0..=2.0);
+    }
     section(ui, "Shape");
     slider(ui, "Corner radius", &mut n.corner_radius, 0.0..=20.0);
     slider(ui, "Gap between bars", &mut n.gap, 0.0..=8.0);
@@ -650,6 +682,18 @@ fn tab_keyboard(ui: &mut Ui, s: &mut Settings) {
     if k.edge_line {
         color(ui, "Line color", &mut k.edge_line_color);
     }
+    section(ui, "LED strip");
+    ui.checkbox(&mut k.led_strip, "Colored light pools along the keyboard edge");
+    if k.led_strip {
+        slider(ui, "LED brightness", &mut k.led_intensity, 0.0..=4.0);
+        slider(ui, "LED spread (keys)", &mut k.led_spread, 0.5..=20.0);
+    }
+    section(ui, "Horizon glow");
+    slider(ui, "Glow rising from the hit line", &mut k.horizon_glow, 0.0..=3.0);
+    if k.horizon_glow > 0.0 {
+        color(ui, "Horizon color", &mut k.horizon_color);
+    }
+    slider(ui, "Light spilling into the keys", &mut k.light_spill, 0.0..=3.0);
     section(ui, "Flares");
     ui.checkbox(&mut k.flare, "Glow where notes meet the keys");
     if k.flare {
@@ -666,10 +710,46 @@ fn tab_keyboard(ui: &mut Ui, s: &mut Settings) {
 }
 
 fn tab_effects(ui: &mut Ui, s: &mut Settings) {
+    let sm = &mut s.smoke;
+    section(ui, "Smoke");
+    ui.checkbox(&mut sm.enabled, "Smoke rising from the keys (GPU fluid)");
+    if sm.enabled {
+        slider(ui, "Brightness", &mut sm.intensity, 0.0..=3.0);
+        slider(ui, "Amount", &mut sm.amount, 0.0..=4.0);
+        slider(ui, "Puff on each note", &mut sm.burst, 0.0..=4.0);
+        slider(ui, "Rise speed", &mut sm.speed, 0.0..=1500.0);
+        slider(ui, "Puff size (keys)", &mut sm.size, 0.3..=6.0);
+        slider(ui, "Linger (s)", &mut sm.linger, 0.2..=8.0);
+        slider(ui, "Swirl", &mut sm.swirl, 0.0..=80.0);
+        ui.checkbox(&mut sm.notes_stir, "Rising notes stir the smoke");
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut sm.quality, 1, "Fast");
+            ui.radio_value(&mut sm.quality, 2, "Sharp (more GPU)");
+            ui.label("Detail");
+        });
+    }
     let p = &mut s.particles;
     section(ui, "Particles");
     ui.checkbox(&mut p.enabled, "Particles");
     if p.enabled {
+        combo_str(
+            ui,
+            "pstyle",
+            "Look",
+            &mut p.style,
+            &[("dots", "Glowing dots"), ("sparks", "Sparks (streak with speed)"), ("embers", "Embers (flicker)")],
+        );
+        combo_str(
+            ui,
+            "pcolor",
+            "Color",
+            &mut p.color_mode,
+            &[("note", "Note color"), ("fire", "Fire (white, orange, red)"), ("white", "White")],
+        );
+        if p.style == "sparks" {
+            slider(ui, "Streak length", &mut p.stretch, 0.0..=0.2);
+        }
+        slider(ui, "Twinkle", &mut p.twinkle, 0.0..=1.0);
         ui.add(egui::Slider::new(&mut p.burst, 0..=300).text("Burst per note"));
         slider(ui, "Stream while held (/s)", &mut p.emit_rate, 0.0..=400.0);
         slider(ui, "Speed", &mut p.speed, 0.0..=1500.0);
@@ -701,7 +781,8 @@ fn tab_effects(ui: &mut Ui, s: &mut Settings) {
         slider(ui, "Intensity", &mut b.intensity, 0.0..=4.0);
         slider(ui, "Threshold", &mut b.threshold, 0.0..=3.0);
         slider(ui, "Softness", &mut b.soft_knee, 0.0..=1.0);
-        ui.add(egui::Slider::new(&mut b.radius, 1..=8).text("Radius"));
+        ui.add(egui::Slider::new(&mut b.radius, 1..=8).text("Size"));
+        slider(ui, "Wide glow amount", &mut b.scatter, 0.0..=1.0);
     }
     let pp = &mut s.post;
     section(ui, "Final image");
@@ -714,6 +795,15 @@ fn tab_effects(ui: &mut Ui, s: &mut Settings) {
     );
     slider(ui, "Exposure", &mut pp.exposure, 0.2..=3.0);
     slider(ui, "Vignette", &mut pp.vignette, 0.0..=1.0);
+    slider(ui, "Saturation", &mut pp.saturation, 0.0..=2.0);
+    slider(ui, "Contrast", &mut pp.contrast, 0.5..=2.0);
+    section(ui, "Lens");
+    slider(ui, "Lens streaks", &mut pp.streaks, 0.0..=2.0).on_hover_text("Horizontal flares from bright lights. Needs bloom.");
+    if pp.streaks > 0.0 {
+        color(ui, "Streak tint", &mut pp.streak_tint);
+    }
+    slider(ui, "Chromatic aberration", &mut pp.chromatic, 0.0..=2.0);
+    slider(ui, "Film grain", &mut pp.grain, 0.0..=1.0);
 }
 
 fn tab_video(ui: &mut Ui, s: &mut Settings, info: &UiInfo) {
