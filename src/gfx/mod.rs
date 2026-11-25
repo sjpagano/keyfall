@@ -12,6 +12,7 @@ pub const K_BLACK: f32 = 2.0;
 pub const K_SOFT: f32 = 4.0;
 pub const K_BG: f32 = 5.0;
 pub const K_RING: f32 = 6.0;
+pub const K_BEAM: f32 = 7.0;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable, Default)]
@@ -20,6 +21,8 @@ pub struct Quad {
     pub color: [f32; 4],
     pub params: [f32; 4],
     pub extra: [f32; 4],
+    /// notes: outline width px, outline brightness
+    pub extra2: [f32; 4],
 }
 
 #[derive(Copy, Clone, PartialEq, Eq)]
@@ -96,7 +99,18 @@ struct Targets {
     half_size: (u32, u32),
 }
 
+/// egui output for one frame.
+pub struct UiPaint {
+    pub prims: Vec<egui::ClippedPrimitive>,
+    pub textures: egui::TexturesDelta,
+    pub ppp: f32,
+}
+
 pub struct Gfx {
+    egui: egui_wgpu::Renderer,
+    p_image: wgpu::RenderPipeline,
+    u_image: wgpu::Buffer,
+    bg_image: Option<(wgpu::BindGroup, f32)>,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -195,7 +209,7 @@ impl Gfx {
             bind_group_layouts: &[Some(&globals_layout)],
             immediate_size: 0,
         });
-        let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4];
+        let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
         let mk_quad = |blend: wgpu::BlendState, label: &str| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -313,6 +327,8 @@ impl Gfx {
         let p_bright = mk_post("fs_bright", HDR);
         let p_blur = mk_post("fs_blur", HDR);
         let p_composite = mk_post("fs_composite", format);
+        let p_image = mk_post("fs_image", HDR);
+        let egui = egui_wgpu::Renderer::new(&device, format, egui_wgpu::RendererOptions::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("linear"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -333,12 +349,17 @@ impl Gfx {
         let u_blur_h: Vec<_> = (0..MAX_BLUR).map(|_| ubuf("u-blur-h")).collect();
         let u_blur_v: Vec<_> = (0..MAX_BLUR).map(|_| ubuf("u-blur-v")).collect();
         let u_composite = ubuf("u-composite");
+        let u_image = ubuf("u-image");
 
         let targets = make_targets(
             &device, &post_layout, &sampler, &u_bright, &u_blur_h, &u_blur_v, &u_composite, config.width, config.height,
         );
 
         Ok(Self {
+            egui,
+            p_image,
+            u_image,
+            bg_image: None,
             surface,
             device,
             queue,
@@ -362,6 +383,76 @@ impl Gfx {
             targets,
             info,
         })
+    }
+
+    /// Set or clear the background picture (RGBA8, sRGB).
+    pub fn set_background(&mut self, img: Option<(u32, u32, Vec<u8>)>) {
+        let Some((w, h, data)) = img else {
+            self.bg_image = None;
+            return;
+        };
+        let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("background"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) },
+            size,
+        );
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bg-image"),
+            layout: &self.post_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                wgpu::BindGroupEntry { binding: 3, resource: self.u_image.as_entire_binding() },
+            ],
+        });
+        self.bg_image = Some((bg, w as f32 / h.max(1) as f32));
+    }
+
+    /// Upload new/changed menu textures. Call before acquiring the frame.
+    pub fn ui_upload(&mut self, t: &mut egui::TexturesDelta) {
+        for (id, deltas) in t.set.drain() {
+            for delta in deltas.iter() {
+                if std::env::var("PV_DEBUG_UI").is_ok() {
+                    crate::log!("ui tex {:?} size {:?} pos {:?}", id, delta.image.size(), delta.pos);
+                }
+                self.egui.update_texture(&self.device, &self.queue, id, delta);
+            }
+        }
+    }
+
+    /// Release menu textures egui no longer needs. Call after the frame is submitted (or skipped).
+    pub fn ui_free(&mut self, t: &mut egui::TexturesDelta) {
+        for id in t.free.drain() {
+            self.egui.free_texture(&id);
+        }
+        t.clear();
+    }
+
+    pub fn has_background(&self) -> bool {
+        self.bg_image.is_some()
+    }
+
+    pub fn max_texture_side(&self) -> usize {
+        self.device.limits().max_texture_dimension_2d as usize
     }
 
     pub fn present_mode(&self) -> wgpu::PresentMode {
@@ -416,7 +507,7 @@ impl Gfx {
         }
     }
 
-    pub fn render(&mut self, frame: wgpu::SurfaceTexture, list: &DrawList, s: &Settings, time: f32) {
+    pub fn render(&mut self, frame: wgpu::SurfaceTexture, list: &DrawList, s: &Settings, time: f32, ui: Option<UiPaint>) {
         let (w, h) = (self.config.width, self.config.height);
         self.queue.write_buffer(
             &self.globals_buf,
@@ -463,11 +554,22 @@ impl Gfx {
             }
         }
         self.queue.write_buffer(&self.u_composite, 0, bytemuck::bytes_of(&base));
+        if let Some((_, ia)) = &self.bg_image {
+            let sa = w as f32 / h.max(1) as f32;
+            let dir = if sa > *ia { [1.0, ia / sa] } else { [sa / ia, 1.0] };
+            let p = PostParams { dir, intensity: s.background.image_brightness.max(0.0), ..Default::default() };
+            self.queue.write_buffer(&self.u_image, 0, bytemuck::bytes_of(&p));
+        }
 
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         {
             let mut pass = begin(&mut enc, &self.targets.scene, "scene");
+            if let Some((bg, _)) = &self.bg_image {
+                pass.set_pipeline(&self.p_image);
+                pass.set_bind_group(0, bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
             pass.set_bind_group(0, &self.globals_bg, &[]);
             pass.set_vertex_buffer(0, self.inst_buf.slice(..));
             for (blend, range) in &list.batches {
@@ -489,7 +591,34 @@ impl Gfx {
             }
         }
         fullscreen(&mut enc, &view, &self.p_composite, &self.targets.bg_composite, "composite");
-        self.queue.submit(Some(enc.finish()));
+        let mut extra_cmds = Vec::new();
+        if let Some(ui) = &ui {
+            if !ui.prims.is_empty() {
+                let sd = egui_wgpu::ScreenDescriptor { size_in_pixels: [w, h], pixels_per_point: ui.ppp };
+                extra_cmds = self.egui.update_buffers(&self.device, &self.queue, &mut enc, &ui.prims, &sd);
+                let mut pass = enc
+                    .begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("ui"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    })
+                    .forget_lifetime();
+                self.egui.render(&mut pass, &ui.prims, &sd);
+            }
+        }
+        extra_cmds.push(enc.finish());
+        self.queue.submit(extra_cmds);
+        if let Some(mut ui) = ui {
+            self.ui_free(&mut ui.textures);
+        }
         self.queue.present(frame);
     }
 }

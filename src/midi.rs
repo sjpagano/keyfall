@@ -116,15 +116,15 @@ fn scan_loop(
                         names.push(name.clone());
                     }
                     Err(e) => {
-                        eprintln!("MIDI: could not open '{name}': {e} (is another app using it?)");
+                        crate::log!("MIDI: could not open '{name}': {e} (is another app using it?)");
                         names.push(format!("{name} (busy)"));
                     }
                 }
             }
             if names.is_empty() {
-                eprintln!("MIDI: no input devices found; still looking...");
+                crate::log!("MIDI: no input devices found; still looking...");
             } else {
-                eprintln!("MIDI inputs: {}", names.join(", "));
+                crate::log!("MIDI inputs: {}", names.join(", "));
             }
             connected = wanted;
             *status.lock().unwrap() = names;
@@ -147,11 +147,11 @@ pub fn open_output(filter: &str) -> Option<MidiOutputConnection> {
     let name = mo.port_name(&port).unwrap_or_default();
     match mo.connect(&port, "piano-viz-out") {
         Ok(c) => {
-            eprintln!("MIDI playback output: {name}");
+            crate::log!("MIDI playback output: {name}");
             Some(c)
         }
         Err(e) => {
-            eprintln!("MIDI output '{name}' failed: {e}");
+            crate::log!("MIDI output '{name}' failed: {e}");
             None
         }
     }

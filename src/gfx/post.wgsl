@@ -73,3 +73,10 @@ fn fs_composite(v: V) -> @location(0) vec4<f32> {
     c *= 1.0 - p.vignette * smoothstep(0.35, 0.85, d);
     return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
+
+// Background picture, "cover" fit. dir = visible uv span, intensity = brightness.
+@fragment
+fn fs_image(v: V) -> @location(0) vec4<f32> {
+    let uv = vec2<f32>(0.5) + (v.uv - vec2<f32>(0.5)) * p.dir;
+    return vec4<f32>(textureSample(ta, s, uv).rgb * p.intensity, 1.0);
+}

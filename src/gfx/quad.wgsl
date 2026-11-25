@@ -10,6 +10,7 @@ struct VIn {
     @location(1) color: vec4<f32>,  // linear rgb (HDR allowed), alpha
     @location(2) params: vec4<f32>, // corner radius / thickness, glow margin px, kind, glow strength
     @location(3) extra: vec4<f32>,  // kind-specific
+    @location(4) extra2: vec4<f32>, // kind-specific
 };
 
 struct VOut {
@@ -19,6 +20,7 @@ struct VOut {
     @location(2) color: vec4<f32>,
     @location(3) params: vec4<f32>,
     @location(4) extra: vec4<f32>,
+    @location(5) extra2: vec4<f32>,
 };
 
 @vertex
@@ -35,6 +37,7 @@ fn vs_main(v: VIn) -> VOut {
     o.color = v.color;
     o.params = v.params;
     o.extra = v.extra;
+    o.extra2 = v.extra2;
     return o;
 }
 
@@ -75,6 +78,14 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
         return vec4<f32>(c.rgb * (fill + glow) * c.a, 0.0);
     }
 
+    // 7: light beam. extra.x/y = alpha at top/bottom; soft horizontal falloff
+    if (kind == 7) {
+        let fx = v.local.x / hs.x;
+        let across = exp(-fx * fx * 3.0) * (1.0 - smoothstep(0.85, 1.0, abs(fx)));
+        let fade = mix(v.extra.x, v.extra.y, uv.y);
+        return vec4<f32>(c.rgb * across * fade * c.a, 0.0);
+    }
+
     let r = min(v.params.x, min(hs.x, hs.y));
     let d = sd_box(v.local, hs, r);
     let fill = 1.0 - smoothstep(-0.7, 0.7, d);
@@ -97,10 +108,18 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
         return vec4<f32>(col * fill * c.a + c.rgb * glow, fill * c.a);
     }
 
-    // 0: glowing rounded bar (notes, lines). extra.x/y = alpha at top/bottom, extra.z = rim highlight
+    // 0: glowing rounded bar (notes, lines). extra.x/y = alpha at top/bottom, extra.z = rim highlight,
+    // extra.w = gradient (+ darkens top, - darkens bottom), extra2.x/y = outline width / brightness
     let fade = mix(v.extra.x, v.extra.y, uv.y);
     let rim = smoothstep(-3.0, -0.2, d) * fill * v.extra.z;
     let glow = glow_of(d, margin, v.params.w) * (1.0 - fill);
-    let rgb = c.rgb * (fill * (1.0 + rim * 1.5) + glow) * fade * c.a;
+    var grad = 1.0;
+    if (v.extra.w > 0.0) { grad = 1.0 - v.extra.w * (1.0 - uv.y); }
+    if (v.extra.w < 0.0) { grad = 1.0 + v.extra.w * uv.y; }
+    var outline = 0.0;
+    if (v.extra2.x > 0.0) {
+        outline = smoothstep(-v.extra2.x - 0.7, -v.extra2.x + 0.7, d) * fill * (v.extra2.y - 1.0);
+    }
+    let rgb = c.rgb * (fill * (grad * (1.0 + rim * 1.5) + outline) + glow) * fade * c.a;
     return vec4<f32>(rgb, fill * fade * c.a);
 }

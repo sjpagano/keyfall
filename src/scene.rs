@@ -1,6 +1,6 @@
 //! Visual state (held keys, note bars, particles, ripples) and per-frame draw-list building.
 
-use crate::gfx::{Blend, DrawList, Quad, K_BG, K_BLACK, K_RECT, K_RING, K_SOFT, K_WHITE};
+use crate::gfx::{Blend, DrawList, Quad, K_BEAM, K_BG, K_BLACK, K_RECT, K_RING, K_SOFT, K_WHITE};
 use crate::settings::Settings;
 use crate::song::Player;
 
@@ -394,7 +394,7 @@ impl Scene {
     }
 
     /// Build all draw calls for this frame.
-    pub fn build(&self, now: f64, s: &Settings, lay: &Layout, player: Option<&Player>, out: &mut DrawList) {
+    pub fn build(&self, now: f64, s: &Settings, lay: &Layout, player: Option<&Player>, has_bg_image: bool, out: &mut DrawList) {
         out.clear();
         let t = now as f32;
 
@@ -402,12 +402,13 @@ impl Scene {
         out.begin(Blend::Alpha);
         let top = hex(&s.background.top);
         let bot = hex(&s.background.bottom);
-        out.push(Quad {
+        if !has_bg_image { out.push(Quad {
             rect: [0.0, 0.0, lay.w, lay.h],
             color: [top[0], top[1], top[2], 1.0],
             params: [0.0, 0.0, K_BG, 0.0],
             extra: [bot[0], bot[1], bot[2], 0.0],
-        });
+            ..Default::default()
+        }); }
 
         // stars
         if !self.stars.is_empty() {
@@ -422,6 +423,7 @@ impl Scene {
                     color: [b, b, b * 1.1, tw],
                     params: [0.0, 0.0, K_SOFT, 0.0],
                     extra: [0.0; 4],
+                    ..Default::default()
                 });
             }
         }
@@ -437,6 +439,32 @@ impl Scene {
                     color: [c[0], c[1], c[2], s.layout.octave_line_alpha],
                     params: [0.0, 0.0, K_RECT, 0.0],
                     extra: [1.0, 1.0, 0.0, 0.0],
+                    ..Default::default()
+                });
+            }
+        }
+
+        // light beams from held keys
+        if s.keys.beams && s.keys.beam_intensity > 0.0 {
+            out.begin(Blend::Add);
+            let len = lay.area * s.keys.beam_length.clamp(0.05, 1.0);
+            for p in 0..128u8 {
+                let Some(h) = self.live[p as usize].or(self.file[p as usize]) else { continue };
+                if lay.key_w[p as usize] <= 0.0 {
+                    continue;
+                }
+                let col = note_color(s, p, h.vel, h.ch);
+                let age = (now - h.since) as f32;
+                let k = s.keys.beam_intensity * (0.5 + 0.5 * h.vel as f32 / 127.0) * (1.0 + 0.8 * (-age * 5.0).exp());
+                let bw = lay.key_w[p as usize].max(lay.w / 52.0 * 0.6) * s.keys.beam_width;
+                let rect = lay.span_rect(lay.center(p) - bw * 0.5, bw, 0.0, len);
+                let (at, ab) = if lay.bottom { (0.0, 1.0) } else { (1.0, 0.0) };
+                out.push(Quad {
+                    rect,
+                    color: [col[0] * k, col[1] * k, col[2] * k, 1.0],
+                    params: [0.0, 0.0, K_BEAM, 0.0],
+                    extra: [at, ab, 0.0, 0.0],
+                    ..Default::default()
                 });
             }
         }
@@ -501,6 +529,7 @@ impl Scene {
                     color: [r.col[0], r.col[1], r.col[2], a],
                     params: [rc.thickness, rc.thickness * 4.0, K_RING, 0.6],
                     extra: [0.0; 4],
+                    ..Default::default()
                 });
             }
         }
@@ -519,6 +548,7 @@ impl Scene {
                     color: [col[0] * b, col[1] * b, col[2] * b, lf.sqrt()],
                     params: [0.0, 0.0, K_SOFT, 0.0],
                     extra: [0.0; 4],
+                    ..Default::default()
                 });
             }
         }
@@ -544,11 +574,13 @@ impl Scene {
                     continue;
                 }
                 let c = key_col(p, white);
+                let dep = if held(p).is_some() { s.keys.press_depth } else { 0.0 } * if lay.bottom { 1.0 } else { -1.0 };
                 out.push(Quad {
-                    rect: [lay.key_x[p as usize] + 0.5, ky, lay.key_w[p as usize] - 1.0, lay.kb_h],
+                    rect: [lay.key_x[p as usize] + 0.5, ky + dep, lay.key_w[p as usize] - 1.0, lay.kb_h],
                     color: [c[0], c[1], c[2], 1.0],
                     params: [2.5, 0.0, K_WHITE, 0.0],
                     extra: [flip, 0.0, 0.0, 0.0],
+                    ..Default::default()
                 });
             }
             let bh = lay.kb_h * 0.62;
@@ -558,11 +590,13 @@ impl Scene {
                     continue;
                 }
                 let c = key_col(p, black);
+                let dep = if held(p).is_some() { s.keys.press_depth * 0.7 } else { 0.0 } * if lay.bottom { 1.0 } else { -1.0 };
                 out.push(Quad {
-                    rect: [lay.key_x[p as usize], by, lay.key_w[p as usize], bh],
+                    rect: [lay.key_x[p as usize], by + dep, lay.key_w[p as usize], bh],
                     color: [c[0], c[1], c[2], 1.0],
                     params: [2.0, 0.0, K_BLACK, 0.0],
                     extra: [flip, 0.0, 0.0, 0.0],
+                    ..Default::default()
                 });
             }
             if s.keys.edge_line {
@@ -573,6 +607,7 @@ impl Scene {
                     color: [c[0] * 1.4, c[1] * 1.4, c[2] * 1.4, 1.0],
                     params: [0.0, 6.0, K_RECT, 0.5],
                     extra: [1.0, 1.0, 0.0, 0.0],
+                    ..Default::default()
                 });
             }
             // flares where active notes meet the keys
@@ -595,6 +630,7 @@ impl Scene {
                         color: [col[0] * k, col[1] * k, col[2] * k, 1.0],
                         params: [0.0, 0.0, K_SOFT, 0.0],
                         extra: [0.0; 4],
+                        ..Default::default()
                     });
                     let cw = fw * 0.35;
                     out.push(Quad {
@@ -602,6 +638,7 @@ impl Scene {
                         color: [k, k, k, 0.8],
                         params: [0.0, 0.0, K_SOFT, 0.0],
                         extra: [0.0; 4],
+                        ..Default::default()
                     });
                 }
             }
@@ -629,12 +666,14 @@ impl Scene {
         let rect = lay.span_rect(x, w, d0, d1);
         // uv.y = 0 at the top of the rect
         let (a_top, a_bot) = if lay.bottom { (a_far, a_near) } else { (a_near, a_far) };
+        let grad = n.gradient.clamp(0.0, 1.0) * if lay.bottom { 1.0 } else { -1.0 };
         out.begin(Blend::Alpha);
         out.push(Quad {
             rect,
             color: [col[0] * k, col[1] * k, col[2] * k, 1.0],
             params: [n.corner_radius, n.glow_size, K_RECT, n.glow_strength],
-            extra: [a_top, a_bot, n.edge_highlight, 0.0],
+            extra: [a_top, a_bot, n.edge_highlight, grad],
+            extra2: [n.outline.max(0.0), n.outline_brightness, 0.0, 0.0],
         });
     }
 }

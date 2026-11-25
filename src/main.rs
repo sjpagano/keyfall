@@ -1,21 +1,28 @@
 //! Piano Visualizer: low-latency MIDI piano visualizer with a built-in SF2 piano.
 //!
 //! Frame order is chosen for minimum input-to-photon latency:
-//!   1. optional frame-cap wait
+//!   1. optional frame-cap wait, settings menu (egui) and housekeeping
 //!   2. acquire swapchain image (where vsync/back-pressure blocks)
 //!   3. drain MIDI that arrived up to *this instant*
 //!   4. simulate + build + submit + present
 //! so every frame shows input that is at most a few hundred microseconds old when GPU work starts.
 
+// Release builds are a normal windowed app with no console; logs go to piano-viz.log.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+#[macro_use]
+mod log;
 mod audio;
 mod gfx;
 mod midi;
 mod scene;
 mod settings;
 mod song;
+mod ui;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -26,18 +33,31 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use audio::{AudioEngine, AudioTx};
-use gfx::{DrawList, Gfx};
+use gfx::{DrawList, Gfx, UiPaint};
 use midi::MidiHub;
 use scene::{Layout, Scene};
-use settings::{Settings, SettingsManager};
+use settings::{AudioCfg, DisplayCfg, MidiCfg, Settings, SettingsManager};
 use song::{Player, Recorder, Song};
+use ui::{SettingsPanel, UiAction, UiInfo};
+
+type BgImage = (String, Option<(u32, u32, Vec<u8>)>);
 
 struct App {
     mgr: SettingsManager,
     s: Settings,
+    saved: Settings,
+    dirty_since: Option<Instant>,
+    applied_audio: AudioCfg,
+    applied_midi: MidiCfg,
+    applied_display: DisplayCfg,
+    bg_requested: String,
+    bg_rx: Option<Receiver<BgImage>>,
     t0: Instant,
     window: Option<Arc<Window>>,
     gfx: Option<Gfx>,
+    ui_ctx: egui::Context,
+    ui_state: Option<egui_winit::State>,
+    panel: SettingsPanel,
     scene: Scene,
     list: DrawList,
     audio: AudioEngine,
@@ -45,17 +65,17 @@ struct App {
     play_live: Arc<AtomicBool>,
     hub: MidiHub,
     midi_out: Option<midir::MidiOutputConnection>,
-    midi_out_name: String,
     player: Option<Player>,
     recorder: Option<Recorder>,
     mods: ModifiersState,
     last_frame: Instant,
-    // stats
     frames: u32,
     stat_t: Instant,
     lat_sum: f64,
     lat_n: u32,
     lat_max: f64,
+    fps_last: f64,
+    lat_last: f64,
     title_extra: String,
     pending_file: Option<PathBuf>,
     demo: Option<Demo>,
@@ -108,27 +128,44 @@ impl Demo {
 impl App {
     fn new(pending_file: Option<PathBuf>) -> Self {
         let mut mgr = SettingsManager::new();
+        log::init(&mgr.base_dir.join("piano-viz.log"));
         let s = match mgr.load() {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("Settings error, using defaults: {e}");
+                log!("Settings error, using defaults: {e}");
                 Settings::default()
             }
         };
-        eprintln!("Config: {}", mgr.config_path.display());
+        log!("Config: {}", mgr.config_path.display());
+        // normalise the file (adds new options, applies migrations)
+        if let Err(e) = mgr.save_config(&s) {
+            log!("Could not write config: {e}");
+        }
         let mut audio = AudioEngine::new();
         let audio_tx = audio.sender();
         audio.apply(&s.audio);
         let play_live = Arc::new(AtomicBool::new(s.audio.enabled && s.audio.play_live_input));
         let hub = MidiHub::start(&s.midi.input_filter, audio_tx.clone(), play_live.clone());
         let midi_out = midi::open_output(&s.midi.playback_output);
+        let ui_ctx = egui::Context::default();
+        SettingsPanel::style(&ui_ctx);
+        ui_ctx.set_zoom_factor(s.display.ui_scale.clamp(0.5, 3.0));
         Self {
-            midi_out_name: s.midi.playback_output.clone(),
+            saved: s.clone(),
+            dirty_since: None,
+            applied_audio: s.audio.clone(),
+            applied_midi: s.midi.clone(),
+            applied_display: s.display.clone(),
+            bg_requested: String::new(),
+            bg_rx: None,
             mgr,
             s,
             t0: Instant::now(),
             window: None,
             gfx: None,
+            ui_ctx,
+            ui_state: None,
+            panel: SettingsPanel::new(),
             scene: Scene::new(),
             list: DrawList::default(),
             audio,
@@ -145,6 +182,8 @@ impl App {
             lat_sum: 0.0,
             lat_n: 0,
             lat_max: 0.0,
+            fps_last: 0.0,
+            lat_last: 0.0,
             title_extra: String::new(),
             pending_file,
             demo: None,
@@ -155,49 +194,151 @@ impl App {
         self.t0.elapsed().as_secs_f64()
     }
 
-    fn apply_settings(&mut self) {
-        self.audio.apply(&self.s.audio);
-        self.play_live.store(self.s.audio.enabled && self.s.audio.play_live_input, Ordering::Relaxed);
-        self.hub.set_filter(&self.s.midi.input_filter);
-        if self.s.midi.playback_output != self.midi_out_name {
-            self.midi_out_name = self.s.midi.playback_output.clone();
-            self.midi_out = midi::open_output(&self.midi_out_name);
+    /// Push any changed settings to the subsystems that need them, and auto-save.
+    fn sync_settings(&mut self) {
+        if self.s.audio != self.applied_audio {
+            self.audio.apply(&self.s.audio);
+            self.play_live.store(self.s.audio.enabled && self.s.audio.play_live_input, Ordering::Relaxed);
+            self.applied_audio = self.s.audio.clone();
         }
-        if let Some(g) = self.gfx.as_mut() {
-            g.reconfigure(&self.s);
+        if self.s.midi != self.applied_midi {
+            self.hub.set_filter(&self.s.midi.input_filter);
+            if self.s.midi.playback_output != self.applied_midi.playback_output {
+                self.midi_out = midi::open_output(&self.s.midi.playback_output);
+            }
+            self.applied_midi = self.s.midi.clone();
         }
-        if let Some(w) = &self.window {
-            let fs = w.fullscreen().is_some();
-            if fs != self.s.display.fullscreen {
-                w.set_fullscreen(if self.s.display.fullscreen { Some(Fullscreen::Borderless(None)) } else { None });
+        if self.s.display != self.applied_display {
+            if let Some(g) = self.gfx.as_mut() {
+                g.reconfigure(&self.s);
+            }
+            if let Some(w) = &self.window {
+                if w.fullscreen().is_some() != self.s.display.fullscreen {
+                    w.set_fullscreen(if self.s.display.fullscreen { Some(Fullscreen::Borderless(None)) } else { None });
+                }
+            }
+            self.ui_ctx.set_zoom_factor(self.s.display.ui_scale.clamp(0.5, 3.0));
+            self.applied_display = self.s.display.clone();
+        }
+        if self.s.background.image != self.bg_requested && self.gfx.is_some() {
+            self.bg_requested = self.s.background.image.clone();
+            let path = self.bg_requested.clone();
+            if path.is_empty() {
+                if let Some(g) = self.gfx.as_mut() {
+                    g.set_background(None);
+                }
+            } else {
+                let max = self.gfx.as_ref().map(|g| g.max_texture_side()).unwrap_or(4096).min(8192) as u32;
+                let (tx, rx) = channel();
+                self.bg_rx = Some(rx);
+                std::thread::spawn(move || {
+                    let img = image::open(&path).map(|i| {
+                        let i = if i.width() > max || i.height() > max { i.thumbnail(max, max) } else { i };
+                        let rgba = i.to_rgba8();
+                        (rgba.width(), rgba.height(), rgba.into_raw())
+                    });
+                    if let Err(e) = &img {
+                        log!("Background image '{path}': {e}");
+                    }
+                    let _ = tx.send((path, img.ok()));
+                });
+            }
+        }
+        if let Some(rx) = &self.bg_rx {
+            if let Ok((path, img)) = rx.try_recv() {
+                self.bg_rx = None;
+                if path == self.s.background.image {
+                    if let Some(g) = self.gfx.as_mut() {
+                        g.set_background(img);
+                    }
+                }
+            }
+        }
+        // auto-save shortly after the last change
+        if self.s != self.saved {
+            match self.dirty_since {
+                None => self.dirty_since = Some(Instant::now()),
+                Some(t) if t.elapsed() > Duration::from_millis(800) => {
+                    if let Err(e) = self.mgr.save_config(&self.s) {
+                        log!("Could not save settings: {e}");
+                    }
+                    self.saved = self.s.clone();
+                    self.dirty_since = None;
+                }
+                _ => {}
             }
         }
     }
 
+    /// Reload config.toml (after an outside edit).
     fn reload(&mut self) {
         match self.mgr.load() {
             Ok(s) => {
                 self.s = s;
-                self.apply_settings();
+                self.saved = self.s.clone();
                 self.flash(format!("loaded {}", self.mgr.preset_name()));
             }
             Err(e) => {
-                eprintln!("{e}");
-                self.flash("config error (see console)".into());
+                log!("{e}");
+                self.flash("config error (see About > log)".into());
+            }
+        }
+    }
+
+    /// Apply a preset's look, keeping devices, sound and playback settings.
+    fn apply_preset(&mut self, i: Option<usize>) {
+        self.mgr.scan_presets();
+        if let Some(i) = i {
+            if i >= self.mgr.preset_files.len() {
+                self.flash(format!("no preset {}", i + 1));
+                return;
+            }
+        }
+        self.mgr.active_preset = i;
+        match self.mgr.load() {
+            Ok(mut n) => {
+                n.audio = self.s.audio.clone();
+                n.midi = self.s.midi.clone();
+                n.display = self.s.display.clone();
+                n.playback = self.s.playback.clone();
+                n.recording = self.s.recording.clone();
+                self.s = n;
+                self.flash(format!("preset {}", self.mgr.preset_name()));
+            }
+            Err(e) => {
+                log!("{e}");
+                self.flash("preset error (see About > log)".into());
             }
         }
     }
 
     fn flash(&mut self, msg: String) {
-        eprintln!("{msg}");
+        log!("{msg}");
         self.title_extra = msg;
+    }
+
+    fn open_file(&mut self, path: PathBuf) {
+        let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        match ext.as_str() {
+            "sf2" => {
+                let p = path.to_string_lossy().into_owned();
+                self.s.audio.soundfont = p.clone();
+                self.s.audio.recent_soundfonts.retain(|x| !x.eq_ignore_ascii_case(&p));
+                self.s.audio.recent_soundfonts.insert(0, p);
+                self.flash("loading soundfont".into());
+            }
+            "png" | "jpg" | "jpeg" | "webp" | "bmp" => {
+                self.s.background.image = path.to_string_lossy().into_owned();
+            }
+            _ => self.load_song(path),
+        }
     }
 
     fn load_song(&mut self, path: PathBuf) {
         match Song::load(&path) {
             Ok(song) => {
                 self.stop_song_sound();
-                eprintln!("Loaded {} ({} notes, {:.0}s)", song.name, song.notes.len(), song.duration);
+                log!("Loaded {} ({} notes, {:.0}s)", song.name, song.notes.len(), song.duration);
                 self.flash(format!("playing {}", song.name));
                 self.player = Some(Player::new(song, self.s.playback.lead_in));
             }
@@ -222,16 +363,82 @@ impl App {
         }
     }
 
-    fn seek(&mut self, delta: f64) {
+    fn seek_to(&mut self, t: f64) {
         self.stop_song_sound();
         if let Some(p) = self.player.as_mut() {
-            let to = p.pos + delta;
-            p.seek(to);
+            p.seek(t);
             let ctl = p.controller_state();
-            for b in ctl {
-                if self.s.audio.play_files {
+            if self.s.audio.play_files {
+                for b in ctl {
                     self.audio_tx.midi(b);
                 }
+            }
+        }
+    }
+
+    fn seek(&mut self, delta: f64) {
+        if let Some(p) = &self.player {
+            let t = p.pos + delta;
+            self.seek_to(t);
+        }
+    }
+
+    fn play_pause(&mut self) {
+        let mut stop = false;
+        if let Some(p) = self.player.as_mut() {
+            p.playing = !p.playing;
+            stop = !p.playing;
+        }
+        if stop {
+            self.stop_song_sound();
+        }
+    }
+
+    fn toggle_record(&mut self) {
+        if let Some(rec) = self.recorder.take() {
+            let n = rec.len();
+            let f = Path::new(&self.s.recording.folder);
+            let folder = if f.is_absolute() { f.to_path_buf() } else { self.mgr.base_dir.join(f) };
+            match rec.save(&folder) {
+                Ok(p) => self.flash(format!("saved {n} events to {}", p.display())),
+                Err(e) => self.flash(format!("recording failed: {e}")),
+            }
+        } else {
+            self.recorder = Some(Recorder::start());
+            self.flash("recording...".into());
+        }
+    }
+
+    fn handle_action(&mut self, a: UiAction) {
+        match a {
+            UiAction::ApplyPreset(i) => self.apply_preset(Some(i)),
+            UiAction::SavePreset(name) => match self.mgr.save_preset(&self.s, &name) {
+                Ok(p) => self.flash(format!("saved preset {}", p.display())),
+                Err(e) => self.flash(format!("save failed: {e}")),
+            },
+            UiAction::ResetDefaults => {
+                let mut d = Settings::default();
+                d.audio = self.s.audio.clone();
+                d.midi = self.s.midi.clone();
+                self.s = d;
+                self.mgr.active_preset = None;
+                self.flash("reset to defaults".into());
+            }
+            UiAction::OpenMidi(p) => self.open_file(p),
+            UiAction::PlayPause => self.play_pause(),
+            UiAction::StopSong => {
+                self.stop_song_sound();
+                self.player = None;
+            }
+            UiAction::SeekTo(t) => self.seek_to(t),
+            UiAction::ToggleRecord => self.toggle_record(),
+            UiAction::RescanMidi => self.hub.force_rescan(),
+            UiAction::OpenFolder(p) => {
+                let _ = std::fs::create_dir_all(&p);
+                #[cfg(windows)]
+                let _ = std::process::Command::new("explorer").arg(&p).spawn();
+                #[cfg(not(windows))]
+                let _ = std::process::Command::new("xdg-open").arg(&p).spawn();
             }
         }
     }
@@ -242,35 +449,18 @@ impl App {
             Key::Named(NamedKey::Escape) => {
                 if let Some(w) = &self.window {
                     if w.fullscreen().is_some() {
-                        w.set_fullscreen(None);
                         self.s.display.fullscreen = false;
                         return;
                     }
                 }
                 el.exit();
             }
-            Key::Named(NamedKey::F11) | Key::Named(NamedKey::Enter) if key != Key::Named(NamedKey::Enter) || self.mods.alt_key() => {
-                self.s.display.fullscreen = !self.s.display.fullscreen;
-                self.apply_settings();
-            }
-            Key::Named(NamedKey::Space) => {
-                if let Some(p) = self.player.as_mut() {
-                    p.playing = !p.playing;
-                    if !p.playing {
-                        self.stop_song_sound();
-                    }
-                }
-            }
+            Key::Named(NamedKey::F11) => self.s.display.fullscreen = !self.s.display.fullscreen,
+            Key::Named(NamedKey::Enter) if self.mods.alt_key() => self.s.display.fullscreen = !self.s.display.fullscreen,
+            Key::Named(NamedKey::Space) => self.play_pause(),
             Key::Named(NamedKey::ArrowLeft) => self.seek(-5.0),
             Key::Named(NamedKey::ArrowRight) => self.seek(5.0),
-            Key::Named(NamedKey::Home) => {
-                let lead = self.s.playback.lead_in;
-                if let Some(p) = self.player.as_mut() {
-                    let back = -lead - p.pos;
-                    let _ = p;
-                    self.seek(back);
-                }
-            }
+            Key::Named(NamedKey::Home) => self.seek_to(-self.s.playback.lead_in),
             Key::Named(NamedKey::ArrowUp) => {
                 self.s.notes.speed = (self.s.notes.speed * 1.15).min(5000.0);
                 self.flash(format!("note speed {:.0}", self.s.notes.speed));
@@ -282,23 +472,10 @@ impl App {
             Key::Character(c) => {
                 let c = c.to_lowercase();
                 match c.as_str() {
-                    "s" if ctrl => match self.mgr.save_preset(&self.s) {
-                        Ok(p) => self.flash(format!("saved preset {}", p.display())),
-                        Err(e) => self.flash(format!("save failed: {e}")),
-                    },
-                    "0" => {
-                        self.mgr.active_preset = None;
-                        self.reload();
-                    }
+                    "s" if ctrl => self.handle_action(UiAction::SavePreset(String::new())),
+                    "0" => self.apply_preset(None),
                     d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() => {
-                        self.mgr.scan_presets();
-                        let i = (d.as_bytes()[0] - b'1') as usize;
-                        if i < self.mgr.preset_files.len() {
-                            self.mgr.active_preset = Some(i);
-                            self.reload();
-                        } else {
-                            self.flash(format!("no preset {}", i + 1));
-                        }
+                        self.apply_preset(Some((d.as_bytes()[0] - b'1') as usize));
                     }
                     "n" => toggle(&mut self.s.notes.enabled, "notes", &mut self.title_extra),
                     "p" => toggle(&mut self.s.particles.enabled, "particles", &mut self.title_extra),
@@ -307,12 +484,8 @@ impl App {
                     "k" => toggle(&mut self.s.layout.show_keyboard, "keyboard", &mut self.title_extra),
                     "l" => toggle(&mut self.s.keys.light_up, "key lighting", &mut self.title_extra),
                     "f" => toggle(&mut self.s.keys.flare, "flares", &mut self.title_extra),
-                    "a" => {
-                        self.s.audio.play_live_input = !self.s.audio.play_live_input;
-                        self.apply_settings();
-                        let on = self.s.audio.play_live_input;
-                        self.flash(format!("piano sound for live input {}", if on { "on" } else { "off" }));
-                    }
+                    "h" => toggle(&mut self.s.keys.beams, "light beams", &mut self.title_extra),
+                    "a" => toggle(&mut self.s.audio.play_live_input, "piano sound for live input", &mut self.title_extra),
                     "t" => {
                         self.s.layout.keyboard_position =
                             if self.s.layout.keyboard_position == "top" { "bottom".into() } else { "top".into() };
@@ -331,40 +504,15 @@ impl App {
                             _ => "immediate",
                         }
                         .into();
-                        self.apply_settings();
-                        let pm = self.gfx.as_ref().map(|g| format!("{:?}", g.present_mode())).unwrap_or_default();
-                        self.flash(format!("present mode {pm}"));
                     }
-                    "r" => {
-                        if let Some(rec) = self.recorder.take() {
-                            let n = rec.len();
-                            let folder = self.mgr.base_dir.join(&self.s.recording.folder);
-                            match rec.save(&folder) {
-                                Ok(p) => self.flash(format!("saved {n} events to {}", p.display())),
-                                Err(e) => self.flash(format!("recording failed: {e}")),
-                            }
-                        } else {
-                            self.recorder = Some(Recorder::start());
-                            self.flash("recording...".into());
-                        }
-                    }
+                    "r" => self.toggle_record(),
                     "m" => {
                         self.hub.force_rescan();
                         self.flash("rescanning MIDI devices".into());
                     }
-                    "[" => {
-                        self.s.playback.speed = (self.s.playback.speed - 0.1).max(0.1);
-                        self.flash(format!("playback speed {:.1}x", self.s.playback.speed));
-                    }
-                    "]" => {
-                        self.s.playback.speed = (self.s.playback.speed + 0.1).min(4.0);
-                        self.flash(format!("playback speed {:.1}x", self.s.playback.speed));
-                    }
-                    "x" => {
-                        self.stop_song_sound();
-                        self.player = None;
-                        self.flash("playback stopped".into());
-                    }
+                    "[" => self.s.playback.speed = (self.s.playback.speed - 0.1).max(0.1),
+                    "]" => self.s.playback.speed = (self.s.playback.speed + 0.1).min(4.0),
+                    "x" => self.handle_action(UiAction::StopSong),
                     _ => {}
                 }
             }
@@ -372,8 +520,40 @@ impl App {
         }
     }
 
+    /// Run the settings menu. Done before the swapchain acquire so it never delays note input.
+    fn run_ui(&mut self) -> Option<UiPaint> {
+        let window = self.window.clone()?;
+        let state = self.ui_state.as_mut()?;
+        let raw = state.take_egui_input(&window);
+        let info = UiInfo {
+            presets: self.mgr.preset_names(),
+            active_preset: self.mgr.active_preset,
+            midi_connected: self.hub.status.lock().map(|v| v.clone()).unwrap_or_default(),
+            audio_status: self.audio.status.clone(),
+            audio_loading: self.audio.is_loading(),
+            sample_rate: self.audio.sample_rate(),
+            gpu: self.gfx.as_ref().map(|g| g.info.clone()).unwrap_or_default(),
+            present_mode: self.gfx.as_ref().map(|g| format!("{:?}", g.present_mode())).unwrap_or_default(),
+            fps: self.fps_last,
+            latency_ms: self.lat_last,
+            song: self.player.as_ref().map(|p| (p.song.name.clone(), p.pos, p.song.duration, p.playing)),
+            recording: self.recorder.is_some(),
+            base_dir: self.mgr.base_dir.clone(),
+        };
+        let mut acts = Vec::new();
+        let panel = &mut self.panel;
+        let s = &mut self.s;
+        let out = self.ui_ctx.run_ui(raw, |ui| acts = panel.draw(ui, s, &info));
+        self.ui_state.as_mut()?.handle_platform_output(&window, out.platform_output);
+        for a in acts {
+            self.handle_action(a);
+        }
+        let prims = self.ui_ctx.tessellate(out.shapes, out.pixels_per_point);
+        Some(UiPaint { prims, textures: out.textures_delta, ppp: out.pixels_per_point })
+    }
+
     fn frame(&mut self) {
-        // 1. frame cap (before acquiring input, so it adds no input latency)
+        // 1. frame cap (before reading input, so waiting never makes input older)
         if self.s.display.max_fps > 0 {
             let target = self.last_frame + Duration::from_secs_f64(1.0 / self.s.display.max_fps as f64);
             loop {
@@ -393,26 +573,38 @@ impl App {
         let dt = (frame_start - self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = frame_start;
 
-        // housekeeping that may block briefly happens before acquiring input
         if self.mgr.changed() {
             self.reload();
         }
         self.audio.poll();
         if let Some(p) = self.pending_file.take() {
-            self.load_song(p);
+            self.open_file(p);
         }
+        let mut ui_paint = self.run_ui();
+        self.sync_settings();
 
-        let Some(gfx) = self.gfx.as_mut() else { return };
+        let Some(gfx) = self.gfx.as_mut() else {
+            if let Some(mut p) = ui_paint {
+                p.textures.clear();
+            }
+            return;
+        };
+        if let Some(p) = ui_paint.as_mut() {
+            gfx.ui_upload(&mut p.textures);
+        }
         // 2. acquire (blocks under vsync/back-pressure)
         let Some(frame) = gfx.acquire() else {
+            if let Some(mut p) = ui_paint {
+                gfx.ui_free(&mut p.textures);
+            }
             std::thread::sleep(Duration::from_millis(2));
             return;
         };
         let (w, h) = (gfx.config.width as f32, gfx.config.height as f32);
+        let has_bg = gfx.has_background();
 
         // 3. sample input as late as possible
-        let now_i = Instant::now();
-        let now = (now_i - self.t0).as_secs_f64();
+        let now = self.now();
         let mut oldest: Option<Instant> = None;
         while let Ok(ev) = self.hub.rx.try_recv() {
             let t = ev.t.saturating_duration_since(self.t0).as_secs_f64();
@@ -424,7 +616,6 @@ impl App {
                 oldest = Some(oldest.map_or(ev.t, |o: Instant| o.min(ev.t)));
             }
         }
-
         if let Some(d) = self.demo.as_mut() {
             let mut evs = Vec::new();
             d.tick(now, &mut evs);
@@ -445,7 +636,7 @@ impl App {
         }
         for b in &due {
             self.scene.midi(*b, now, true, &self.s);
-            if self.s.audio.play_files {
+            if self.s.audio.enabled && self.s.audio.play_files {
                 self.audio_tx.midi(*b);
             }
             if let Some(out) = self.midi_out.as_mut() {
@@ -458,9 +649,7 @@ impl App {
         }
         if finished {
             if self.s.playback.loop_playback {
-                let lead = self.s.playback.lead_in;
-                let back = -lead - self.player.as_ref().map(|p| p.pos).unwrap_or(0.0);
-                self.seek(back);
+                self.seek_to(-self.s.playback.lead_in);
             } else {
                 self.player = None;
             }
@@ -469,9 +658,9 @@ impl App {
         // 4. simulate, build, render
         let lay = Layout::new(&self.s, w, h);
         self.scene.update(now, dt, &self.s, &lay);
-        self.scene.build(now, &self.s, &lay, self.player.as_ref(), &mut self.list);
+        self.scene.build(now, &self.s, &lay, self.player.as_ref(), has_bg, &mut self.list);
         let gfx = self.gfx.as_mut().unwrap();
-        gfx.render(frame, &self.list, &self.s, now as f32);
+        gfx.render(frame, &self.list, &self.s, now as f32, ui_paint);
 
         if let Some(o) = oldest {
             let l = o.elapsed().as_secs_f64() * 1000.0;
@@ -479,7 +668,6 @@ impl App {
             self.lat_n += 1;
             self.lat_max = self.lat_max.max(l);
         }
-        let _ = now_i;
         self.frames += 1;
         self.update_title();
     }
@@ -489,7 +677,10 @@ impl App {
         if el < 0.5 {
             return;
         }
-        let fps = self.frames as f64 / el;
+        self.fps_last = self.frames as f64 / el;
+        if self.lat_n > 0 {
+            self.lat_last = self.lat_sum / self.lat_n as f64;
+        }
         let mut t = String::from("Piano Visualizer");
         if self.s.display.show_stats_in_title {
             let midi = self.hub.status.lock().map(|v| v.join(", ")).unwrap_or_default();
@@ -499,8 +690,7 @@ impl App {
             } else {
                 String::new()
             };
-            let pm = self.gfx.as_ref().map(|g| format!("{:?}", g.present_mode())).unwrap_or_default();
-            t += &format!(" | {midi} | {} | {:.0} fps {pm}{lat} | preset {}", self.audio.status, fps, self.mgr.preset_name());
+            t += &format!(" | {midi} | {} | {:.0} fps{lat}", self.audio.status, self.fps_last);
             if let Some(p) = &self.player {
                 t += &format!(" | {} {:.0}/{:.0}s", p.song.name, p.pos.max(0.0), p.song.duration);
             }
@@ -541,11 +731,20 @@ impl ApplicationHandler for App {
         let window = Arc::new(el.create_window(attrs).expect("create window"));
         match Gfx::new(window.clone(), &self.s) {
             Ok(g) => {
-                eprintln!("GPU: {} | present mode {:?}", g.info, g.present_mode());
+                log!("GPU: {} | present mode {:?}", g.info, g.present_mode());
+                let max_tex = g.max_texture_side();
                 self.gfx = Some(g);
+                self.ui_state = Some(egui_winit::State::new(
+                    self.ui_ctx.clone(),
+                    egui::ViewportId::ROOT,
+                    &window,
+                    Some(window.scale_factor() as f32),
+                    None,
+                    Some(max_tex.min(4096)),
+                ));
             }
             Err(e) => {
-                eprintln!("Graphics init failed: {e}");
+                log!("Graphics init failed: {e}");
                 el.exit();
                 return;
             }
@@ -554,6 +753,26 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        // Menu toggle keys are handled before the menu sees them.
+        if let WindowEvent::KeyboardInput { event: ke, .. } = &event {
+            if ke.state == ElementState::Pressed && !ke.repeat {
+                match &ke.logical_key {
+                    Key::Named(NamedKey::Tab) | Key::Named(NamedKey::F1) => {
+                        self.panel.open = !self.panel.open;
+                        return;
+                    }
+                    Key::Named(NamedKey::Escape) if self.panel.open => {
+                        self.panel.open = false;
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut consumed = false;
+        if let (Some(st), Some(w)) = (self.ui_state.as_mut(), self.window.as_ref()) {
+            consumed = st.on_window_event(w, &event).consumed;
+        }
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(sz) => {
@@ -561,13 +780,18 @@ impl ApplicationHandler for App {
                     g.resize(sz.width, sz.height);
                 }
             }
+            WindowEvent::CursorMoved { .. } => self.panel.mouse_moved(),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed && !event.repeat {
+                if !consumed
+                    && !self.ui_ctx.egui_wants_keyboard_input()
+                    && event.state == ElementState::Pressed
+                    && !event.repeat
+                {
                     self.key(el, event.logical_key.clone());
                 }
             }
-            WindowEvent::DroppedFile(path) => self.load_song(path),
+            WindowEvent::DroppedFile(path) => self.open_file(path),
             WindowEvent::RedrawRequested => self.frame(),
             _ => {}
         }
@@ -578,29 +802,41 @@ impl ApplicationHandler for App {
             w.request_redraw();
         }
     }
+
+    fn exiting(&mut self, _el: &ActiveEventLoop) {
+        if self.s != self.saved {
+            let _ = self.mgr.save_config(&self.s);
+        }
+    }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let demo = args.iter().any(|a| a == "--demo");
+    let menu = args.iter().any(|a| a == "--menu");
     let file = args
         .iter()
         .enumerate()
-        .find(|(i, a)| !a.starts_with("--") && (*i == 0 || args[i - 1] != "--preset"))
+        .find(|(i, a)| !a.starts_with("--") && (*i == 0 || !["--preset", "--tab"].contains(&args[i - 1].as_str())))
         .map(|(_, a)| PathBuf::from(a));
     let event_loop = EventLoop::new().expect("event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App::new(file);
     if let Some(i) = args.iter().position(|a| a == "--preset") {
         if let Some(n) = args.get(i + 1).and_then(|v| v.parse::<usize>().ok()) {
-            app.mgr.active_preset = Some(n.saturating_sub(1));
-            app.reload();
+            app.apply_preset(Some(n.saturating_sub(1)));
         }
     }
+    if let Some(i) = args.iter().position(|a| a == "--tab") {
+        if let Some(t) = args.get(i + 1) {
+            app.panel.set_tab(t);
+        }
+    }
+    app.panel.open = menu;
     if demo {
         app.demo = Some(Demo { next: 0.5, step: 0, offs: Vec::new() });
     }
     if let Err(e) = event_loop.run_app(&mut app) {
-        eprintln!("{e}");
+        log!("{e}");
     }
 }

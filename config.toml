@@ -1,43 +1,51 @@
-# Piano Visualizer configuration.
-# Save this file while the app is running and changes apply instantly.
-# Presets in the presets/ folder override parts of this file (keys 1-9 to switch, 0 = this file only).
-# Colors are "#RRGGBB". Anything you delete falls back to its built-in default.
+# Piano Visualizer settings. Easiest way to change them: press Tab in the app.
+# You can also edit this file; changes apply as soon as you save it.
+
+version = 2
 
 [midi]
-input_filter = ""          # only connect inputs whose name contains this ("" = all)
-playback_output = ""       # also send file playback to this MIDI output, e.g. your digital piano
+input_filter = ""
+playback_output = ""
 
 [audio]
 enabled = true
 soundfont = 'C:\Program Files\SeeMusic\SeeMusic_Data\StreamingAssets\sample soundfonts\grand piano.sf2'
-play_live_input = true     # set false if your piano makes its own sound
+play_live_input = true
 play_files = true
-volume = 0.8
-buffer_frames = 128        # lower = less latency; raise to 256/512 if you hear crackles; 0 = device default
-device = ""                # output device name contains this ("" = system default)
+volume = 0.9
+gain_db = 9.0
+eq_low_db = -1.5
+eq_high_db = 2.0
+limiter = true
+recent_soundfonts = []
+buffer_frames = 128
+device = ""
 max_polyphony = 128
 
 [audio.reverb]
 enabled = true
-decay = 3.0                # seconds
-wet = 0.75
+decay = 2.6
+wet = 0.45
 dry = 1.0
-damping = 0.35             # 0 bright .. 1 dark
+damping = 0.25
 width = 1.0
+predelay_ms = 25.0
+low_cut_hz = 300.0
 
 [display]
-present_mode = "immediate" # immediate (lowest latency) | mailbox | fifo (vsync) | auto
-max_fps = 0                # 0 = uncapped (lowest latency); try 360 if your GPU fans spin up
-backend = "auto"           # auto | dx12 | vulkan | gl
+present_mode = "immediate"
+max_fps = 0
+backend = "auto"
 fullscreen = false
 frame_latency = 1
 show_stats_in_title = true
+ui_scale = 1.0
 
 [layout]
 keyboard_height = 0.14
-keyboard_position = "bottom"   # bottom | top
-first_key = 21                 # A0
-last_key = 108                 # C8
+keyboard_position = "bottom"
+first_key = 21
+last_key = 108
 show_keyboard = true
 octave_lines = true
 octave_line_color = "#ffffff"
@@ -45,28 +53,40 @@ octave_line_alpha = 0.05
 
 [notes]
 enabled = true
-speed = 220.0              # pixels per second
+speed = 220.0
 corner_radius = 5.0
 gap = 1.5
 glow_size = 14.0
 glow_strength = 0.55
-emissive = 1.5             # >1 makes notes feed the bloom
+emissive = 1.5
 attack_flash = 1.2
 fade_start = 0.55
-sustain_extends = false    # bars keep growing while the sustain pedal holds a note
+sustain_extends = false
 edge_highlight = 0.35
+gradient = 0.25
+outline = 0.0
+outline_brightness = 1.8
 
 [colors]
-scheme = "hands"           # hands | single | velocity | rainbow | chromatic | fifths | channel
+scheme = "hands"
 single = "#4fc3f7"
 left_hand = "#ff4f8b"
 right_hand = "#3fb8ff"
-split_note = 60            # middle C
+split_note = 60
 velocity_low = "#2b4cff"
 velocity_high = "#ff3030"
 saturation = 0.8
 hue_offset = 0.0
-channel_palette = ["#3fb8ff", "#ff4f8b", "#7cff6b", "#ffc23f", "#b66bff", "#3fffe0", "#ff7a3f", "#f0f0f0"]
+channel_palette = [
+    "#3fb8ff",
+    "#ff4f8b",
+    "#7cff6b",
+    "#ffc23f",
+    "#b66bff",
+    "#3fffe0",
+    "#ff7a3f",
+    "#f0f0f0",
+]
 velocity_brightness = 0.45
 black_key_shade = 0.78
 
@@ -80,6 +100,11 @@ flare_intensity = 1.0
 flare_size = 1.0
 edge_line = true
 edge_line_color = "#8a1c2b"
+beams = false
+beam_intensity = 0.6
+beam_width = 2.5
+beam_length = 0.8
+press_depth = 3.0
 
 [particles]
 enabled = true
@@ -88,7 +113,7 @@ emit_rate = 35.0
 speed = 260.0
 speed_jitter = 0.6
 spread_deg = 28.0
-gravity = 320.0            # negative = particles float away
+gravity = 320.0
 drag = 1.2
 turbulence = 40.0
 lifetime = 1.1
@@ -111,6 +136,8 @@ bottom = "#0c0f1e"
 stars = 0
 star_brightness = 0.6
 star_twinkle = 1.0
+image = ""
+image_brightness = 0.45
 
 [bloom]
 enabled = true
@@ -120,7 +147,7 @@ intensity = 0.9
 radius = 4
 
 [post]
-tonemap = "aces"           # aces | reinhard | none
+tonemap = "aces"
 exposure = 1.0
 vignette = 0.35
 

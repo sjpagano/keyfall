@@ -6,9 +6,12 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    /// Config format version, used to migrate older files.
+    #[serde(default)]
+    pub version: u32,
     pub midi: MidiCfg,
     pub audio: AudioCfg,
     pub display: DisplayCfg,
@@ -25,7 +28,7 @@ pub struct Settings {
     pub recording: RecordingCfg,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct MidiCfg {
     /// Connect only to inputs whose name contains this text (case-insensitive). Empty = all inputs.
@@ -39,7 +42,7 @@ impl Default for MidiCfg {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AudioCfg {
     pub enabled: bool,
@@ -51,6 +54,15 @@ pub struct AudioCfg {
     /// Play loaded MIDI files through the built-in synth.
     pub play_files: bool,
     pub volume: f32,
+    /// Extra gain in dB before the limiter (SoundFont pianos are often recorded quietly).
+    pub gain_db: f32,
+    /// Bass / treble shelving EQ in dB (shelves at 200 Hz and 4 kHz).
+    pub eq_low_db: f32,
+    pub eq_high_db: f32,
+    /// Peak limiter so loud chords never distort.
+    pub limiter: bool,
+    /// Soundfonts picked before (for the quick switcher).
+    pub recent_soundfonts: Vec<String>,
     /// Audio buffer in frames. Smaller = lower latency. 0 = device default.
     pub buffer_frames: u32,
     /// Output device name substring. Empty = system default.
@@ -65,7 +77,12 @@ impl Default for AudioCfg {
             soundfont: r"C:\Program Files\SeeMusic\SeeMusic_Data\StreamingAssets\sample soundfonts\grand piano.sf2".into(),
             play_live_input: true,
             play_files: true,
-            volume: 0.8,
+            volume: 0.9,
+            gain_db: 9.0,
+            eq_low_db: -1.5,
+            eq_high_db: 2.0,
+            limiter: true,
+            recent_soundfonts: Vec::new(),
             buffer_frames: 128,
             device: String::new(),
             max_polyphony: 128,
@@ -88,14 +105,27 @@ pub struct ReverbCfg {
     pub damping: f32,
     /// Stereo width, 0..1.
     pub width: f32,
+    /// Delay before the reverb starts, in ms. Keeps note attacks clear.
+    pub predelay_ms: f32,
+    /// Bass below this frequency is kept out of the reverb (the main cause of mud).
+    pub low_cut_hz: f32,
 }
 impl Default for ReverbCfg {
     fn default() -> Self {
-        Self { enabled: true, decay: 3.0, wet: 0.75, dry: 1.0, damping: 0.35, width: 1.0 }
+        Self {
+            enabled: true,
+            decay: 2.6,
+            wet: 0.45,
+            dry: 1.0,
+            damping: 0.25,
+            width: 1.0,
+            predelay_ms: 25.0,
+            low_cut_hz: 300.0,
+        }
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct DisplayCfg {
     /// "immediate" (lowest latency, may tear), "mailbox", "fifo" (vsync), "auto".
@@ -108,6 +138,8 @@ pub struct DisplayCfg {
     /// Frames the GPU may queue. 1 = lowest latency.
     pub frame_latency: u32,
     pub show_stats_in_title: bool,
+    /// Size of the settings menu.
+    pub ui_scale: f32,
 }
 impl Default for DisplayCfg {
     fn default() -> Self {
@@ -118,11 +150,12 @@ impl Default for DisplayCfg {
             fullscreen: false,
             frame_latency: 1,
             show_stats_in_title: true,
+            ui_scale: 1.0,
         }
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct LayoutCfg {
     /// Keyboard height as a fraction of window height.
@@ -151,7 +184,7 @@ impl Default for LayoutCfg {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct NotesCfg {
     pub enabled: bool,
@@ -172,6 +205,12 @@ pub struct NotesCfg {
     pub sustain_extends: bool,
     /// Bright rim along the bar edge, 0..1.
     pub edge_highlight: f32,
+    /// Darken the trailing end of each bar, 0..1.
+    pub gradient: f32,
+    /// Outline width in px (0 = off).
+    pub outline: f32,
+    /// Outline brightness multiplier.
+    pub outline_brightness: f32,
 }
 impl Default for NotesCfg {
     fn default() -> Self {
@@ -187,11 +226,14 @@ impl Default for NotesCfg {
             fade_start: 0.55,
             sustain_extends: false,
             edge_highlight: 0.35,
+            gradient: 0.25,
+            outline: 0.0,
+            outline_brightness: 1.8,
         }
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ColorsCfg {
     /// "hands", "single", "velocity", "rainbow", "chromatic", "fifths", "channel".
@@ -234,7 +276,7 @@ impl Default for ColorsCfg {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct KeysCfg {
     pub light_up: bool,
@@ -249,6 +291,15 @@ pub struct KeysCfg {
     /// Colored line along the top of the keyboard.
     pub edge_line: bool,
     pub edge_line_color: String,
+    /// Light beams shining from pressed keys.
+    pub beams: bool,
+    pub beam_intensity: f32,
+    /// Beam width as a multiple of the key width.
+    pub beam_width: f32,
+    /// Beam length as a fraction of the note area.
+    pub beam_length: f32,
+    /// How far pressed keys sink, in px.
+    pub press_depth: f32,
 }
 impl Default for KeysCfg {
     fn default() -> Self {
@@ -262,11 +313,16 @@ impl Default for KeysCfg {
             flare_size: 1.0,
             edge_line: true,
             edge_line_color: "#8a1c2b".into(),
+            beams: false,
+            beam_intensity: 0.6,
+            beam_width: 2.5,
+            beam_length: 0.8,
+            press_depth: 3.0,
         }
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ParticlesCfg {
     pub enabled: bool,
@@ -311,7 +367,7 @@ impl Default for ParticlesCfg {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RipplesCfg {
     pub enabled: bool,
@@ -326,7 +382,7 @@ impl Default for RipplesCfg {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct BackgroundCfg {
     pub top: String,
@@ -334,6 +390,10 @@ pub struct BackgroundCfg {
     pub stars: u32,
     pub star_brightness: f32,
     pub star_twinkle: f32,
+    /// Optional background picture (png/jpg/webp/bmp). Empty = gradient.
+    pub image: String,
+    /// Picture brightness, 0..1.
+    pub image_brightness: f32,
 }
 impl Default for BackgroundCfg {
     fn default() -> Self {
@@ -343,11 +403,13 @@ impl Default for BackgroundCfg {
             stars: 0,
             star_brightness: 0.6,
             star_twinkle: 1.0,
+            image: String::new(),
+            image_brightness: 0.45,
         }
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct BloomCfg {
     pub enabled: bool,
@@ -363,7 +425,7 @@ impl Default for BloomCfg {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct PostCfg {
     /// "aces", "reinhard", "none".
@@ -377,7 +439,7 @@ impl Default for PostCfg {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct PlaybackCfg {
     pub speed: f64,
@@ -393,7 +455,7 @@ impl Default for PlaybackCfg {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RecordingCfg {
     pub folder: String,
@@ -407,6 +469,7 @@ impl Default for RecordingCfg {
 // ---------------------------------------------------------------------------------------------
 // Loading, presets, hot reload
 
+pub const CONFIG_VERSION: u32 = 2;
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
 pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("1-classic.toml", include_str!("../presets/1-classic.toml")),
@@ -491,9 +554,16 @@ impl SettingsManager {
                 toml::from_str(&src).map_err(|e| format!("{}: {e}", p.display()))?;
             merge(&mut table, over);
         }
-        toml::Value::Table(table)
+        let mut s = toml::Value::Table(table)
             .try_into::<Settings>()
-            .map_err(|e| format!("settings: {e}"))
+            .map_err(|e| format!("settings: {e}"))?;
+        if s.version < CONFIG_VERSION {
+            // v2: cleaner, quieter-tailed reverb and louder output replaced the v1 defaults.
+            s.audio.reverb = ReverbCfg::default();
+            s.audio.volume = AudioCfg::default().volume;
+            s.version = CONFIG_VERSION;
+        }
+        Ok(s)
     }
 
     /// Returns true (at most every 250 ms) when config.toml changed on disk.
@@ -506,20 +576,53 @@ impl SettingsManager {
         m.is_some() && m != self.last_mtime
     }
 
-    /// Save the current settings as a new preset file and return its path.
-    pub fn save_preset(&mut self, s: &Settings) -> Result<PathBuf, String> {
-        let body = toml::to_string_pretty(s).map_err(|e| e.to_string())?;
-        let mut n = 1;
-        let path = loop {
-            let p = self.presets_dir.join(format!("9-custom-{n}.toml"));
-            if !p.exists() {
-                break p;
+    /// Write the full current settings to config.toml (used for auto-save).
+    pub fn save_config(&mut self, s: &Settings) -> Result<(), String> {
+        let mut s = s.clone();
+        s.version = CONFIG_VERSION;
+        let body = toml::to_string_pretty(&s).map_err(|e| e.to_string())?;
+        let header = "# Piano Visualizer settings. Saved automatically by the in-app menu (Tab).\n\
+                      # You can still edit this file by hand; changes apply when you save it.\n\n";
+        std::fs::write(&self.config_path, format!("{header}{body}")).map_err(|e| e.to_string())?;
+        self.last_mtime = mtime(&self.config_path);
+        Ok(())
+    }
+
+    /// Save the current *look* (no device/audio/playback settings) as a preset.
+    pub fn save_preset(&mut self, s: &Settings, name: &str) -> Result<PathBuf, String> {
+        let mut table: toml::Table = toml::Table::try_from(s).map_err(|e| e.to_string())?;
+        for k in ["audio", "midi", "display", "playback", "recording"] {
+            table.remove(k);
+        }
+        let body = toml::to_string_pretty(&table).map_err(|e| e.to_string())?;
+        let clean: String = name
+            .chars()
+            .map(|c| if c.is_alphanumeric() || c == '-' || c == ' ' { c } else { '_' })
+            .collect();
+        let clean = clean.trim();
+        let path = if clean.is_empty() {
+            let mut n = 1;
+            loop {
+                let p = self.presets_dir.join(format!("9-custom-{n}.toml"));
+                if !p.exists() {
+                    break p;
+                }
+                n += 1;
             }
-            n += 1;
+        } else {
+            self.presets_dir.join(format!("{clean}.toml"))
         };
         std::fs::write(&path, body).map_err(|e| e.to_string())?;
         self.scan_presets();
+        self.active_preset = self.preset_files.iter().position(|p| *p == path);
         Ok(path)
+    }
+
+    pub fn preset_names(&self) -> Vec<String> {
+        self.preset_files
+            .iter()
+            .map(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
+            .collect()
     }
 }
 
@@ -534,6 +637,32 @@ fn merge(base: &mut toml::Table, over: toml::Table) {
             (_, v) => {
                 base.insert(k, v);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regenerates config.toml from the built-in defaults: `cargo test write_default_config -- --ignored`
+    #[test]
+    #[ignore]
+    fn write_default_config() {
+        let mut s = Settings::default();
+        s.version = CONFIG_VERSION;
+        let body = toml::to_string_pretty(&s).unwrap();
+        let header = "# Piano Visualizer settings. Easiest way to change them: press Tab in the app.\n\
+                      # You can also edit this file; changes apply as soon as you save it.\n\n";
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/config.toml"), format!("{header}{body}")).unwrap();
+    }
+
+    #[test]
+    fn presets_parse() {
+        for (name, body) in DEFAULT_PRESETS {
+            let mut t: toml::Table = toml::from_str(DEFAULT_CONFIG).unwrap();
+            merge(&mut t, toml::from_str(body).unwrap());
+            toml::Value::Table(t).try_into::<Settings>().unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }
 }

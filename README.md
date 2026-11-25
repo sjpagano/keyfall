@@ -8,9 +8,9 @@ direct Windows MIDI input, and a built-in SoundFont piano so you hear and see ea
 1. Unzip `piano-viz-windows.zip` anywhere, e.g. `Documents\PianoViz`.
 2. Plug in your keyboard (USB MIDI). Close other apps that use it (SeeMusic, a DAW), because Windows MIDI
    lets only one app open a device at a time.
-3. Double-click `piano-viz.exe`. A console window opens next to the visualizer and shows the log
-   (MIDI device found, soundfont loaded, GPU used).
-4. Play.
+3. Double-click `piano-viz.exe` and play. It opens as a normal window (no console). If something
+   goes wrong, check **Settings > About** or `piano-viz.log` next to the exe.
+4. Press **Tab** (or click *Settings* in the top-right corner) to open the settings menu.
 
 No keyboard handy? Run `piano-viz.exe --demo` (or `--demo --preset 3`) to watch it play itself.
 Drag any `.mid` file onto the window to play it with falling notes, or run `piano-viz.exe song.mid`.
@@ -18,15 +18,36 @@ Drag any `.mid` file onto the window to play it with falling notes, or run `pian
 The window title shows what's connected, the FPS, and **note->GPU** latency: the time from the MIDI
 message arriving to the frame being handed to the GPU, which is typically well under 1 ms.
 
+## Settings menu (Tab)
+
+Everything is adjustable live from the menu, and changes save automatically:
+
+- **Presets**: one-click looks; save your own.
+- **Notes**: speed, fade, sustain-pedal growth, roundness, gap, outline, brightness, glow, hit flash,
+  rim light, gradient.
+- **Colors**: per hand (with split point), single, velocity, rainbow, by note name, circle of fifths,
+  per MIDI channel; saturation/hue; soft-note dimming.
+- **Keyboard**: position, height, key range (88/76/61/49), key colors, key lighting, press depth,
+  hit line, flares, light beams.
+- **Effects**: particles (burst, stream, speed, spread, gravity, drag, turbulence, lifetime, size,
+  glow), ripples, bloom, tone mapping, exposure, vignette.
+- **Background**: gradient, your own picture, starfield, octave guide lines.
+- **Sound**: SoundFont switcher (Browse, or drop an .sf2 on the window), volume, boost, limiter,
+  bass/treble, reverb (decay, wet, dry, pre-delay, low cut, damping, width), polyphony.
+- **Devices**: MIDI input, MIDI output for playback, audio output, audio buffer size.
+- **Video**: present mode, FPS cap, frames queued, fullscreen, menu size, graphics API.
+- **Play & Record**: open/play/seek MIDI files, speed, loop, record to .mid.
+
 ## Keys
 
 | Key | Action |
 | --- | --- |
+| Tab or F1 | Open/close settings |
 | 1-9 | Load preset from `presets/` (sorted by name) |
 | 0 | Back to plain `config.toml` |
 | Ctrl+S | Save current look as a new preset |
 | C | Cycle color scheme (hands, single, velocity, rainbow, chromatic, fifths, channel) |
-| N / P / G / B | Toggle notes / particles / ripples / bloom |
+| N / P / G / B / H | Toggle notes / particles / ripples / bloom / light beams |
 | K / L / F | Toggle keyboard / key lighting / key flares |
 | T | Keyboard at top or bottom |
 | Up / Down | Note speed |
@@ -39,11 +60,10 @@ message arriving to the frame being handed to the GPU, which is typically well u
 | F11 or Alt+Enter | Fullscreen |
 | Esc | Leave fullscreen, then quit |
 
-## Customizing
+## Config file
 
-Everything lives in `config.toml` next to the exe. Edit and save it while the app runs and the change
-appears immediately. Presets in `presets/` only list what they change. Copy one and edit it to make your
-own. The sections are:
+The menu saves everything to `config.toml` next to the exe. You can also edit that file by hand;
+saving it applies the change instantly. Presets in `presets/` only list what they change. The sections are:
 
 - `[midi]`: which input to use, and an optional MIDI output to mirror file playback to your piano.
 - `[audio]`, `[audio.reverb]`: soundfont path, volume, buffer size, reverb decay/wet/dry/damping/width.
@@ -64,8 +84,9 @@ By default it loads SeeMusic's grand piano:
 (232 MB, loads in a couple of seconds in the background). Point `audio.soundfont` at any `.sf2` to change it.
 If your digital piano makes its own sound, press **A** or set `play_live_input = false`.
 
-Audio uses WASAPI with a 128-frame buffer (~2.7 ms at 48 kHz). If you hear crackles, raise
-`buffer_frames` to 256.
+Audio uses WASAPI with a 128-frame buffer (~2.7 ms at 48 kHz). If you hear crackles, raise the
+buffer in Settings > Devices. Output goes through a +9 dB boost and a peak limiter, with a bass cut and
+pre-delay on the reverb so it stays clear.
 
 ## Why it's fast
 
@@ -99,7 +120,9 @@ src/midi.rs       MIDI input thread (hot-plug), playback output
 src/audio.rs      WASAPI output, rustysynth SF2 synth, reverb
 src/scene.rs      note/key/particle/ripple state, colors, draw list building
 src/song.rs       .mid loading, playback, recording
-src/settings.rs   config + presets + hot reload
+src/settings.rs   config + presets + hot reload + migration
+src/ui.rs         settings menu (egui)
+src/log.rs        log file + in-app log
 src/gfx/          wgpu renderer, quad.wgsl (all shapes), post.wgsl (bloom + tonemap)
 ```
 
