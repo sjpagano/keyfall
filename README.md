@@ -85,8 +85,10 @@ By default it loads SeeMusic's grand piano:
 If your digital piano makes its own sound, press **A** or set `play_live_input = false`.
 
 Audio uses WASAPI with a 128-frame buffer (~2.7 ms at 48 kHz). If you hear crackles, raise the
-buffer in Settings > Devices. Output goes through a +9 dB boost and a peak limiter, with a bass cut and
-pre-delay on the reverb so it stays clear. The reverb is a Dattorro plate tuned to SeeMusic's 3 s tail.
+buffer in Settings > Devices. Output goes through a +9 dB boost and a peak limiter. The sound defaults (reverb level and length,
+treble) were fitted against a recording of SeeMusic playing all 88 keys with the same soundfont:
+our engine re-played the same notes offline and the settings were swept until note decay, release
+tails and the spectrum matched. Settings > Sound > "Reset sound to SeeMusic match" restores them.
 
 ## Why it's fast
 

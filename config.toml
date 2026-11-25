@@ -1,7 +1,7 @@
-# Piano Visualizer settings. Easiest way to change them: press Tab in the app.
-# You can also edit this file; changes apply as soon as you save it.
+# Piano Visualizer settings. Saved automatically by the in-app menu (Tab).
+# You can still edit this file by hand; changes apply when you save it.
 
-version = 3
+version = 4
 
 [midi]
 input_filter = ""
@@ -15,7 +15,7 @@ play_files = true
 volume = 0.9
 gain_db = 9.0
 eq_low_db = 0.0
-eq_high_db = 0.0
+eq_high_db = -4.5
 limiter = true
 recent_soundfonts = []
 buffer_frames = 128
@@ -24,10 +24,10 @@ max_polyphony = 128
 
 [audio.reverb]
 enabled = true
-decay = 3.0
-wet = 0.75
+decay = 2.2
+wet = 0.18
 dry = 1.0
-damping = 0.3
+damping = 0.5
 width = 1.0
 predelay_ms = 12.0
 low_cut_hz = 110.0

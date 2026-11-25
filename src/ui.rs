@@ -372,6 +372,15 @@ impl SettingsPanel {
         ui.weak(format!("Tip: put .sf2 files in {}", info.base_dir.join("soundfonts").display()));
 
         section(ui, "Level & tone");
+        if ui.button("Reset sound to SeeMusic match").on_hover_text("Level, tone and reverb back to the values measured against SeeMusic").clicked() {
+            let d = crate::settings::AudioCfg::default();
+            a.volume = d.volume;
+            a.gain_db = d.gain_db;
+            a.limiter = d.limiter;
+            a.eq_low_db = d.eq_low_db;
+            a.eq_high_db = d.eq_high_db;
+            a.reverb = d.reverb;
+        }
         slider(ui, "Volume", &mut a.volume, 0.0..=1.5);
         slider(ui, "Boost (dB)", &mut a.gain_db, -12.0..=24.0);
         ui.checkbox(&mut a.limiter, "Limiter (prevents distortion when boosted)");

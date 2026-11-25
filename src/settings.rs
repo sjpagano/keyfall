@@ -80,7 +80,7 @@ impl Default for AudioCfg {
             volume: 0.9,
             gain_db: 9.0,
             eq_low_db: 0.0,
-            eq_high_db: 0.0,
+            eq_high_db: -4.5,
             limiter: true,
             recent_soundfonts: Vec::new(),
             buffer_frames: 128,
@@ -114,10 +114,10 @@ impl Default for ReverbCfg {
     fn default() -> Self {
         Self {
             enabled: true,
-            decay: 3.0,
-            wet: 0.75,
+            decay: 2.2,
+            wet: 0.18,
             dry: 1.0,
-            damping: 0.3,
+            damping: 0.5,
             width: 1.0,
             predelay_ms: 12.0,
             low_cut_hz: 110.0,
@@ -480,7 +480,7 @@ impl Default for RecordingCfg {
 // ---------------------------------------------------------------------------------------------
 // Loading, presets, hot reload
 
-pub const CONFIG_VERSION: u32 = 3;
+pub const CONFIG_VERSION: u32 = 4;
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
 pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("1-classic.toml", include_str!("../presets/1-classic.toml")),
@@ -569,7 +569,8 @@ impl SettingsManager {
             .try_into::<Settings>()
             .map_err(|e| format!("settings: {e}"))?;
         if s.version < CONFIG_VERSION {
-            // v3: plate reverb tuned to match SeeMusic, flat EQ. Older reverb/EQ values don't carry over.
+            // v4: reverb level/decay and treble measured against SeeMusic (same soundfont, same notes).
+            // Older reverb/EQ values don't carry over.
             let d = AudioCfg::default();
             s.audio.reverb = d.reverb;
             s.audio.volume = d.volume;

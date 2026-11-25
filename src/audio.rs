@@ -608,7 +608,7 @@ mod tests {
     use super::*;
 
     /// Measures how loud the reverb tail is after a phrase ends, relative to the phrase.
-    /// SeeMusic's tail in Sam's clip sits about 12 dB below the playing level.
+    /// Measures the reverb tail after a phrase ends (diagnostic). Defaults were fitted with render_notes.
     #[test]
     fn reverb_tail_level() {
         let Ok(path) = std::env::var("PV_SF2") else { return };
@@ -708,5 +708,67 @@ mod tests {
         assert!(out.iter().all(|x| x.is_finite()));
         assert!(peak > 0.01 && peak <= 1.0);
         assert!(tail > late);
+    }
+
+    /// Offline render of a note list through the full engine, for A/B tuning against recordings.
+    /// PV_SF2=font PV_NOTES=file("on off key vel" per line) PV_OUT=out.wav [PV_CFG=audio.toml]
+    #[test]
+    #[ignore]
+    fn render_notes() {
+        let (Ok(path), Ok(notes), Ok(outp)) = (std::env::var("PV_SF2"), std::env::var("PV_NOTES"), std::env::var("PV_OUT")) else { return };
+        let sr = 48000.0f32;
+        let cfg: AudioCfg = match std::env::var("PV_CFG") {
+            Ok(c) => toml::from_str(&std::fs::read_to_string(c).unwrap()).unwrap(),
+            Err(_) => AudioCfg::default(),
+        };
+        let font = Arc::new(SoundFont::new(&mut std::fs::File::open(path).unwrap()).unwrap());
+        let mut st = SynthesizerSettings::new(sr as i32);
+        st.enable_reverb_and_chorus = false;
+        st.maximum_polyphony = cfg.max_polyphony as usize;
+        let synth = Synthesizer::new(&font, &st).unwrap();
+        let (tx, rx) = channel();
+        let rx = Mutex::new(rx);
+        tx.send(AudioCmd::Synth(Box::new(synth))).unwrap();
+        tx.send(AudioCmd::Params(Box::new(cfg))).unwrap();
+        let mut ev: Vec<(f32, [u8; 3])> = Vec::new();
+        for line in std::fs::read_to_string(notes).unwrap().lines() {
+            let v: Vec<f32> = line.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+            if v.len() < 4 { continue; }
+            ev.push((v[0], [0x90, v[2] as u8, v[3] as u8]));
+            ev.push((v[1], [0x80, v[2] as u8, 0]));
+        }
+        ev.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        let end = ev.last().map(|e| e.0).unwrap_or(0.0) + 4.0;
+        let mut dsp = Dsp::new(sr);
+        let blk = 32usize;
+        let mut buf = vec![0f32; blk * 2];
+        let mut out: Vec<i16> = Vec::new();
+        let mut k = 0;
+        let mut t = 0usize;
+        while (t as f32) < end * sr {
+            while k < ev.len() && ev[k].0 * sr <= t as f32 {
+                tx.send(AudioCmd::Midi(ev[k].1)).unwrap();
+                k += 1;
+            }
+            dsp.callback(&rx, &mut buf, 2);
+            out.extend(buf.iter().map(|x| (x * 32767.0) as i16));
+            t += blk;
+        }
+        let mut f = Vec::new();
+        let data = (out.len() * 2) as u32;
+        f.extend_from_slice(b"RIFF");
+        f.extend_from_slice(&(36 + data).to_le_bytes());
+        f.extend_from_slice(b"WAVEfmt ");
+        for v in [16u32] { f.extend_from_slice(&v.to_le_bytes()); }
+        f.extend_from_slice(&1u16.to_le_bytes());
+        f.extend_from_slice(&2u16.to_le_bytes());
+        f.extend_from_slice(&48000u32.to_le_bytes());
+        f.extend_from_slice(&(48000u32 * 4).to_le_bytes());
+        f.extend_from_slice(&4u16.to_le_bytes());
+        f.extend_from_slice(&16u16.to_le_bytes());
+        f.extend_from_slice(b"data");
+        f.extend_from_slice(&data.to_le_bytes());
+        for s in out { f.extend_from_slice(&s.to_le_bytes()); }
+        std::fs::write(outp, f).unwrap();
     }
 }
