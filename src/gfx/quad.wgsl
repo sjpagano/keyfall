@@ -90,22 +90,52 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
     let d = sd_box(v.local, hs, r);
     let fill = 1.0 - smoothstep(-0.7, 0.7, d);
 
-    // 1 / 2: white / black piano keys. extra.x = 1 when the note edge is at the bottom of the key.
+    // 8: soft drop shadow (darkens what is below). margin = blur radius
+    if (kind == 8) {
+        let a = (1.0 - smoothstep(-margin, margin, d)) * c.a;
+        return vec4<f32>(0.0, 0.0, 0.0, a);
+    }
+
+    // 1 / 2: white / black piano keys.
+    // extra.x = 1 when the note edge is at the bottom of the key, extra.y = pressed (0..1)
+    // extra2.rgb = light color (linear), extra2.w = light amount
     if (kind == 1 || kind == 2) {
         var t = uv.y;
         if (v.extra.x > 0.5) { t = 1.0 - uv.y; }
-        let side = smoothstep(hs.x - 1.5, hs.x, abs(v.local.x));
-        var col = c.rgb;
+        let pressed = v.extra.y;
+        let light = v.extra2.rgb;
+        let la = v.extra2.w;
+        let sx = v.local.x / hs.x;
+        var col = mix(c.rgb, light, la);
         if (kind == 1) {
-            let shade = mix(0.78, 1.0, smoothstep(0.0, 0.22, t)) * mix(1.0, 0.86, smoothstep(0.88, 1.0, t));
-            col = col * shade * (1.0 - 0.55 * side);
+            // ivory top surface, darker front lip that shrinks when pressed
+            let lip = mix(0.075, 0.035, pressed);
+            let lip_start = 1.0 - lip;
+            let front = smoothstep(lip_start - 0.004, lip_start + 0.004, t);
+            let top_shade = mix(0.55, 1.0, smoothstep(0.0, 0.12, t)) * mix(0.95, 1.03, t);
+            let fshade = 0.70 - 0.18 * clamp((t - lip_start) / max(lip, 0.001), 0.0, 1.0);
+            var shade = mix(top_shade, fshade, front);
+            shade += 0.10 * smoothstep(lip_start - 0.014, lip_start, t) * (1.0 - front);
+            shade *= 1.0 - 0.08 * smoothstep(0.7, 1.0, abs(sx));
+            shade *= 1.0 - 0.45 * smoothstep(hs.x - 1.3, hs.x, abs(v.local.x));
+            shade *= mix(1.0, 0.93, pressed);
+            col = col * shade + light * la * 0.45 * (1.0 - t) * (1.0 - front);
         } else {
-            let hl = smoothstep(0.78, 0.86, t) * (1.0 - smoothstep(0.9, 1.0, t)) * 0.18;
-            let bevel = smoothstep(hs.x - 3.0, hs.x, abs(v.local.x)) * 0.07;
-            col = col * mix(0.7, 1.0, smoothstep(0.0, 0.5, t)) + vec3<f32>(hl + bevel);
+            // glossy black key: top face, side bevels, lighter front bevel, specular streak
+            let bevel = mix(0.14, 0.06, pressed);
+            let b0 = 1.0 - bevel;
+            let fb = smoothstep(b0 - 0.008, b0 + 0.008, t);
+            let side = smoothstep(0.6, 0.85, abs(sx)) * (1.0 - fb);
+            let k = mix(0.5, 1.0, smoothstep(0.0, 0.8, t));
+            var add = 0.010 * exp(-pow((sx + 0.3) / 0.14, 2.0)) * smoothstep(0.04, 0.35, t) * (1.0 - fb);
+            add += 0.006 * side;
+            add += fb * (0.010 + 0.022 * clamp((t - b0) / bevel, 0.0, 1.0));
+            add += 0.030 * smoothstep(b0 - 0.02, b0, t) * (1.0 - fb);
+            let tint = mix(vec3<f32>(1.0), light * 3.0 + vec3<f32>(0.2), la);
+            col = col * k + vec3<f32>(add) * tint + light * la * 0.35 * (1.0 - t);
         }
         let glow = glow_of(d, margin, v.params.w);
-        return vec4<f32>(col * fill * c.a + c.rgb * glow, fill * c.a);
+        return vec4<f32>(col * fill * c.a + light * la * glow, fill * c.a);
     }
 
     // 0: glowing rounded bar (notes, lines). extra.x/y = alpha at top/bottom, extra.z = rim highlight,

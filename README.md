@@ -86,7 +86,7 @@ If your digital piano makes its own sound, press **A** or set `play_live_input =
 
 Audio uses WASAPI with a 128-frame buffer (~2.7 ms at 48 kHz). If you hear crackles, raise the
 buffer in Settings > Devices. Output goes through a +9 dB boost and a peak limiter, with a bass cut and
-pre-delay on the reverb so it stays clear.
+pre-delay on the reverb so it stays clear. The reverb is a Dattorro plate tuned to SeeMusic's 3 s tail.
 
 ## Why it's fast
 

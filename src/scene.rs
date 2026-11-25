@@ -1,6 +1,6 @@
 //! Visual state (held keys, note bars, particles, ripples) and per-frame draw-list building.
 
-use crate::gfx::{Blend, DrawList, Quad, K_BEAM, K_BG, K_BLACK, K_RECT, K_RING, K_SOFT, K_WHITE};
+use crate::gfx::{Blend, DrawList, Quad, K_BEAM, K_BG, K_BLACK, K_RECT, K_RING, K_SHADOW, K_SOFT, K_WHITE};
 use crate::settings::Settings;
 use crate::song::Player;
 
@@ -553,59 +553,106 @@ impl Scene {
             }
         }
 
-        // keyboard
+        // keyboard (drawn after the bloom source so bright keys don't haze the image)
         if lay.kb_h > 0.0 {
-            out.begin(Blend::Alpha);
+            out.begin_overlay(Blend::Alpha);
+            let k = &s.keys;
             let (ky, flip) = if lay.bottom { (lay.edge, 0.0) } else { (0.0, 1.0) };
-            let white = hex(&s.keys.white_color);
-            let black = hex(&s.keys.black_color);
+            let dir = if lay.bottom { 1.0 } else { -1.0 }; // +y = toward the player
+            let white = hex(&k.white_color);
+            let black = hex(&k.black_color);
             let held = |p: u8| self.live[p as usize].or(self.file[p as usize]);
-            let key_col = |p: u8, base: [f32; 3]| -> [f32; 3] {
+            let light = |p: u8| -> ([f32; 3], f32, f32) {
                 match held(p) {
-                    Some(h) if s.keys.light_up => {
-                        let c = note_color(s, p, h.vel.max(90), h.ch);
-                        lerp3(base, scale3(c, 1.15), s.keys.light_intensity.clamp(0.0, 1.0))
-                    }
-                    _ => base,
+                    Some(h) if k.light_up => (note_color(s, p, h.vel.max(90), h.ch), k.light_intensity.clamp(0.0, 1.0), 1.0),
+                    Some(_) => ([0.0; 3], 0.0, 1.0),
+                    None => ([0.0; 3], 0.0, 0.0),
                 }
             };
+            let felt_h = if k.felt { (lay.kb_h * 0.065).max(4.0) } else { 0.0 };
+            // keyboard bed (shows through the gaps between keys)
+            out.push(Quad {
+                rect: [0.0, ky, lay.w, lay.kb_h],
+                color: [0.004, 0.004, 0.005, 1.0],
+                params: [0.0, 0.0, K_RECT, 0.0],
+                extra: [1.0, 1.0, 0.0, 0.0],
+                ..Default::default()
+            });
             for p in 0..128u8 {
                 if is_black(p) || lay.key_w[p as usize] <= 0.0 {
                     continue;
                 }
-                let c = key_col(p, white);
-                let dep = if held(p).is_some() { s.keys.press_depth } else { 0.0 } * if lay.bottom { 1.0 } else { -1.0 };
+                let (lc, la, pr) = light(p);
+                let dep = pr * k.press_depth * dir;
                 out.push(Quad {
                     rect: [lay.key_x[p as usize] + 0.5, ky + dep, lay.key_w[p as usize] - 1.0, lay.kb_h],
-                    color: [c[0], c[1], c[2], 1.0],
-                    params: [2.5, 0.0, K_WHITE, 0.0],
-                    extra: [flip, 0.0, 0.0, 0.0],
-                    ..Default::default()
+                    color: [white[0] * 1.25, white[1] * 1.25, white[2] * 1.25, 1.0],
+                    params: [3.0, if la > 0.0 { 10.0 } else { 0.0 }, K_WHITE, k.key_glow * 0.5],
+                    extra: [flip, pr, 0.0, 0.0],
+                    extra2: [lc[0], lc[1], lc[2], la],
                 });
             }
-            let bh = lay.kb_h * 0.62;
+            let bh = lay.kb_h * 0.63;
             let by = if lay.bottom { ky } else { ky + lay.kb_h - bh };
+            if k.shadows {
+                for p in 0..128u8 {
+                    if !is_black(p) || lay.key_w[p as usize] <= 0.0 {
+                        continue;
+                    }
+                    let ext = lay.kb_h * 0.05;
+                    let (y, h) = if lay.bottom { (by, bh + ext) } else { (by - ext, bh + ext) };
+                    out.push(Quad {
+                        rect: [lay.key_x[p as usize] + 1.5, y, lay.key_w[p as usize] + 1.0, h],
+                        color: [0.0, 0.0, 0.0, 0.42],
+                        params: [3.0, 5.0, K_SHADOW, 0.0],
+                        ..Default::default()
+                    });
+                }
+            }
             for p in 0..128u8 {
                 if !is_black(p) || lay.key_w[p as usize] <= 0.0 {
                     continue;
                 }
-                let c = key_col(p, black);
-                let dep = if held(p).is_some() { s.keys.press_depth * 0.7 } else { 0.0 } * if lay.bottom { 1.0 } else { -1.0 };
+                let (lc, la, pr) = light(p);
+                let dep = pr * k.press_depth * 0.7 * dir;
                 out.push(Quad {
                     rect: [lay.key_x[p as usize], by + dep, lay.key_w[p as usize], bh],
+                    color: [black[0], black[1], black[2], 1.0],
+                    params: [2.5, if la > 0.0 { 8.0 } else { 0.0 }, K_BLACK, k.key_glow * 0.5],
+                    extra: [flip, pr, 0.0, 0.0],
+                    extra2: [lc[0], lc[1], lc[2], la],
+                });
+            }
+            if k.felt {
+                let c = hex(&k.felt_color);
+                let y = if lay.bottom { ky } else { ky + lay.kb_h - felt_h };
+                if k.shadows {
+                    // soft shadow the felt and the note area cast onto the keys
+                    let sh = lay.kb_h * 0.07;
+                    let (sy, at, ab) = if lay.bottom { (ky + felt_h, 0.5, 0.0) } else { (y - sh, 0.0, 0.5) };
+                    out.push(Quad {
+                        rect: [0.0, sy, lay.w, sh],
+                        color: [0.0, 0.0, 0.0, 1.0],
+                        params: [0.0, 0.0, K_RECT, 0.0],
+                        extra: [at, ab, 0.0, 0.0],
+                        ..Default::default()
+                    });
+                }
+                out.push(Quad {
+                    rect: [0.0, y, lay.w, felt_h],
                     color: [c[0], c[1], c[2], 1.0],
-                    params: [2.0, 0.0, K_BLACK, 0.0],
-                    extra: [flip, 0.0, 0.0, 0.0],
+                    params: [0.0, 0.0, K_RECT, 0.0],
+                    extra: [1.0, 1.0, 0.25, if lay.bottom { -0.45 } else { 0.45 }],
                     ..Default::default()
                 });
             }
-            if s.keys.edge_line {
-                let c = hex(&s.keys.edge_line_color);
-                let y = if lay.bottom { lay.edge - 3.0 } else { lay.edge };
+            if k.edge_line {
+                let c = hex(&k.edge_line_color);
+                let y = if lay.bottom { lay.edge - 2.0 } else { lay.edge };
                 out.push(Quad {
-                    rect: [0.0, y, lay.w, 3.0],
-                    color: [c[0] * 1.4, c[1] * 1.4, c[2] * 1.4, 1.0],
-                    params: [0.0, 6.0, K_RECT, 0.5],
+                    rect: [0.0, y, lay.w, 2.0],
+                    color: [c[0] * 1.6, c[1] * 1.6, c[2] * 1.6, 1.0],
+                    params: [0.0, 8.0, K_RECT, 0.6],
                     extra: [1.0, 1.0, 0.0, 0.0],
                     ..Default::default()
                 });

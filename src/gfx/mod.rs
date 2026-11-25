@@ -13,6 +13,7 @@ pub const K_SOFT: f32 = 4.0;
 pub const K_BG: f32 = 5.0;
 pub const K_RING: f32 = 6.0;
 pub const K_BEAM: f32 = 7.0;
+pub const K_SHADOW: f32 = 8.0;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable, Default)]
@@ -36,12 +37,21 @@ pub enum Blend {
 pub struct DrawList {
     pub quads: Vec<Quad>,
     pub batches: Vec<(Blend, Range<u32>)>,
+    /// Batches from this index on are drawn after the bloom pass (they don't glow themselves).
+    pub overlay_from: Option<usize>,
 }
 
 impl DrawList {
     pub fn clear(&mut self) {
         self.quads.clear();
         self.batches.clear();
+        self.overlay_from = None;
+    }
+    /// Everything pushed after this call is drawn on top of the bloom source.
+    pub fn begin_overlay(&mut self, b: Blend) {
+        let n = self.quads.len() as u32;
+        self.batches.push((b, n..n));
+        self.overlay_from = Some(self.batches.len() - 1);
     }
     /// Start a new batch with the given blend mode (merges with the previous one if identical).
     pub fn begin(&mut self, b: Blend) {
@@ -427,6 +437,21 @@ impl Gfx {
         self.bg_image = Some((bg, w as f32 / h.max(1) as f32));
     }
 
+    fn draw_batches(&self, pass: &mut wgpu::RenderPass<'_>, batches: &[(Blend, Range<u32>)]) {
+        pass.set_bind_group(0, &self.globals_bg, &[]);
+        pass.set_vertex_buffer(0, self.inst_buf.slice(..));
+        for (blend, range) in batches {
+            if range.is_empty() {
+                continue;
+            }
+            pass.set_pipeline(match blend {
+                Blend::Alpha => &self.quad_alpha,
+                Blend::Add => &self.quad_add,
+            });
+            pass.draw(0..4, range.clone());
+        }
+    }
+
     /// Upload new/changed menu textures. Call before acquiring the frame.
     pub fn ui_upload(&mut self, t: &mut egui::TexturesDelta) {
         for (id, deltas) in t.set.drain() {
@@ -570,18 +595,8 @@ impl Gfx {
                 pass.set_bind_group(0, bg, &[]);
                 pass.draw(0..3, 0..1);
             }
-            pass.set_bind_group(0, &self.globals_bg, &[]);
-            pass.set_vertex_buffer(0, self.inst_buf.slice(..));
-            for (blend, range) in &list.batches {
-                if range.is_empty() {
-                    continue;
-                }
-                pass.set_pipeline(match blend {
-                    Blend::Alpha => &self.quad_alpha,
-                    Blend::Add => &self.quad_add,
-                });
-                pass.draw(0..4, range.clone());
-            }
+            let split = list.overlay_from.unwrap_or(list.batches.len());
+            self.draw_batches(&mut pass, &list.batches[..split]);
         }
         if bloom_on {
             fullscreen(&mut enc, &self.targets.half_a, &self.p_bright, &self.targets.bg_bright, "bright");
@@ -589,6 +604,22 @@ impl Gfx {
                 fullscreen(&mut enc, &self.targets.half_b, &self.p_blur, &self.targets.bg_blur_h[i], "blur-h");
                 fullscreen(&mut enc, &self.targets.half_a, &self.p_blur, &self.targets.bg_blur_v[i], "blur-v");
             }
+        }
+        if let Some(split) = list.overlay_from {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("overlay"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.targets.scene,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            self.draw_batches(&mut pass, &list.batches[split..]);
         }
         fullscreen(&mut enc, &view, &self.p_composite, &self.targets.bg_composite, "composite");
         let mut extra_cmds = Vec::new();

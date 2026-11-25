@@ -630,6 +630,12 @@ fn tab_keyboard(ui: &mut Ui, s: &mut Settings) {
         slider(ui, "Light amount", &mut k.light_intensity, 0.0..=1.0);
     }
     slider(ui, "Press depth (px)", &mut k.press_depth, 0.0..=12.0);
+    slider(ui, "Pressed key glow", &mut k.key_glow, 0.0..=3.0);
+    ui.checkbox(&mut k.shadows, "Shadows");
+    ui.checkbox(&mut k.felt, "Felt strip");
+    if k.felt {
+        color(ui, "Felt color", &mut k.felt_color);
+    }
     section(ui, "Hit line");
     ui.checkbox(&mut k.edge_line, "Colored line on top of keys");
     if k.edge_line {

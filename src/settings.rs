@@ -79,8 +79,8 @@ impl Default for AudioCfg {
             play_files: true,
             volume: 0.9,
             gain_db: 9.0,
-            eq_low_db: -1.5,
-            eq_high_db: 2.0,
+            eq_low_db: 0.0,
+            eq_high_db: 0.0,
             limiter: true,
             recent_soundfonts: Vec::new(),
             buffer_frames: 128,
@@ -114,13 +114,13 @@ impl Default for ReverbCfg {
     fn default() -> Self {
         Self {
             enabled: true,
-            decay: 2.6,
-            wet: 0.45,
+            decay: 3.0,
+            wet: 0.75,
             dry: 1.0,
-            damping: 0.25,
+            damping: 0.3,
             width: 1.0,
-            predelay_ms: 25.0,
-            low_cut_hz: 300.0,
+            predelay_ms: 12.0,
+            low_cut_hz: 110.0,
         }
     }
 }
@@ -300,14 +300,21 @@ pub struct KeysCfg {
     pub beam_length: f32,
     /// How far pressed keys sink, in px.
     pub press_depth: f32,
+    /// Felt strip along the back of the keys, like a real piano.
+    pub felt: bool,
+    pub felt_color: String,
+    /// Shadows cast by the black keys and the felt.
+    pub shadows: bool,
+    /// Pressed keys glow softly into the bloom.
+    pub key_glow: f32,
 }
 impl Default for KeysCfg {
     fn default() -> Self {
         Self {
             light_up: true,
             light_intensity: 0.85,
-            white_color: "#f2f2f2".into(),
-            black_color: "#141414".into(),
+            white_color: "#f6f3ec".into(),
+            black_color: "#101012".into(),
             flare: true,
             flare_intensity: 1.0,
             flare_size: 1.0,
@@ -317,7 +324,11 @@ impl Default for KeysCfg {
             beam_intensity: 0.6,
             beam_width: 2.5,
             beam_length: 0.8,
-            press_depth: 3.0,
+            press_depth: 2.0,
+            felt: true,
+            felt_color: "#5c0f1a".into(),
+            shadows: true,
+            key_glow: 0.6,
         }
     }
 }
@@ -469,7 +480,7 @@ impl Default for RecordingCfg {
 // ---------------------------------------------------------------------------------------------
 // Loading, presets, hot reload
 
-pub const CONFIG_VERSION: u32 = 2;
+pub const CONFIG_VERSION: u32 = 3;
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
 pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("1-classic.toml", include_str!("../presets/1-classic.toml")),
@@ -558,9 +569,13 @@ impl SettingsManager {
             .try_into::<Settings>()
             .map_err(|e| format!("settings: {e}"))?;
         if s.version < CONFIG_VERSION {
-            // v2: cleaner, quieter-tailed reverb and louder output replaced the v1 defaults.
-            s.audio.reverb = ReverbCfg::default();
-            s.audio.volume = AudioCfg::default().volume;
+            // v3: plate reverb tuned to match SeeMusic, flat EQ. Older reverb/EQ values don't carry over.
+            let d = AudioCfg::default();
+            s.audio.reverb = d.reverb;
+            s.audio.volume = d.volume;
+            s.audio.eq_low_db = d.eq_low_db;
+            s.audio.eq_high_db = d.eq_high_db;
+            s.audio.gain_db = d.gain_db;
             s.version = CONFIG_VERSION;
         }
         Ok(s)

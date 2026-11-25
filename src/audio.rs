@@ -414,31 +414,83 @@ impl Biquad {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Freeverb-style stereo reverb with decay in seconds, pre-delay and a low cut on its input.
+// Dattorro plate reverb (J. Dattorro, "Effect Design Part 1", 1997): smooth, dense and free of
+// the metallic ringing that comb-filter reverbs get at high wet levels. Decay is set in seconds.
 
-const COMBS: [usize; 8] = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
-const ALLPASSES: [usize; 4] = [556, 441, 341, 225];
-const SPREAD: usize = 23;
-
-struct Comb {
+struct Line {
     buf: Vec<f32>,
     idx: usize,
-    store: f32,
-    fb: f32,
 }
-struct Allpass {
-    buf: Vec<f32>,
-    idx: usize,
+
+impl Line {
+    fn new(len: usize) -> Self {
+        Self { buf: vec![0.0; len.max(2)], idx: 0 }
+    }
+    #[inline]
+    fn push(&mut self, x: f32) {
+        self.buf[self.idx] = x;
+        self.idx += 1;
+        if self.idx == self.buf.len() {
+            self.idx = 0;
+        }
+    }
+    /// Sample written `n` samples ago (n >= 1).
+    #[inline]
+    fn tap(&self, n: usize) -> f32 {
+        let len = self.buf.len();
+        self.buf[(self.idx + len - n.min(len)) % len]
+    }
+    #[inline]
+    fn tap_frac(&self, d: f32) -> f32 {
+        let i = d.floor();
+        let f = d - i;
+        let i = i as usize;
+        self.tap(i) * (1.0 - f) + self.tap(i + 1) * f
+    }
+}
+
+/// Allpass diffuser built on a delay line: w = x + g*d, y = d - g*w.
+struct Ap {
+    line: Line,
+    len: usize,
+    g: f32,
+}
+
+impl Ap {
+    fn new(len: usize, g: f32) -> Self {
+        Self { line: Line::new(len + 1), len, g }
+    }
+    #[inline]
+    fn run(&mut self, x: f32) -> f32 {
+        let d = self.line.tap(self.len);
+        let w = x + self.g * d;
+        self.line.push(w);
+        d - self.g * w
+    }
 }
 
 struct Reverb {
     sr: f32,
-    combs: [Vec<Comb>; 2],
-    aps: [Vec<Allpass>; 2],
-    pre: Vec<f32>,
-    pre_idx: usize,
+    scale: f32,
+    pre: Line,
     pre_len: usize,
     hp: Biquad,
+    bw: f32,
+    bw_state: f32,
+    input: [Ap; 4],
+    // tank, left/right halves
+    mod_line: [Line; 2],
+    mod_len: [f32; 2],
+    mod_g: f32,
+    d1: [Line; 2],
+    d1_len: [usize; 2],
+    ap2: [Ap; 2],
+    d2: [Line; 2],
+    d2_len: [usize; 2],
+    damp_state: [f32; 2],
+    out_prev: [f32; 2],
+    phase: f32,
+    decay: f32,
     damp: f32,
     wet1: f32,
     wet2: f32,
@@ -447,28 +499,29 @@ struct Reverb {
 
 impl Reverb {
     fn new(sr: f32) -> Self {
-        let scale = sr / 44100.0;
-        let mk = |extra: usize| {
-            let c = COMBS
-                .iter()
-                .map(|&n| Comb { buf: vec![0.0; ((n + extra) as f32 * scale) as usize + 1], idx: 0, store: 0.0, fb: 0.8 })
-                .collect();
-            let a = ALLPASSES
-                .iter()
-                .map(|&n| Allpass { buf: vec![0.0; ((n + extra) as f32 * scale) as usize + 1], idx: 0 })
-                .collect();
-            (c, a)
-        };
-        let (cl, al) = mk(0);
-        let (cr, ar) = mk(SPREAD);
+        let k = sr / 29761.0;
+        let n = |x: f32| (x * k).round() as usize;
         let mut r = Self {
             sr,
-            combs: [cl, cr],
-            aps: [al, ar],
-            pre: vec![0.0; (sr * 0.25) as usize + 1],
-            pre_idx: 0,
+            scale: k,
+            pre: Line::new((sr * 0.25) as usize + 2),
             pre_len: 1,
-            hp: Biquad::high_pass(sr, 300.0),
+            hp: Biquad::high_pass(sr, 100.0),
+            bw: 0.9995,
+            bw_state: 0.0,
+            input: [Ap::new(n(142.0), 0.75), Ap::new(n(107.0), 0.75), Ap::new(n(379.0), 0.625), Ap::new(n(277.0), 0.625)],
+            mod_line: [Line::new(n(672.0 + 40.0)), Line::new(n(908.0 + 40.0))],
+            mod_len: [672.0 * k, 908.0 * k],
+            mod_g: 0.7,
+            d1: [Line::new(n(4453.0) + 1), Line::new(n(4217.0) + 1)],
+            d1_len: [n(4453.0), n(4217.0)],
+            ap2: [Ap::new(n(1800.0), 0.5), Ap::new(n(2656.0), 0.5)],
+            d2: [Line::new(n(3720.0) + 1), Line::new(n(3163.0) + 1)],
+            d2_len: [n(3720.0), n(3163.0)],
+            damp_state: [0.0; 2],
+            out_prev: [0.0; 2],
+            phase: 0.0,
+            decay: 0.5,
             damp: 0.3,
             wet1: 0.0,
             wet2: 0.0,
@@ -479,19 +532,14 @@ impl Reverb {
     }
 
     fn set(&mut self, c: &ReverbCfg) {
-        let t60 = c.decay.max(0.1);
-        for side in &mut self.combs {
-            for comb in side.iter_mut() {
-                let d = comb.buf.len() as f32;
-                comb.fb = 10f32.powf(-3.0 * d / (t60 * self.sr)).min(0.98);
-            }
-        }
-        self.pre_len = ((c.predelay_ms.clamp(0.0, 200.0) / 1000.0 * self.sr) as usize).clamp(1, self.pre.len());
+        // Four decay multiplies per trip around the 0.725 s tank => T60 mapping.
+        let t60 = c.decay.clamp(0.1, 30.0);
+        self.decay = 10f32.powf(-3.0 * 0.7254 / (4.0 * t60)).min(0.985);
+        self.pre_len = ((c.predelay_ms.clamp(0.0, 200.0) / 1000.0 * self.sr) as usize).clamp(1, self.pre.buf.len() - 1);
         let hp = Biquad::high_pass(self.sr, c.low_cut_hz.max(10.0));
         self.hp.set_coefs(&hp);
-        self.damp = c.damping.clamp(0.0, 0.95);
-        // 3x matches classic Freeverb's wet scaling, so wet = 0.33 is its "normal" level.
-        let wet = c.wet.clamp(0.0, 1.5) * 3.0 * 0.5;
+        self.damp = c.damping.clamp(0.0, 1.0) * 0.8;
+        let wet = c.wet.clamp(0.0, 2.0) * 1.3;
         let w = c.width.clamp(0.0, 1.0);
         self.wet1 = wet * (w / 2.0 + 0.5);
         self.wet2 = wet * ((1.0 - w) / 2.0);
@@ -499,43 +547,58 @@ impl Reverb {
     }
 
     fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
-        let damp = self.damp;
+        let k = self.scale;
+        let t = |x: f32| (x * k) as usize;
+        let taps_l = [t(266.0), t(2974.0), t(1913.0), t(1996.0), t(1990.0), t(187.0), t(1066.0)];
+        let taps_r = [t(353.0), t(3627.0), t(1228.0), t(2673.0), t(2111.0), t(335.0), t(121.0)];
+        let dphase = 2.0 * std::f32::consts::PI * 0.8 / self.sr;
+        let exc = 12.0 * k;
         for i in 0..l.len() {
-            // pre-delay line, then low cut
-            let x = (l[i] + r[i]) * 0.015;
-            let rd = (self.pre_idx + self.pre.len() - self.pre_len) % self.pre.len();
-            let delayed = self.pre[rd];
-            self.pre[self.pre_idx] = x;
-            self.pre_idx = (self.pre_idx + 1) % self.pre.len();
-            let input = self.hp.run(delayed + 1e-18); // tiny offset keeps the filters out of slow denormal math
-            let mut out = [0.0f32; 2];
-            for s in 0..2 {
-                let mut acc = 0.0;
-                for c in self.combs[s].iter_mut() {
-                    let y = c.buf[c.idx];
-                    c.store = y * (1.0 - damp) + c.store * damp + 1e-18;
-                    c.buf[c.idx] = input + c.store * c.fb;
-                    c.idx += 1;
-                    if c.idx >= c.buf.len() {
-                        c.idx = 0;
-                    }
-                    acc += y;
-                }
-                for a in self.aps[s].iter_mut() {
-                    let b = a.buf[a.idx];
-                    let o = -acc + b;
-                    a.buf[a.idx] = acc + b * 0.5;
-                    a.idx += 1;
-                    if a.idx >= a.buf.len() {
-                        a.idx = 0;
-                    }
-                    acc = o;
-                }
-                out[s] = acc;
+            // pre-delay, low cut, bandwidth
+            let x = (l[i] + r[i]) * 0.5;
+            let delayed = self.pre.tap(self.pre_len);
+            self.pre.push(x);
+            let x = self.hp.run(delayed + 1e-18);
+            self.bw_state += self.bw * (x - self.bw_state);
+            let mut d = self.bw_state;
+            for ap in self.input.iter_mut() {
+                d = ap.run(d);
             }
+            self.phase += dphase;
+            if self.phase > 6.283_185 {
+                self.phase -= 6.283_185;
+            }
+            let lfo = [self.phase.sin(), self.phase.cos()];
+            let mut outs = [0.0f32; 2];
+            for s in 0..2 {
+                let fb = self.out_prev[1 - s] * self.decay;
+                let x = d + fb;
+                // modulated allpass (decay diffusion 1)
+                let delay = self.mod_len[s] + exc * lfo[s];
+                let md = self.mod_line[s].tap_frac(delay);
+                let w = x - self.mod_g * md;
+                self.mod_line[s].push(w);
+                let a = md + self.mod_g * w;
+                self.d1[s].push(a);
+                let b = self.d1[s].tap(self.d1_len[s]);
+                self.damp_state[s] = b * (1.0 - self.damp) + self.damp_state[s] * self.damp + 1e-18;
+                let c = self.damp_state[s] * self.decay;
+                let e = self.ap2[s].run(c);
+                self.d2[s].push(e);
+                outs[s] = self.d2[s].tap(self.d2_len[s]);
+            }
+            self.out_prev = outs;
+            let (d1l, d1r) = (&self.d1[0], &self.d1[1]);
+            let (a2l, a2r) = (&self.ap2[0].line, &self.ap2[1].line);
+            let (d2l, d2r) = (&self.d2[0], &self.d2[1]);
+            let yl = d1r.tap(taps_l[0]) + d1r.tap(taps_l[1]) - a2r.tap(taps_l[2]) + d2r.tap(taps_l[3])
+                - d1l.tap(taps_l[4]) - a2l.tap(taps_l[5]) - d2l.tap(taps_l[6]);
+            let yr = d1l.tap(taps_r[0]) + d1l.tap(taps_r[1]) - a2l.tap(taps_r[2]) + d2l.tap(taps_r[3])
+                - d1r.tap(taps_r[4]) - a2r.tap(taps_r[5]) - d2r.tap(taps_r[6]);
+            let (yl, yr) = (yl * 0.6, yr * 0.6);
             let (dl, dr) = (l[i], r[i]);
-            l[i] = out[0] * self.wet1 + out[1] * self.wet2 + dl * self.dry;
-            r[i] = out[1] * self.wet1 + out[0] * self.wet2 + dr * self.dry;
+            l[i] = yl * self.wet1 + yr * self.wet2 + dl * self.dry;
+            r[i] = yr * self.wet1 + yl * self.wet2 + dr * self.dry;
         }
     }
 }
@@ -543,6 +606,58 @@ impl Reverb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Measures how loud the reverb tail is after a phrase ends, relative to the phrase.
+    /// SeeMusic's tail in Sam's clip sits about 12 dB below the playing level.
+    #[test]
+    fn reverb_tail_level() {
+        let Ok(path) = std::env::var("PV_SF2") else { return };
+        let sr = 48000.0;
+        let font = Arc::new(SoundFont::new(&mut std::fs::File::open(path).unwrap()).unwrap());
+        for (label, wet) in [("dry", 0.0f32), ("default", ReverbCfg::default().wet)] {
+            let mut st = SynthesizerSettings::new(sr as i32);
+            st.enable_reverb_and_chorus = false;
+            let synth = Synthesizer::new(&font, &st).unwrap();
+            let (tx, rx) = channel();
+            let rx = Mutex::new(rx);
+            tx.send(AudioCmd::Synth(Box::new(synth))).unwrap();
+            let mut cfg = AudioCfg::default();
+            cfg.reverb.wet = wet;
+            cfg.limiter = false;
+            tx.send(AudioCmd::Params(Box::new(cfg))).unwrap();
+            let mut dsp = Dsp::new(sr);
+            let mut buf = vec![0f32; 256 * 2];
+            let mut out = Vec::new();
+            let notes = [60u8, 64, 67, 72, 67, 64, 62, 65, 69, 74, 69, 65];
+            let bl = 256.0 / sr;
+            for b in 0..(5.0 / bl) as usize {
+                let t = b as f32 * bl;
+                let step = (t / 0.17) as usize;
+                if t < 2.0 && (t % 0.17) < bl {
+                    let p = notes[step % notes.len()];
+                    tx.send(AudioCmd::Midi([0x90, p, 90])).unwrap();
+                    tx.send(AudioCmd::Midi([0x80, notes[(step + notes.len() - 1) % notes.len()], 0])).unwrap();
+                }
+                if (t - 2.0).abs() < bl / 2.0 {
+                    for p in notes {
+                        tx.send(AudioCmd::Midi([0x80, p, 0])).unwrap();
+                    }
+                }
+                dsp.callback(&rx, &mut buf, 2);
+                out.extend_from_slice(&buf);
+            }
+            let rms = |a: f32, b: f32| {
+                let s = &out[(a * sr) as usize * 2..(b * sr) as usize * 2];
+                10.0 * (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).log10()
+            };
+            let play = rms(0.5, 2.0);
+            crate::log!(
+                "{label}: tail 0.3-0.8 s after release {:+.1} dB, 1.0-1.5 s {:+.1} dB (vs playing)",
+                rms(2.3, 2.8) - play,
+                rms(3.0, 3.5) - play
+            );
+        }
+    }
 
     /// Offline render through the real callback path. Set PV_SF2 to an .sf2 to run.
     #[test]

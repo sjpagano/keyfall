@@ -1,7 +1,7 @@
 # Piano Visualizer settings. Easiest way to change them: press Tab in the app.
 # You can also edit this file; changes apply as soon as you save it.
 
-version = 2
+version = 3
 
 [midi]
 input_filter = ""
@@ -14,8 +14,8 @@ play_live_input = true
 play_files = true
 volume = 0.9
 gain_db = 9.0
-eq_low_db = -1.5
-eq_high_db = 2.0
+eq_low_db = 0.0
+eq_high_db = 0.0
 limiter = true
 recent_soundfonts = []
 buffer_frames = 128
@@ -24,13 +24,13 @@ max_polyphony = 128
 
 [audio.reverb]
 enabled = true
-decay = 2.6
-wet = 0.45
+decay = 3.0
+wet = 0.75
 dry = 1.0
-damping = 0.25
+damping = 0.3
 width = 1.0
-predelay_ms = 25.0
-low_cut_hz = 300.0
+predelay_ms = 12.0
+low_cut_hz = 110.0
 
 [display]
 present_mode = "immediate"
@@ -93,8 +93,8 @@ black_key_shade = 0.78
 [keys]
 light_up = true
 light_intensity = 0.85
-white_color = "#f2f2f2"
-black_color = "#141414"
+white_color = "#f6f3ec"
+black_color = "#101012"
 flare = true
 flare_intensity = 1.0
 flare_size = 1.0
@@ -104,7 +104,11 @@ beams = false
 beam_intensity = 0.6
 beam_width = 2.5
 beam_length = 0.8
-press_depth = 3.0
+press_depth = 2.0
+felt = true
+felt_color = "#5c0f1a"
+shadows = true
+key_glow = 0.6
 
 [particles]
 enabled = true
