@@ -1,0 +1,9 @@
+# Clean two-hand bars, soft glow.
+[colors]
+scheme = "hands"
+[particles]
+enabled = false
+[ripples]
+enabled = false
+[bloom]
+intensity = 0.6

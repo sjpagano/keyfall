@@ -1,0 +1,134 @@
+# Piano Visualizer configuration.
+# Save this file while the app is running and changes apply instantly.
+# Presets in the presets/ folder override parts of this file (keys 1-9 to switch, 0 = this file only).
+# Colors are "#RRGGBB". Anything you delete falls back to its built-in default.
+
+[midi]
+input_filter = ""          # only connect inputs whose name contains this ("" = all)
+playback_output = ""       # also send file playback to this MIDI output, e.g. your digital piano
+
+[audio]
+enabled = true
+soundfont = 'C:\Program Files\SeeMusic\SeeMusic_Data\StreamingAssets\sample soundfonts\grand piano.sf2'
+play_live_input = true     # set false if your piano makes its own sound
+play_files = true
+volume = 0.8
+buffer_frames = 128        # lower = less latency; raise to 256/512 if you hear crackles; 0 = device default
+device = ""                # output device name contains this ("" = system default)
+max_polyphony = 128
+
+[audio.reverb]
+enabled = true
+decay = 3.0                # seconds
+wet = 0.75
+dry = 1.0
+damping = 0.35             # 0 bright .. 1 dark
+width = 1.0
+
+[display]
+present_mode = "immediate" # immediate (lowest latency) | mailbox | fifo (vsync) | auto
+max_fps = 0                # 0 = uncapped (lowest latency); try 360 if your GPU fans spin up
+backend = "auto"           # auto | dx12 | vulkan | gl
+fullscreen = false
+frame_latency = 1
+show_stats_in_title = true
+
+[layout]
+keyboard_height = 0.14
+keyboard_position = "bottom"   # bottom | top
+first_key = 21                 # A0
+last_key = 108                 # C8
+show_keyboard = true
+octave_lines = true
+octave_line_color = "#ffffff"
+octave_line_alpha = 0.05
+
+[notes]
+enabled = true
+speed = 220.0              # pixels per second
+corner_radius = 5.0
+gap = 1.5
+glow_size = 14.0
+glow_strength = 0.55
+emissive = 1.5             # >1 makes notes feed the bloom
+attack_flash = 1.2
+fade_start = 0.55
+sustain_extends = false    # bars keep growing while the sustain pedal holds a note
+edge_highlight = 0.35
+
+[colors]
+scheme = "hands"           # hands | single | velocity | rainbow | chromatic | fifths | channel
+single = "#4fc3f7"
+left_hand = "#ff4f8b"
+right_hand = "#3fb8ff"
+split_note = 60            # middle C
+velocity_low = "#2b4cff"
+velocity_high = "#ff3030"
+saturation = 0.8
+hue_offset = 0.0
+channel_palette = ["#3fb8ff", "#ff4f8b", "#7cff6b", "#ffc23f", "#b66bff", "#3fffe0", "#ff7a3f", "#f0f0f0"]
+velocity_brightness = 0.45
+black_key_shade = 0.78
+
+[keys]
+light_up = true
+light_intensity = 0.85
+white_color = "#f2f2f2"
+black_color = "#141414"
+flare = true
+flare_intensity = 1.0
+flare_size = 1.0
+edge_line = true
+edge_line_color = "#8a1c2b"
+
+[particles]
+enabled = true
+burst = 26
+emit_rate = 35.0
+speed = 260.0
+speed_jitter = 0.6
+spread_deg = 28.0
+gravity = 320.0            # negative = particles float away
+drag = 1.2
+turbulence = 40.0
+lifetime = 1.1
+size = 3.0
+size_jitter = 0.6
+brightness = 1.8
+white_core = 0.4
+max = 40000
+
+[ripples]
+enabled = false
+max_radius = 220.0
+duration = 0.9
+thickness = 3.0
+intensity = 1.4
+
+[background]
+top = "#04050a"
+bottom = "#0c0f1e"
+stars = 0
+star_brightness = 0.6
+star_twinkle = 1.0
+
+[bloom]
+enabled = true
+threshold = 0.85
+soft_knee = 0.5
+intensity = 0.9
+radius = 4
+
+[post]
+tonemap = "aces"           # aces | reinhard | none
+exposure = 1.0
+vignette = 0.35
+
+[playback]
+speed = 1.0
+lead_in = 3.0
+loop_playback = false
+rising_notes_from_file = false
+
+[recording]
+folder = "recordings"

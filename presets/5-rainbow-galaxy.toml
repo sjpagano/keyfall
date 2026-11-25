@@ -1,0 +1,20 @@
+# Rainbow pitch colors, starfield, floating particles.
+[colors]
+scheme = "rainbow"
+saturation = 0.85
+[background]
+top = "#000003"
+bottom = "#06031a"
+stars = 400
+star_brightness = 0.8
+[particles]
+enabled = true
+gravity = -60.0
+speed = 120.0
+spread_deg = 70.0
+turbulence = 120.0
+lifetime = 2.5
+emit_rate = 60.0
+burst = 30
+[bloom]
+intensity = 1.1

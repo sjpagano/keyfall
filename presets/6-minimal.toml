@@ -1,0 +1,21 @@
+# Flat look, no effects. Lightest on the GPU.
+[colors]
+scheme = "single"
+single = "#e8e8e8"
+[notes]
+glow_strength = 0.0
+emissive = 1.0
+attack_flash = 0.0
+corner_radius = 2.0
+[particles]
+enabled = false
+[ripples]
+enabled = false
+[bloom]
+enabled = false
+[keys]
+flare = false
+edge_line = false
+[post]
+vignette = 0.0
+tonemap = "none"

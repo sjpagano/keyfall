@@ -1,0 +1,106 @@
+// One instanced shader draws every 2D element: note bars, keys, glows, particles, rings, background.
+// Output is premultiplied alpha into an HDR (rgba16f) scene target. rgb > alpha means "adds light".
+
+struct Globals { screen: vec2<f32>, time: f32, pad: f32 };
+@group(0) @binding(0) var<uniform> g: Globals;
+
+struct VIn {
+    @builtin(vertex_index) vi: u32,
+    @location(0) rect: vec4<f32>,   // x, y, w, h in pixels
+    @location(1) color: vec4<f32>,  // linear rgb (HDR allowed), alpha
+    @location(2) params: vec4<f32>, // corner radius / thickness, glow margin px, kind, glow strength
+    @location(3) extra: vec4<f32>,  // kind-specific
+};
+
+struct VOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) half_size: vec2<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) params: vec4<f32>,
+    @location(4) extra: vec4<f32>,
+};
+
+@vertex
+fn vs_main(v: VIn) -> VOut {
+    let corner = vec2<f32>(f32(v.vi & 1u), f32((v.vi >> 1u) & 1u));
+    let half_size = v.rect.zw * 0.5;
+    let margin = v.params.y;
+    let local = (corner * 2.0 - 1.0) * (half_size + vec2<f32>(margin));
+    let p = v.rect.xy + half_size + local;
+    var o: VOut;
+    o.pos = vec4<f32>(p.x / g.screen.x * 2.0 - 1.0, 1.0 - p.y / g.screen.y * 2.0, 0.0, 1.0);
+    o.local = local;
+    o.half_size = half_size;
+    o.color = v.color;
+    o.params = v.params;
+    o.extra = v.extra;
+    return o;
+}
+
+fn sd_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
+    let q = abs(p) - b + vec2<f32>(r);
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+fn glow_of(d: f32, margin: f32, strength: f32) -> f32 {
+    if (margin <= 0.0 || strength <= 0.0) { return 0.0; }
+    let x = max(d, 0.0) / margin;
+    return exp(-x * 4.0) * (1.0 - smoothstep(0.8, 1.0, x)) * strength;
+}
+
+@fragment
+fn fs_main(v: VOut) -> @location(0) vec4<f32> {
+    let kind = i32(v.params.z + 0.5);
+    let hs = max(v.half_size, vec2<f32>(0.0001));
+    let uv = clamp(v.local / hs * 0.5 + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
+    let c = v.color;
+    let margin = v.params.y;
+
+    // 5: vertical gradient background (extra.rgb = bottom color)
+    if (kind == 5) {
+        return vec4<f32>(mix(c.rgb, v.extra.rgb, uv.y), 1.0);
+    }
+    // 4: soft glowing dot / ellipse (particles, flares, stars)
+    if (kind == 4) {
+        let d = length(v.local / hs);
+        let a = (exp(-d * d * 3.5) + 0.6 * smoothstep(0.35, 0.0, d)) * (1.0 - smoothstep(0.85, 1.0, d)) * c.a;
+        return vec4<f32>(c.rgb * a, 0.0);
+    }
+    // 6: ring (ripples). rect is the circle's bounding square, params.x = thickness
+    if (kind == 6) {
+        let d = abs(length(v.local) - hs.x) - v.params.x * 0.5;
+        let fill = 1.0 - smoothstep(-0.8, 0.8, d);
+        let glow = glow_of(d, margin, v.params.w);
+        return vec4<f32>(c.rgb * (fill + glow) * c.a, 0.0);
+    }
+
+    let r = min(v.params.x, min(hs.x, hs.y));
+    let d = sd_box(v.local, hs, r);
+    let fill = 1.0 - smoothstep(-0.7, 0.7, d);
+
+    // 1 / 2: white / black piano keys. extra.x = 1 when the note edge is at the bottom of the key.
+    if (kind == 1 || kind == 2) {
+        var t = uv.y;
+        if (v.extra.x > 0.5) { t = 1.0 - uv.y; }
+        let side = smoothstep(hs.x - 1.5, hs.x, abs(v.local.x));
+        var col = c.rgb;
+        if (kind == 1) {
+            let shade = mix(0.78, 1.0, smoothstep(0.0, 0.22, t)) * mix(1.0, 0.86, smoothstep(0.88, 1.0, t));
+            col = col * shade * (1.0 - 0.55 * side);
+        } else {
+            let hl = smoothstep(0.78, 0.86, t) * (1.0 - smoothstep(0.9, 1.0, t)) * 0.18;
+            let bevel = smoothstep(hs.x - 3.0, hs.x, abs(v.local.x)) * 0.07;
+            col = col * mix(0.7, 1.0, smoothstep(0.0, 0.5, t)) + vec3<f32>(hl + bevel);
+        }
+        let glow = glow_of(d, margin, v.params.w);
+        return vec4<f32>(col * fill * c.a + c.rgb * glow, fill * c.a);
+    }
+
+    // 0: glowing rounded bar (notes, lines). extra.x/y = alpha at top/bottom, extra.z = rim highlight
+    let fade = mix(v.extra.x, v.extra.y, uv.y);
+    let rim = smoothstep(-3.0, -0.2, d) * fill * v.extra.z;
+    let glow = glow_of(d, margin, v.params.w) * (1.0 - fill);
+    let rgb = c.rgb * (fill * (1.0 + rim * 1.5) + glow) * fade * c.a;
+    return vec4<f32>(rgb, fill * fade * c.a);
+}

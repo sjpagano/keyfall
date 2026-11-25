@@ -1,0 +1,11 @@
+# Expanding rings from each key, chromatic colors.
+[colors]
+scheme = "chromatic"
+[ripples]
+enabled = true
+max_radius = 280.0
+duration = 1.2
+[particles]
+enabled = false
+[notes]
+glow_strength = 0.7

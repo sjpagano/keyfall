@@ -1,0 +1,539 @@
+//! Settings: one TOML file (`config.toml`) plus optional presets that override parts of it.
+//! Every field has a default, so config files and presets only need the values they change.
+//! The config file is hot-reloaded: save it in any editor and the change shows up instantly.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Settings {
+    pub midi: MidiCfg,
+    pub audio: AudioCfg,
+    pub display: DisplayCfg,
+    pub layout: LayoutCfg,
+    pub notes: NotesCfg,
+    pub colors: ColorsCfg,
+    pub keys: KeysCfg,
+    pub particles: ParticlesCfg,
+    pub ripples: RipplesCfg,
+    pub background: BackgroundCfg,
+    pub bloom: BloomCfg,
+    pub post: PostCfg,
+    pub playback: PlaybackCfg,
+    pub recording: RecordingCfg,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MidiCfg {
+    /// Connect only to inputs whose name contains this text (case-insensitive). Empty = all inputs.
+    pub input_filter: String,
+    /// Optional MIDI output (name substring) that file playback is also sent to, e.g. your digital piano.
+    pub playback_output: String,
+}
+impl Default for MidiCfg {
+    fn default() -> Self {
+        Self { input_filter: String::new(), playback_output: String::new() }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioCfg {
+    pub enabled: bool,
+    /// Path to an .sf2 SoundFont.
+    pub soundfont: String,
+    /// Play what you play on the MIDI keyboard through the built-in synth.
+    /// Turn off if your piano makes its own sound.
+    pub play_live_input: bool,
+    /// Play loaded MIDI files through the built-in synth.
+    pub play_files: bool,
+    pub volume: f32,
+    /// Audio buffer in frames. Smaller = lower latency. 0 = device default.
+    pub buffer_frames: u32,
+    /// Output device name substring. Empty = system default.
+    pub device: String,
+    pub max_polyphony: usize,
+    pub reverb: ReverbCfg,
+}
+impl Default for AudioCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            soundfont: r"C:\Program Files\SeeMusic\SeeMusic_Data\StreamingAssets\sample soundfonts\grand piano.sf2".into(),
+            play_live_input: true,
+            play_files: true,
+            volume: 0.8,
+            buffer_frames: 128,
+            device: String::new(),
+            max_polyphony: 128,
+            reverb: ReverbCfg::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ReverbCfg {
+    pub enabled: bool,
+    /// Approximate decay time in seconds (RT60).
+    pub decay: f32,
+    /// Wet level, 0..1.
+    pub wet: f32,
+    /// Dry level, 0..1.
+    pub dry: f32,
+    /// High-frequency damping, 0..1 (higher = darker tail).
+    pub damping: f32,
+    /// Stereo width, 0..1.
+    pub width: f32,
+}
+impl Default for ReverbCfg {
+    fn default() -> Self {
+        Self { enabled: true, decay: 3.0, wet: 0.75, dry: 1.0, damping: 0.35, width: 1.0 }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DisplayCfg {
+    /// "immediate" (lowest latency, may tear), "mailbox", "fifo" (vsync), "auto".
+    pub present_mode: String,
+    /// Frame cap; 0 = uncapped (lowest latency). A cap of N fps adds at most 1/N s of latency.
+    pub max_fps: u32,
+    /// "auto", "dx12", "vulkan", "gl".
+    pub backend: String,
+    pub fullscreen: bool,
+    /// Frames the GPU may queue. 1 = lowest latency.
+    pub frame_latency: u32,
+    pub show_stats_in_title: bool,
+}
+impl Default for DisplayCfg {
+    fn default() -> Self {
+        Self {
+            present_mode: "immediate".into(),
+            max_fps: 0,
+            backend: "auto".into(),
+            fullscreen: false,
+            frame_latency: 1,
+            show_stats_in_title: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayoutCfg {
+    /// Keyboard height as a fraction of window height.
+    pub keyboard_height: f32,
+    /// "bottom" or "top".
+    pub keyboard_position: String,
+    pub first_key: u8,
+    pub last_key: u8,
+    pub show_keyboard: bool,
+    pub octave_lines: bool,
+    pub octave_line_color: String,
+    pub octave_line_alpha: f32,
+}
+impl Default for LayoutCfg {
+    fn default() -> Self {
+        Self {
+            keyboard_height: 0.14,
+            keyboard_position: "bottom".into(),
+            first_key: 21,
+            last_key: 108,
+            show_keyboard: true,
+            octave_lines: true,
+            octave_line_color: "#ffffff".into(),
+            octave_line_alpha: 0.05,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotesCfg {
+    pub enabled: bool,
+    /// Pixels per second the notes travel.
+    pub speed: f32,
+    pub corner_radius: f32,
+    /// Horizontal gap between a note bar and the key edges, in pixels.
+    pub gap: f32,
+    pub glow_size: f32,
+    pub glow_strength: f32,
+    /// HDR brightness multiplier (values above ~1 feed the bloom).
+    pub emissive: f32,
+    /// Extra brightness right at note-on, decaying quickly.
+    pub attack_flash: f32,
+    /// Fraction of the travel area after which notes start fading out (live mode).
+    pub fade_start: f32,
+    /// Keep bars growing while the sustain pedal holds the note.
+    pub sustain_extends: bool,
+    /// Bright rim along the bar edge, 0..1.
+    pub edge_highlight: f32,
+}
+impl Default for NotesCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            speed: 220.0,
+            corner_radius: 5.0,
+            gap: 1.5,
+            glow_size: 14.0,
+            glow_strength: 0.55,
+            emissive: 1.5,
+            attack_flash: 1.2,
+            fade_start: 0.55,
+            sustain_extends: false,
+            edge_highlight: 0.35,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ColorsCfg {
+    /// "hands", "single", "velocity", "rainbow", "chromatic", "fifths", "channel".
+    pub scheme: String,
+    pub single: String,
+    pub left_hand: String,
+    pub right_hand: String,
+    /// Notes below this MIDI number use the left-hand color (60 = middle C).
+    pub split_note: u8,
+    pub velocity_low: String,
+    pub velocity_high: String,
+    pub saturation: f32,
+    pub hue_offset: f32,
+    /// Colors per MIDI channel (scheme = "channel"); cycles if fewer than 16.
+    pub channel_palette: Vec<String>,
+    /// How much soft notes are dimmed, 0..1.
+    pub velocity_brightness: f32,
+    /// Notes on black keys are multiplied by this, so they read apart from neighbors.
+    pub black_key_shade: f32,
+}
+impl Default for ColorsCfg {
+    fn default() -> Self {
+        Self {
+            scheme: "hands".into(),
+            single: "#4fc3f7".into(),
+            left_hand: "#ff4f8b".into(),
+            right_hand: "#3fb8ff".into(),
+            split_note: 60,
+            velocity_low: "#2b4cff".into(),
+            velocity_high: "#ff3030".into(),
+            saturation: 0.8,
+            hue_offset: 0.0,
+            channel_palette: vec![
+                "#3fb8ff".into(), "#ff4f8b".into(), "#7cff6b".into(), "#ffc23f".into(),
+                "#b66bff".into(), "#3fffe0".into(), "#ff7a3f".into(), "#f0f0f0".into(),
+            ],
+            velocity_brightness: 0.45,
+            black_key_shade: 0.78,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeysCfg {
+    pub light_up: bool,
+    /// How strongly a pressed key takes the note color, 0..1.
+    pub light_intensity: f32,
+    pub white_color: String,
+    pub black_color: String,
+    /// Glowing flare where notes meet the keyboard.
+    pub flare: bool,
+    pub flare_intensity: f32,
+    pub flare_size: f32,
+    /// Colored line along the top of the keyboard.
+    pub edge_line: bool,
+    pub edge_line_color: String,
+}
+impl Default for KeysCfg {
+    fn default() -> Self {
+        Self {
+            light_up: true,
+            light_intensity: 0.85,
+            white_color: "#f2f2f2".into(),
+            black_color: "#141414".into(),
+            flare: true,
+            flare_intensity: 1.0,
+            flare_size: 1.0,
+            edge_line: true,
+            edge_line_color: "#8a1c2b".into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ParticlesCfg {
+    pub enabled: bool,
+    /// Particles spawned on each note-on (scaled by velocity).
+    pub burst: u32,
+    /// Particles per second while a key is held.
+    pub emit_rate: f32,
+    pub speed: f32,
+    pub speed_jitter: f32,
+    pub spread_deg: f32,
+    /// Pull back toward the keyboard (px/s^2). Negative = float away.
+    pub gravity: f32,
+    pub drag: f32,
+    pub turbulence: f32,
+    pub lifetime: f32,
+    pub size: f32,
+    pub size_jitter: f32,
+    pub brightness: f32,
+    /// Blend toward white at birth, 0..1.
+    pub white_core: f32,
+    pub max: usize,
+}
+impl Default for ParticlesCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            burst: 26,
+            emit_rate: 35.0,
+            speed: 260.0,
+            speed_jitter: 0.6,
+            spread_deg: 28.0,
+            gravity: 320.0,
+            drag: 1.2,
+            turbulence: 40.0,
+            lifetime: 1.1,
+            size: 3.0,
+            size_jitter: 0.6,
+            brightness: 1.8,
+            white_core: 0.4,
+            max: 40000,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RipplesCfg {
+    pub enabled: bool,
+    pub max_radius: f32,
+    pub duration: f32,
+    pub thickness: f32,
+    pub intensity: f32,
+}
+impl Default for RipplesCfg {
+    fn default() -> Self {
+        Self { enabled: false, max_radius: 220.0, duration: 0.9, thickness: 3.0, intensity: 1.4 }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackgroundCfg {
+    pub top: String,
+    pub bottom: String,
+    pub stars: u32,
+    pub star_brightness: f32,
+    pub star_twinkle: f32,
+}
+impl Default for BackgroundCfg {
+    fn default() -> Self {
+        Self {
+            top: "#04050a".into(),
+            bottom: "#0c0f1e".into(),
+            stars: 0,
+            star_brightness: 0.6,
+            star_twinkle: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BloomCfg {
+    pub enabled: bool,
+    pub threshold: f32,
+    pub soft_knee: f32,
+    pub intensity: f32,
+    /// Blur passes (1-8). More = wider glow.
+    pub radius: u32,
+}
+impl Default for BloomCfg {
+    fn default() -> Self {
+        Self { enabled: true, threshold: 0.85, soft_knee: 0.5, intensity: 0.9, radius: 4 }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PostCfg {
+    /// "aces", "reinhard", "none".
+    pub tonemap: String,
+    pub exposure: f32,
+    pub vignette: f32,
+}
+impl Default for PostCfg {
+    fn default() -> Self {
+        Self { tonemap: "aces".into(), exposure: 1.0, vignette: 0.35 }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaybackCfg {
+    pub speed: f64,
+    /// Seconds of lead-in before the first note when a file starts.
+    pub lead_in: f64,
+    pub loop_playback: bool,
+    /// Also draw the rising "live" bars for notes played by the file.
+    pub rising_notes_from_file: bool,
+}
+impl Default for PlaybackCfg {
+    fn default() -> Self {
+        Self { speed: 1.0, lead_in: 3.0, loop_playback: false, rising_notes_from_file: false }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecordingCfg {
+    pub folder: String,
+}
+impl Default for RecordingCfg {
+    fn default() -> Self {
+        Self { folder: "recordings".into() }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Loading, presets, hot reload
+
+pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
+pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
+    ("1-classic.toml", include_str!("../presets/1-classic.toml")),
+    ("2-neon.toml", include_str!("../presets/2-neon.toml")),
+    ("3-fireworks.toml", include_str!("../presets/3-fireworks.toml")),
+    ("4-ripples.toml", include_str!("../presets/4-ripples.toml")),
+    ("5-rainbow-galaxy.toml", include_str!("../presets/5-rainbow-galaxy.toml")),
+    ("6-minimal.toml", include_str!("../presets/6-minimal.toml")),
+];
+
+pub struct SettingsManager {
+    pub base_dir: PathBuf,
+    pub config_path: PathBuf,
+    pub presets_dir: PathBuf,
+    pub preset_files: Vec<PathBuf>,
+    pub active_preset: Option<usize>,
+    last_mtime: Option<SystemTime>,
+    last_check: std::time::Instant,
+}
+
+impl SettingsManager {
+    pub fn new() -> Self {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| cwd.clone());
+        // Prefer the working directory if it already holds a config (e.g. `cargo run`), else the exe folder.
+        let base_dir = if cwd.join("config.toml").exists() { cwd } else { exe_dir };
+        let config_path = base_dir.join("config.toml");
+        let presets_dir = base_dir.join("presets");
+        if !config_path.exists() {
+            let _ = std::fs::write(&config_path, DEFAULT_CONFIG);
+        }
+        if !presets_dir.exists() {
+            let _ = std::fs::create_dir_all(&presets_dir);
+            for (name, body) in DEFAULT_PRESETS {
+                let _ = std::fs::write(presets_dir.join(name), body);
+            }
+        }
+        let mut m = Self {
+            base_dir,
+            config_path,
+            presets_dir,
+            preset_files: vec![],
+            active_preset: None,
+            last_mtime: None,
+            last_check: std::time::Instant::now(),
+        };
+        m.scan_presets();
+        m
+    }
+
+    pub fn scan_presets(&mut self) {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&self.presets_dir)
+            .map(|rd| {
+                rd.filter_map(|e| e.ok().map(|e| e.path()))
+                    .filter(|p| p.extension().map(|e| e == "toml").unwrap_or(false))
+                    .collect()
+            })
+            .unwrap_or_default();
+        files.sort();
+        self.preset_files = files;
+    }
+
+    pub fn preset_name(&self) -> String {
+        match self.active_preset.and_then(|i| self.preset_files.get(i)) {
+            Some(p) => p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+            None => "config".into(),
+        }
+    }
+
+    /// Load config.toml merged with the active preset. Errors are returned as text.
+    pub fn load(&mut self) -> Result<Settings, String> {
+        self.last_mtime = mtime(&self.config_path);
+        let base_src = std::fs::read_to_string(&self.config_path).unwrap_or_default();
+        let mut table: toml::Table =
+            toml::from_str(&base_src).map_err(|e| format!("config.toml: {e}"))?;
+        if let Some(p) = self.active_preset.and_then(|i| self.preset_files.get(i)) {
+            let src = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let over: toml::Table =
+                toml::from_str(&src).map_err(|e| format!("{}: {e}", p.display()))?;
+            merge(&mut table, over);
+        }
+        toml::Value::Table(table)
+            .try_into::<Settings>()
+            .map_err(|e| format!("settings: {e}"))
+    }
+
+    /// Returns true (at most every 250 ms) when config.toml changed on disk.
+    pub fn changed(&mut self) -> bool {
+        if self.last_check.elapsed().as_millis() < 250 {
+            return false;
+        }
+        self.last_check = std::time::Instant::now();
+        let m = mtime(&self.config_path);
+        m.is_some() && m != self.last_mtime
+    }
+
+    /// Save the current settings as a new preset file and return its path.
+    pub fn save_preset(&mut self, s: &Settings) -> Result<PathBuf, String> {
+        let body = toml::to_string_pretty(s).map_err(|e| e.to_string())?;
+        let mut n = 1;
+        let path = loop {
+            let p = self.presets_dir.join(format!("9-custom-{n}.toml"));
+            if !p.exists() {
+                break p;
+            }
+            n += 1;
+        };
+        std::fs::write(&path, body).map_err(|e| e.to_string())?;
+        self.scan_presets();
+        Ok(path)
+    }
+}
+
+fn mtime(p: &Path) -> Option<SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+fn merge(base: &mut toml::Table, over: toml::Table) {
+    for (k, v) in over {
+        match (base.get_mut(&k), v) {
+            (Some(toml::Value::Table(b)), toml::Value::Table(o)) => merge(b, o),
+            (_, v) => {
+                base.insert(k, v);
+            }
+        }
+    }
+}

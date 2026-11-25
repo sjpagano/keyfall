@@ -1,0 +1,17 @@
+# Big particle bursts, velocity colors.
+[colors]
+scheme = "velocity"
+[particles]
+enabled = true
+burst = 70
+emit_rate = 80.0
+speed = 520.0
+spread_deg = 55.0
+gravity = 600.0
+lifetime = 1.6
+size = 3.5
+brightness = 2.5
+[notes]
+emissive = 1.8
+[bloom]
+intensity = 1.2

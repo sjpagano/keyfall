@@ -1,0 +1,19 @@
+# Saturated neon bars with heavy bloom.
+[colors]
+scheme = "hands"
+left_hand = "#ff2bd6"
+right_hand = "#00f0ff"
+[notes]
+emissive = 2.4
+glow_size = 18.0
+glow_strength = 0.75
+corner_radius = 8.0
+[bloom]
+intensity = 1.1
+threshold = 0.8
+radius = 5
+[keys]
+edge_line_color = "#ff2bd6"
+[background]
+top = "#020005"
+bottom = "#120020"

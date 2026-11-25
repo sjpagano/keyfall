@@ -1,0 +1,106 @@
+# Piano Visualizer
+
+A piano MIDI visualizer built for minimum latency: native Rust, GPU rendering through DirectX 12 (wgpu),
+direct Windows MIDI input, and a built-in SoundFont piano so you hear and see each note right away.
+
+## Run it (Windows)
+
+1. Unzip `piano-viz-windows.zip` anywhere, e.g. `Documents\PianoViz`.
+2. Plug in your keyboard (USB MIDI). Close other apps that use it (SeeMusic, a DAW), because Windows MIDI
+   lets only one app open a device at a time.
+3. Double-click `piano-viz.exe`. A console window opens next to the visualizer and shows the log
+   (MIDI device found, soundfont loaded, GPU used).
+4. Play.
+
+No keyboard handy? Run `piano-viz.exe --demo` (or `--demo --preset 3`) to watch it play itself.
+Drag any `.mid` file onto the window to play it with falling notes, or run `piano-viz.exe song.mid`.
+
+The window title shows what's connected, the FPS, and **note->GPU** latency: the time from the MIDI
+message arriving to the frame being handed to the GPU, which is typically well under 1 ms.
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| 1-9 | Load preset from `presets/` (sorted by name) |
+| 0 | Back to plain `config.toml` |
+| Ctrl+S | Save current look as a new preset |
+| C | Cycle color scheme (hands, single, velocity, rainbow, chromatic, fifths, channel) |
+| N / P / G / B | Toggle notes / particles / ripples / bloom |
+| K / L / F | Toggle keyboard / key lighting / key flares |
+| T | Keyboard at top or bottom |
+| Up / Down | Note speed |
+| A | Built-in piano sound on/off for live playing |
+| V | Cycle present mode (immediate, mailbox, vsync) |
+| R | Start/stop recording to `recordings\*.mid` |
+| M | Rescan MIDI devices |
+| Space / Left / Right / Home / X | Play-pause / seek -5 s / +5 s / restart / stop file |
+| [ / ] | Playback speed |
+| F11 or Alt+Enter | Fullscreen |
+| Esc | Leave fullscreen, then quit |
+
+## Customizing
+
+Everything lives in `config.toml` next to the exe. Edit and save it while the app runs and the change
+appears immediately. Presets in `presets/` only list what they change. Copy one and edit it to make your
+own. The sections are:
+
+- `[midi]`: which input to use, and an optional MIDI output to mirror file playback to your piano.
+- `[audio]`, `[audio.reverb]`: soundfont path, volume, buffer size, reverb decay/wet/dry/damping/width.
+- `[display]`: present mode, frame cap, GPU backend, fullscreen.
+- `[layout]`: keyboard size and position, key range, octave guide lines.
+- `[notes]`: speed, roundness, glow, brightness, attack flash, fade, sustain-pedal extension, rim light.
+- `[colors]`: scheme, per-hand colors and split point, velocity gradient, saturation, hue, channel palette.
+- `[keys]`: key lighting, key colors, flares, edge line.
+- `[particles]`: burst size, emit rate, speed, spread, gravity (negative floats away), drag, turbulence,
+  lifetime, size, brightness.
+- `[ripples]`, `[background]` (gradient + starfield), `[bloom]`, `[post]` (tonemap, exposure, vignette),
+  `[playback]`, `[recording]`.
+
+### Sound
+
+By default it loads SeeMusic's grand piano:
+`C:\Program Files\SeeMusic\SeeMusic_Data\StreamingAssets\sample soundfonts\grand piano.sf2`
+(232 MB, loads in a couple of seconds in the background). Point `audio.soundfont` at any `.sf2` to change it.
+If your digital piano makes its own sound, press **A** or set `play_live_input = false`.
+
+Audio uses WASAPI with a 128-frame buffer (~2.7 ms at 48 kHz). If you hear crackles, raise
+`buffer_frames` to 256.
+
+## Why it's fast
+
+- **No browser or game engine**: a single native exe. MIDI is read with WinMM on its own thread.
+- **Audio never waits on graphics**: the MIDI callback sends each note straight to the audio thread.
+- **Input is read as late as possible**: each frame first acquires the swapchain image (where vsync
+  would block), *then* reads MIDI, then draws and presents, so nothing waits in a queue.
+- **Immediate present + 1 frame in flight** by default: no vsync queue. It renders at hundreds or
+  thousands of FPS, so a frame with your note is on screen within about one monitor refresh.
+  Set `max_fps` (e.g. 360) if you'd rather spare the GPU.
+- Everything is drawn by one instanced shader plus a half-resolution bloom, which is light even on
+  laptop GPUs.
+
+## Build from source
+
+Install Rust from https://rustup.rs, then in this folder:
+
+```
+cargo run --release -- --demo
+```
+
+Linux needs `libasound2-dev`. To cross-build the Windows exe from Linux:
+`rustup target add x86_64-pc-windows-gnu`, install `mingw-w64`, then
+`cargo build --release --target x86_64-pc-windows-gnu`.
+
+## Layout
+
+```
+src/main.rs       app loop, frame ordering, hotkeys, demo mode
+src/midi.rs       MIDI input thread (hot-plug), playback output
+src/audio.rs      WASAPI output, rustysynth SF2 synth, reverb
+src/scene.rs      note/key/particle/ripple state, colors, draw list building
+src/song.rs       .mid loading, playback, recording
+src/settings.rs   config + presets + hot reload
+src/gfx/          wgpu renderer, quad.wgsl (all shapes), post.wgsl (bloom + tonemap)
+```
+
+See CREDITS.md for the soundfont credit (CC-BY 3.0).

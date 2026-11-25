@@ -1,0 +1,645 @@
+//! Visual state (held keys, note bars, particles, ripples) and per-frame draw-list building.
+
+use crate::gfx::{Blend, DrawList, Quad, K_BG, K_BLACK, K_RECT, K_RING, K_SOFT, K_WHITE};
+use crate::settings::Settings;
+use crate::song::Player;
+
+// ---------------------------------------------------------------------------------------------
+// Colors
+
+pub fn hex(s: &str) -> [f32; 3] {
+    let h = s.trim().trim_start_matches('#');
+    let v = u32::from_str_radix(h, 16).unwrap_or(0xffffff);
+    let (r, g, b) = if h.len() == 3 {
+        (((v >> 8) & 0xF) * 17, ((v >> 4) & 0xF) * 17, (v & 0xF) * 17)
+    } else {
+        ((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF)
+    };
+    [srgb(r as f32 / 255.0), srgb(g as f32 / 255.0), srgb(b as f32 / 255.0)]
+}
+
+fn srgb(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+fn hsv(h: f32, s: f32, v: f32) -> [f32; 3] {
+    let h = h.rem_euclid(1.0) * 6.0;
+    let i = h.floor();
+    let f = h - i;
+    let (p, q, t) = (v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f)));
+    let (r, g, b) = match i as i32 {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    [srgb(r), srgb(g), srgb(b)]
+}
+
+fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+}
+
+fn scale3(a: [f32; 3], k: f32) -> [f32; 3] {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+
+pub fn note_color(s: &Settings, pitch: u8, vel: u8, ch: u8) -> [f32; 3] {
+    let c = &s.colors;
+    let base = match c.scheme.to_lowercase().as_str() {
+        "single" => hex(&c.single),
+        "velocity" => lerp3(hex(&c.velocity_low), hex(&c.velocity_high), (vel as f32 / 127.0).powf(1.3)),
+        "rainbow" => {
+            let (a, b) = (s.layout.first_key as f32, s.layout.last_key.max(s.layout.first_key + 1) as f32);
+            hsv(c.hue_offset + (pitch as f32 - a) / (b - a) * 0.85, c.saturation, 1.0)
+        }
+        "chromatic" => hsv(c.hue_offset + (pitch % 12) as f32 / 12.0, c.saturation, 1.0),
+        "fifths" => hsv(c.hue_offset + ((pitch % 12) as u32 * 7 % 12) as f32 / 12.0, c.saturation, 1.0),
+        "channel" => {
+            if c.channel_palette.is_empty() {
+                hex(&c.single)
+            } else {
+                hex(&c.channel_palette[ch as usize % c.channel_palette.len()])
+            }
+        }
+        _ => {
+            if pitch < c.split_note {
+                hex(&c.left_hand)
+            } else {
+                hex(&c.right_hand)
+            }
+        }
+    };
+    let vb = 1.0 - c.velocity_brightness.clamp(0.0, 1.0) * (1.0 - vel as f32 / 127.0);
+    let bk = if is_black(pitch) { c.black_key_shade } else { 1.0 };
+    scale3(base, vb * bk)
+}
+
+pub fn is_black(p: u8) -> bool {
+    matches!(p % 12, 1 | 3 | 6 | 8 | 10)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Layout
+
+pub struct Layout {
+    pub w: f32,
+    pub h: f32,
+    pub kb_h: f32,
+    /// y of the keyboard edge that touches the note area
+    pub edge: f32,
+    pub bottom: bool,
+    /// length of the note travel area in px
+    pub area: f32,
+    pub key_x: [f32; 128],
+    pub key_w: [f32; 128],
+}
+
+impl Layout {
+    pub fn new(s: &Settings, w: f32, h: f32) -> Self {
+        let l = &s.layout;
+        let kb_h = if l.show_keyboard { (h * l.keyboard_height.clamp(0.02, 0.6)).round() } else { 0.0 };
+        let bottom = l.keyboard_position.to_lowercase() != "top";
+        let edge = if bottom { h - kb_h } else { kb_h };
+        let first = l.first_key.min(126);
+        let last = l.last_key.clamp(first + 1, 127);
+        let n_white = (first..=last).filter(|&p| !is_black(p)).count().max(1) as f32;
+        let ww = w / n_white;
+        let bw = ww * 0.6;
+        let mut key_x = [0.0; 128];
+        let mut key_w = [0.0; 128];
+        let mut wi = 0.0;
+        for p in first..=last {
+            if is_black(p) {
+                let off = match p % 12 {
+                    1 => -0.12,
+                    3 => 0.12,
+                    6 => -0.16,
+                    8 => 0.0,
+                    _ => 0.16,
+                };
+                key_x[p as usize] = wi * ww - bw * 0.5 + off * bw;
+                key_w[p as usize] = bw;
+            } else {
+                key_x[p as usize] = wi * ww;
+                key_w[p as usize] = ww;
+                wi += 1.0;
+            }
+        }
+        Self { w, h, kb_h, edge, bottom, area: h - kb_h, key_x, key_w }
+    }
+
+    /// Rect (x,y,w,h) for a span at distances [d0, d1] from the keyboard edge.
+    fn span_rect(&self, x: f32, w: f32, d0: f32, d1: f32) -> [f32; 4] {
+        if self.bottom {
+            [x, self.edge - d1, w, d1 - d0]
+        } else {
+            [x, self.edge + d0, w, d1 - d0]
+        }
+    }
+
+    fn center(&self, p: u8) -> f32 {
+        self.key_x[p as usize] + self.key_w[p as usize] * 0.5
+    }
+
+    /// +1 if "away from keyboard" is +y, else -1.
+    fn away(&self) -> f32 {
+        if self.bottom { -1.0 } else { 1.0 }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// State
+
+struct Span {
+    pitch: u8,
+    vel: u8,
+    ch: u8,
+    start: f64,
+    end: Option<f64>,
+    pedal_hold: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Held {
+    vel: u8,
+    ch: u8,
+    since: f64,
+}
+
+struct Particle {
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    life: f32,
+    max: f32,
+    size: f32,
+    col: [f32; 3],
+    seed: f32,
+}
+
+struct Ripple {
+    x: f32,
+    y: f32,
+    t0: f64,
+    col: [f32; 3],
+    vel: f32,
+}
+
+pub struct Scene {
+    live: [Option<Held>; 128],
+    file: [Option<Held>; 128],
+    sustain: bool,
+    spans: Vec<Span>,
+    particles: Vec<Particle>,
+    ripples: Vec<Ripple>,
+    pending: Vec<(u8, u8, u8)>, // note-ons waiting for effects spawn
+    emit_acc: [f32; 128],
+    rng: u64,
+    stars: Vec<[f32; 4]>,
+}
+
+impl Scene {
+    pub fn new() -> Self {
+        Self {
+            live: [None; 128],
+            file: [None; 128],
+            sustain: false,
+            spans: Vec::new(),
+            particles: Vec::with_capacity(4096),
+            ripples: Vec::new(),
+            pending: Vec::new(),
+            emit_acc: [0.0; 128],
+            rng: 0x9E3779B97F4A7C15,
+            stars: Vec::new(),
+        }
+    }
+
+    fn rand(&mut self) -> f32 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        (self.rng >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// Apply one MIDI message at time `t` (seconds since start).
+    pub fn midi(&mut self, b: [u8; 3], t: f64, from_file: bool, s: &Settings) {
+        let (st, d1, d2) = (b[0] & 0xF0, b[1] & 0x7F, b[2] & 0x7F);
+        let ch = b[0] & 0x0F;
+        match st {
+            0x90 if d2 > 0 => {
+                let held = Held { vel: d2, ch, since: t };
+                if from_file {
+                    self.file[d1 as usize] = Some(held);
+                } else {
+                    self.live[d1 as usize] = Some(held);
+                }
+                if !from_file || s.playback.rising_notes_from_file {
+                    // close any previous span of the same key (re-strike under pedal)
+                    if let Some(sp) = self.spans.iter_mut().rev().find(|sp| sp.pitch == d1 && sp.end.is_none()) {
+                        sp.end = Some(t);
+                    }
+                    self.spans.push(Span { pitch: d1, vel: d2, ch, start: t, end: None, pedal_hold: false });
+                }
+                self.pending.push((d1, d2, ch));
+            }
+            0x80 | 0x90 => {
+                if from_file {
+                    self.file[d1 as usize] = None;
+                } else {
+                    self.live[d1 as usize] = None;
+                }
+                if !from_file || s.playback.rising_notes_from_file {
+                    if let Some(sp) = self.spans.iter_mut().rev().find(|sp| sp.pitch == d1 && sp.end.is_none() && !sp.pedal_hold) {
+                        if self.sustain && s.notes.sustain_extends {
+                            sp.pedal_hold = true;
+                        } else {
+                            sp.end = Some(t);
+                        }
+                    }
+                }
+            }
+            0xB0 if d1 == 64 => {
+                let down = d2 >= 64;
+                if self.sustain && !down {
+                    for sp in self.spans.iter_mut().filter(|sp| sp.pedal_hold && sp.end.is_none()) {
+                        sp.end = Some(t);
+                    }
+                }
+                self.sustain = down;
+            }
+            0xB0 if d1 == 123 || d1 == 120 => {
+                self.release_all(t, from_file);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn release_all(&mut self, t: f64, file_only: bool) {
+        if file_only {
+            self.file = [None; 128];
+        } else {
+            self.live = [None; 128];
+            self.file = [None; 128];
+            for sp in self.spans.iter_mut().filter(|sp| sp.end.is_none()) {
+                sp.end = Some(t);
+            }
+        }
+    }
+
+    pub fn update(&mut self, now: f64, dt: f32, s: &Settings, lay: &Layout) {
+        // prune spans that left the screen
+        let speed = s.notes.speed.max(1.0) as f64;
+        let area = lay.area as f64 + 50.0;
+        self.spans.retain(|sp| match sp.end {
+            Some(e) => (now - e) * speed < area,
+            None => true,
+        });
+
+        // effects for new notes
+        let pending = std::mem::take(&mut self.pending);
+        for (p, v, ch) in pending {
+            if lay.key_w[p as usize] <= 0.0 {
+                continue;
+            }
+            let col = note_color(s, p, v, ch);
+            let vel = v as f32 / 127.0;
+            if s.particles.enabled {
+                let n = (s.particles.burst as f32 * (0.3 + 0.7 * vel)) as u32;
+                for _ in 0..n {
+                    self.spawn_particle(p, col, vel, 1.0, s, lay);
+                }
+            }
+            if s.ripples.enabled {
+                self.ripples.push(Ripple { x: lay.center(p), y: lay.edge, t0: now, col, vel });
+            }
+        }
+
+        // continuous emission from held keys
+        if s.particles.enabled && s.particles.emit_rate > 0.0 {
+            for p in 0..128u8 {
+                let h = self.live[p as usize].or(self.file[p as usize]);
+                if let Some(h) = h {
+                    if lay.key_w[p as usize] <= 0.0 {
+                        continue;
+                    }
+                    self.emit_acc[p as usize] += s.particles.emit_rate * dt * (0.4 + 0.6 * h.vel as f32 / 127.0);
+                    let col = note_color(s, p, h.vel, h.ch);
+                    while self.emit_acc[p as usize] >= 1.0 {
+                        self.emit_acc[p as usize] -= 1.0;
+                        self.spawn_particle(p, col, h.vel as f32 / 127.0, 0.55, s, lay);
+                    }
+                } else {
+                    self.emit_acc[p as usize] = 0.0;
+                }
+            }
+        }
+
+        // simulate particles
+        let pc = &s.particles;
+        let away = lay.away();
+        let ay = -away * pc.gravity;
+        let drag = (-pc.drag * dt).exp();
+        let t = now as f32;
+        let (w, h) = (lay.w, lay.h);
+        for q in self.particles.iter_mut() {
+            q.life -= dt;
+            let swirl = (q.y * 0.013 + t * 1.7 + q.seed * 6.28).sin() * pc.turbulence;
+            q.vx = (q.vx + swirl * dt) * drag;
+            q.vy = (q.vy + ay * dt) * drag;
+            q.x += q.vx * dt;
+            q.y += q.vy * dt;
+        }
+        self.particles.retain(|q| q.life > 0.0 && q.x > -50.0 && q.x < w + 50.0 && q.y > -50.0 && q.y < h + 50.0);
+
+        let dur = s.ripples.duration.max(0.05) as f64;
+        self.ripples.retain(|r| now - r.t0 < dur);
+
+        // starfield
+        let n = s.background.stars as usize;
+        if self.stars.len() != n {
+            self.stars.clear();
+            for _ in 0..n {
+                let star = [self.rand(), self.rand(), 0.4 + self.rand() * 1.4, self.rand() * 6.28];
+                self.stars.push(star);
+            }
+        }
+    }
+
+    fn spawn_particle(&mut self, p: u8, col: [f32; 3], vel: f32, power: f32, s: &Settings, lay: &Layout) {
+        let pc = &s.particles;
+        if self.particles.len() >= pc.max {
+            return;
+        }
+        let x = lay.key_x[p as usize] + self.rand() * lay.key_w[p as usize];
+        let spd = pc.speed * power * (0.5 + 0.5 * vel) * (1.0 + pc.speed_jitter * (self.rand() - 0.5) * 2.0).max(0.05);
+        let ang = pc.spread_deg.to_radians() * (self.rand() * 2.0 - 1.0);
+        let life = pc.lifetime * (0.6 + 0.8 * self.rand());
+        let size = pc.size * (1.0 + pc.size_jitter * (self.rand() - 0.5) * 2.0).max(0.2);
+        let seed = self.rand();
+        self.particles.push(Particle {
+            x,
+            y: lay.edge,
+            vx: spd * ang.sin(),
+            vy: lay.away() * spd * ang.cos(),
+            life,
+            max: life,
+            size,
+            col,
+            seed,
+        });
+    }
+
+    /// Build all draw calls for this frame.
+    pub fn build(&self, now: f64, s: &Settings, lay: &Layout, player: Option<&Player>, out: &mut DrawList) {
+        out.clear();
+        let t = now as f32;
+
+        // background
+        out.begin(Blend::Alpha);
+        let top = hex(&s.background.top);
+        let bot = hex(&s.background.bottom);
+        out.push(Quad {
+            rect: [0.0, 0.0, lay.w, lay.h],
+            color: [top[0], top[1], top[2], 1.0],
+            params: [0.0, 0.0, K_BG, 0.0],
+            extra: [bot[0], bot[1], bot[2], 0.0],
+        });
+
+        // stars
+        if !self.stars.is_empty() {
+            out.begin(Blend::Add);
+            let b = s.background.star_brightness;
+            for st in &self.stars {
+                let tw = 0.65 + 0.35 * (t * s.background.star_twinkle * (0.5 + st[2]) + st[3]).sin();
+                let r = st[2] * 1.6;
+                let y = st[1] * lay.area + if lay.bottom { 0.0 } else { lay.kb_h };
+                out.push(Quad {
+                    rect: [st[0] * lay.w - r, y - r, r * 2.0, r * 2.0],
+                    color: [b, b, b * 1.1, tw],
+                    params: [0.0, 0.0, K_SOFT, 0.0],
+                    extra: [0.0; 4],
+                });
+            }
+        }
+
+        // octave guide lines
+        out.begin(Blend::Alpha);
+        if s.layout.octave_lines {
+            let c = hex(&s.layout.octave_line_color);
+            let (y0, y1) = if lay.bottom { (0.0, lay.edge) } else { (lay.edge, lay.h) };
+            for p in (0..128u8).filter(|p| p % 12 == 0 && lay.key_w[*p as usize] > 0.0) {
+                out.push(Quad {
+                    rect: [lay.key_x[p as usize], y0, 1.0, y1 - y0],
+                    color: [c[0], c[1], c[2], s.layout.octave_line_alpha],
+                    params: [0.0, 0.0, K_RECT, 0.0],
+                    extra: [1.0, 1.0, 0.0, 0.0],
+                });
+            }
+        }
+
+        // notes
+        if s.notes.enabled {
+            let n = &s.notes;
+            let speed = n.speed.max(1.0);
+            let fade_a = |d: f32| -> f32 {
+                let f = d / lay.area.max(1.0);
+                let fs = n.fade_start.clamp(0.0, 0.999);
+                1.0 - smooth((f - fs) / (1.0 - fs))
+            };
+            // falling notes from a playing file (move toward the keyboard)
+            if let Some(pl) = player {
+                let horizon = (lay.area / speed) as f64;
+                let pos = pl.pos;
+                let lo = pl.song.notes.partition_point(|x| x.start < pos - 60.0);
+                for sn in pl.song.notes[lo..].iter().take_while(|x| x.start < pos + horizon) {
+                    if sn.end < pos || lay.key_w[sn.pitch as usize] <= 0.0 {
+                        continue;
+                    }
+                    let d0 = (((sn.start - pos) as f32) * speed).max(0.0);
+                    let d1 = ((sn.end - pos) as f32 * speed).min(lay.area + 20.0);
+                    if d1 - d0 < 0.5 {
+                        continue;
+                    }
+                    let playing = sn.start <= pos;
+                    let col = note_color(s, sn.pitch, sn.vel, sn.ch);
+                    let k = n.emissive * if playing { 1.0 + n.attack_flash * 0.5 } else { 1.0 };
+                    self.push_note(out, s, lay, sn.pitch, d0, d1, col, k, 1.0, 1.0);
+                }
+            }
+            // live notes rising away from the keyboard
+            for sp in &self.spans {
+                if lay.key_w[sp.pitch as usize] <= 0.0 {
+                    continue;
+                }
+                let d0 = ((now - sp.end.unwrap_or(now)) as f32 * speed).max(0.0);
+                let d1 = ((now - sp.start) as f32 * speed).max(d0 + 2.0);
+                if d0 > lay.area {
+                    continue;
+                }
+                let d1c = d1.min(lay.area + 10.0);
+                let col = note_color(s, sp.pitch, sp.vel, sp.ch);
+                let flash = 1.0 + n.attack_flash * (-((now - sp.start) as f32) * 7.0).exp();
+                let (a_near, a_far) = (fade_a(d0), fade_a(d1c));
+                self.push_note(out, s, lay, sp.pitch, d0, d1c, col, n.emissive * flash, a_near, a_far);
+            }
+        }
+
+        // ripples
+        if !self.ripples.is_empty() {
+            out.begin(Blend::Add);
+            let rc = &s.ripples;
+            for r in &self.ripples {
+                let f = ((now - r.t0) as f32 / rc.duration.max(0.05)).clamp(0.0, 1.0);
+                let rad = rc.max_radius * (0.4 + 0.6 * r.vel) * (1.0 - (1.0 - f).powi(3));
+                let a = (1.0 - f).powi(2) * rc.intensity * (0.5 + 0.5 * r.vel);
+                out.push(Quad {
+                    rect: [r.x - rad, r.y - rad, rad * 2.0, rad * 2.0],
+                    color: [r.col[0], r.col[1], r.col[2], a],
+                    params: [rc.thickness, rc.thickness * 4.0, K_RING, 0.6],
+                    extra: [0.0; 4],
+                });
+            }
+        }
+
+        // particles
+        if !self.particles.is_empty() {
+            out.begin(Blend::Add);
+            let pc = &s.particles;
+            for q in &self.particles {
+                let lf = (q.life / q.max).clamp(0.0, 1.0);
+                let col = lerp3(q.col, [1.0, 1.0, 1.0], pc.white_core * lf * lf);
+                let r = q.size * (0.35 + 0.65 * lf);
+                let b = pc.brightness;
+                out.push(Quad {
+                    rect: [q.x - r, q.y - r, r * 2.0, r * 2.0],
+                    color: [col[0] * b, col[1] * b, col[2] * b, lf.sqrt()],
+                    params: [0.0, 0.0, K_SOFT, 0.0],
+                    extra: [0.0; 4],
+                });
+            }
+        }
+
+        // keyboard
+        if lay.kb_h > 0.0 {
+            out.begin(Blend::Alpha);
+            let (ky, flip) = if lay.bottom { (lay.edge, 0.0) } else { (0.0, 1.0) };
+            let white = hex(&s.keys.white_color);
+            let black = hex(&s.keys.black_color);
+            let held = |p: u8| self.live[p as usize].or(self.file[p as usize]);
+            let key_col = |p: u8, base: [f32; 3]| -> [f32; 3] {
+                match held(p) {
+                    Some(h) if s.keys.light_up => {
+                        let c = note_color(s, p, h.vel.max(90), h.ch);
+                        lerp3(base, scale3(c, 1.15), s.keys.light_intensity.clamp(0.0, 1.0))
+                    }
+                    _ => base,
+                }
+            };
+            for p in 0..128u8 {
+                if is_black(p) || lay.key_w[p as usize] <= 0.0 {
+                    continue;
+                }
+                let c = key_col(p, white);
+                out.push(Quad {
+                    rect: [lay.key_x[p as usize] + 0.5, ky, lay.key_w[p as usize] - 1.0, lay.kb_h],
+                    color: [c[0], c[1], c[2], 1.0],
+                    params: [2.5, 0.0, K_WHITE, 0.0],
+                    extra: [flip, 0.0, 0.0, 0.0],
+                });
+            }
+            let bh = lay.kb_h * 0.62;
+            let by = if lay.bottom { ky } else { ky + lay.kb_h - bh };
+            for p in 0..128u8 {
+                if !is_black(p) || lay.key_w[p as usize] <= 0.0 {
+                    continue;
+                }
+                let c = key_col(p, black);
+                out.push(Quad {
+                    rect: [lay.key_x[p as usize], by, lay.key_w[p as usize], bh],
+                    color: [c[0], c[1], c[2], 1.0],
+                    params: [2.0, 0.0, K_BLACK, 0.0],
+                    extra: [flip, 0.0, 0.0, 0.0],
+                });
+            }
+            if s.keys.edge_line {
+                let c = hex(&s.keys.edge_line_color);
+                let y = if lay.bottom { lay.edge - 3.0 } else { lay.edge };
+                out.push(Quad {
+                    rect: [0.0, y, lay.w, 3.0],
+                    color: [c[0] * 1.4, c[1] * 1.4, c[2] * 1.4, 1.0],
+                    params: [0.0, 6.0, K_RECT, 0.5],
+                    extra: [1.0, 1.0, 0.0, 0.0],
+                });
+            }
+            // flares where active notes meet the keys
+            if s.keys.flare {
+                out.begin(Blend::Add);
+                for p in 0..128u8 {
+                    let Some(h) = held(p) else { continue };
+                    if lay.key_w[p as usize] <= 0.0 {
+                        continue;
+                    }
+                    let col = note_color(s, p, h.vel, h.ch);
+                    let age = (now - h.since) as f32;
+                    let pulse = 1.0 + 1.5 * (-age * 6.0).exp();
+                    let k = s.keys.flare_intensity * (0.4 + 0.6 * h.vel as f32 / 127.0) * pulse;
+                    let fw = lay.key_w[p as usize].max(lay.w / 52.0) * 3.0 * s.keys.flare_size;
+                    let fh = 46.0 * s.keys.flare_size * (0.7 + 0.3 * pulse);
+                    let cx = lay.center(p);
+                    out.push(Quad {
+                        rect: [cx - fw * 0.5, lay.edge - fh * 0.5, fw, fh],
+                        color: [col[0] * k, col[1] * k, col[2] * k, 1.0],
+                        params: [0.0, 0.0, K_SOFT, 0.0],
+                        extra: [0.0; 4],
+                    });
+                    let cw = fw * 0.35;
+                    out.push(Quad {
+                        rect: [cx - cw * 0.5, lay.edge - cw * 0.25, cw, cw * 0.5],
+                        color: [k, k, k, 0.8],
+                        params: [0.0, 0.0, K_SOFT, 0.0],
+                        extra: [0.0; 4],
+                    });
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_note(
+        &self,
+        out: &mut DrawList,
+        s: &Settings,
+        lay: &Layout,
+        p: u8,
+        d0: f32,
+        d1: f32,
+        col: [f32; 3],
+        k: f32,
+        a_near: f32,
+        a_far: f32,
+    ) {
+        let n = &s.notes;
+        let gap = n.gap.max(0.0);
+        let x = lay.key_x[p as usize] + gap;
+        let w = (lay.key_w[p as usize] - 2.0 * gap).max(1.0);
+        let rect = lay.span_rect(x, w, d0, d1);
+        // uv.y = 0 at the top of the rect
+        let (a_top, a_bot) = if lay.bottom { (a_far, a_near) } else { (a_near, a_far) };
+        out.begin(Blend::Alpha);
+        out.push(Quad {
+            rect,
+            color: [col[0] * k, col[1] * k, col[2] * k, 1.0],
+            params: [n.corner_radius, n.glow_size, K_RECT, n.glow_strength],
+            extra: [a_top, a_bot, n.edge_highlight, 0.0],
+        });
+    }
+}
+
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
