@@ -35,6 +35,8 @@ pub struct AudioEngine {
     font_path: String,
     loading: Option<Receiver<Result<Arc<SoundFont>, String>>>,
     cfg: Option<AudioCfg>,
+    /// set by the audio thread after it had to drop a faulted synth
+    need_synth: Arc<std::sync::atomic::AtomicBool>,
     pub status: String,
 }
 
@@ -50,6 +52,7 @@ impl AudioEngine {
             font_path: String::new(),
             loading: None,
             cfg: None,
+            need_synth: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             status: "audio off".into(),
         }
     }
@@ -129,6 +132,10 @@ impl AudioEngine {
 
     /// Call once per frame; picks up a finished soundfont load.
     pub fn poll(&mut self) {
+        if self.need_synth.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            crate::log!("Audio: the synth hit an error and was restarted");
+            self.send_synth();
+        }
         if let Some(rx) = &self.loading {
             if let Ok(res) = rx.try_recv() {
                 self.loading = None;
@@ -186,12 +193,23 @@ impl AudioEngine {
 
         let rx = self.rx.clone();
         let mut dsp = Dsp::new(sample_rate as f32);
+        let need_synth_flag = self.need_synth.clone();
         let err_fn = |e: cpal::Error| crate::log!("Audio stream: {e}");
         let build = |config: cpal::StreamConfig, mut dsp: Dsp| {
             let rx = rx.clone();
+            let need_synth = need_synth_flag.clone();
             device.build_output_stream::<f32, _, _>(
                 config,
-                move |data: &mut [f32], _| dsp.callback(&rx, data, channels),
+                move |data: &mut [f32], _| {
+                    // Never let a synth fault kill the audio thread (which leaves WASAPI looping a
+                    // buffer as a loud buzz). Output silence, drop the synth, and ask for a new one.
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dsp.callback(&rx, data, channels)));
+                    if r.is_err() {
+                        data.fill(0.0);
+                        dsp.recover();
+                        need_synth.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                },
                 err_fn,
                 None,
             )
@@ -229,6 +247,7 @@ struct Dsp {
     eq: [[Biquad; 2]; 2], // [low, high][channel]
     lim_gain: f32,
     lim_release: f32,
+    faults: u32,
     l: Vec<f32>,
     r: Vec<f32>,
 }
@@ -244,11 +263,28 @@ impl Dsp {
             eq: [[Biquad::default(); 2]; 2],
             lim_gain: 1.0,
             lim_release: (-1.0 / (0.15 * sr)).exp(),
+            faults: 0,
             l: vec![0.0; MAX_BLOCK],
             r: vec![0.0; MAX_BLOCK],
         };
         d.set(AudioCfg::default());
         d
+    }
+
+    /// Reset all state after a fault: drop the synth, clear filters and reverb.
+    fn recover(&mut self) {
+        self.synth = None;
+        self.reset_state();
+    }
+
+    fn reset_state(&mut self) {
+        self.reverb = Reverb::new(self.sr);
+        self.reverb.set(&self.cfg.reverb);
+        for ch in 0..2 {
+            self.eq[0][ch].reset();
+            self.eq[1][ch].reset();
+        }
+        self.lim_gain = 1.0;
     }
 
     fn set(&mut self, c: AudioCfg) {
@@ -285,14 +321,28 @@ impl Dsp {
         }
         for chunk in data.chunks_mut(MAX_BLOCK * channels) {
             let n = chunk.len() / channels;
-            let (l, r) = (&mut self.l[..n], &mut self.r[..n]);
-            match self.synth.as_mut() {
-                Some(s) => s.render(l, r),
-                None => {
-                    l.fill(0.0);
-                    r.fill(0.0);
+            {
+                let (l, r) = (&mut self.l[..n], &mut self.r[..n]);
+                match self.synth.as_mut() {
+                    Some(s) => s.render(l, r),
+                    None => {
+                        l.fill(0.0);
+                        r.fill(0.0);
+                    }
                 }
             }
+            // A NaN/inf from the synth would poison the reverb and filters forever (stuck noise
+            // or silence). Drop the bad block and reset the effect state instead.
+            if !self.l[..n].iter().chain(self.r[..n].iter()).all(|x| x.is_finite()) {
+                self.l[..n].fill(0.0);
+                self.r[..n].fill(0.0);
+                if let Some(s) = self.synth.as_mut() {
+                    s.note_off_all(true);
+                }
+                self.reset_state();
+                self.faults += 1;
+            }
+            let (l, r) = (&mut self.l[..n], &mut self.r[..n]);
             let eq_on = self.cfg.eq_low_db.abs() > 0.05 || self.cfg.eq_high_db.abs() > 0.05;
             if eq_on {
                 for i in 0..n {
@@ -396,6 +446,10 @@ impl Biquad {
             z1: 0.0,
             z2: 0.0,
         }
+    }
+    fn reset(&mut self) {
+        self.z1 = 0.0;
+        self.z2 = 0.0;
     }
     fn set_coefs(&mut self, o: &Biquad) {
         self.b0 = o.b0;
@@ -770,5 +824,45 @@ mod tests {
         f.extend_from_slice(&data.to_le_bytes());
         for s in out { f.extend_from_slice(&s.to_le_bytes()); }
         std::fs::write(outp, f).unwrap();
+    }
+
+    /// Throws every kind of channel message a General MIDI file can contain at the real engine.
+    /// PV_SF2=font cargo test --release fuzz_messages -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn fuzz_messages() {
+        let Ok(path) = std::env::var("PV_SF2") else { return };
+        let sr = 48000.0;
+        let font = Arc::new(SoundFont::new(&mut std::fs::File::open(path).unwrap()).unwrap());
+        let st = SynthesizerSettings::new(sr as i32);
+        let synth = Synthesizer::new(&font, &st).unwrap();
+        let (tx, rx) = channel();
+        let rx = Mutex::new(rx);
+        tx.send(AudioCmd::Synth(Box::new(synth))).unwrap();
+        let mut dsp = Dsp::new(sr);
+        let mut buf = vec![0f32; 128 * 2];
+        let mut rng = 12345u64;
+        let mut r = || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        let mut peak = 0f32;
+        for blk in 0..20000 {
+            for _ in 0..(r() % 6) {
+                let ch = (r() % 16) as u8;
+                let kind = [0x80u8, 0x90, 0x90, 0x90, 0xA0, 0xB0, 0xB0, 0xC0, 0xD0, 0xE0][(r() % 10) as usize];
+                let d1 = (r() % 128) as u8;
+                let d2 = (r() % 128) as u8;
+                tx.send(AudioCmd::Midi([kind | ch, d1, d2])).unwrap();
+            }
+            dsp.callback(&rx, &mut buf, 2);
+            for x in &buf {
+                assert!(x.is_finite(), "non-finite sample at block {blk}");
+                peak = peak.max(x.abs());
+            }
+        }
+        crate::log!("fuzz ok, peak {peak}");
     }
 }

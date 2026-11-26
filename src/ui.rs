@@ -817,8 +817,8 @@ fn tab_video(ui: &mut Ui, s: &mut Settings, info: &UiInfo) {
         "Present mode",
         &mut d.present_mode,
         &[
-            ("immediate", "Immediate (lowest latency)"),
             ("mailbox", "Mailbox (low latency, no tearing)"),
+            ("immediate", "Immediate (lowest latency, tears)"),
             ("fifo", "VSync"),
             ("auto", "Auto"),
         ],

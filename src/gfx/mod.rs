@@ -525,6 +525,11 @@ impl Gfx {
         t.clear();
     }
 
+    /// Drop simulation state (smoke) so a new look starts clean.
+    pub fn reset_effects(&mut self) {
+        self.fluid = None;
+    }
+
     pub fn has_background(&self) -> bool {
         self.bg_image.is_some()
     }
@@ -818,7 +823,7 @@ fn pick_present_mode(want: &str, avail: &[wgpu::PresentMode]) -> wgpu::PresentMo
     use wgpu::PresentMode::*;
     let order: &[wgpu::PresentMode] = match want.to_lowercase().as_str() {
         "fifo" | "vsync" => &[Fifo],
-        "mailbox" => &[Mailbox, Immediate, Fifo],
+        "mailbox" => &[Mailbox, Fifo],
         "auto" => &[Mailbox, Fifo],
         _ => &[Immediate, Mailbox, Fifo],
     };

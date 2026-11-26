@@ -1,7 +1,7 @@
-# Piano Visualizer settings. Saved automatically by the in-app menu (Tab).
-# You can still edit this file by hand; changes apply when you save it.
+# Piano Visualizer settings. Easiest way to change them: press Tab in the app.
+# You can also edit this file; changes apply as soon as you save it.
 
-version = 4
+version = 5
 
 [midi]
 input_filter = ""
@@ -33,7 +33,7 @@ predelay_ms = 12.0
 low_cut_hz = 110.0
 
 [display]
-present_mode = "immediate"
+present_mode = "mailbox"
 max_fps = 0
 backend = "auto"
 fullscreen = false
@@ -66,6 +66,8 @@ edge_highlight = 0.35
 gradient = 0.25
 outline = 0.0
 outline_brightness = 1.8
+style = "solid"
+style_amount = 1.0
 
 [colors]
 scheme = "hands"
@@ -109,6 +111,12 @@ felt = true
 felt_color = "#5c0f1a"
 shadows = true
 key_glow = 0.6
+led_strip = true
+led_intensity = 1.0
+led_spread = 5.0
+horizon_glow = 0.0
+horizon_color = "#ff7a3a"
+light_spill = 0.0
 
 [particles]
 enabled = true
@@ -126,6 +134,10 @@ size_jitter = 0.6
 brightness = 1.8
 white_core = 0.4
 max = 40000
+style = "dots"
+color_mode = "note"
+stretch = 0.045
+twinkle = 0.0
 
 [ripples]
 enabled = false
@@ -133,6 +145,18 @@ max_radius = 220.0
 duration = 0.9
 thickness = 3.0
 intensity = 1.4
+
+[smoke]
+enabled = false
+intensity = 0.9
+amount = 1.0
+speed = 420.0
+size = 1.6
+linger = 2.2
+swirl = 18.0
+burst = 1.0
+quality = 1
+notes_stir = true
 
 [background]
 top = "#04050a"
@@ -142,18 +166,31 @@ star_brightness = 0.6
 star_twinkle = 1.0
 image = ""
 image_brightness = 0.45
+style = "gradient"
+accent = "#3a1c8c"
+accent2 = "#0c6f8f"
+intensity = 0.5
+motion = 1.0
+react = 0.6
 
 [bloom]
 enabled = true
 threshold = 0.85
 soft_knee = 0.5
 intensity = 0.9
-radius = 4
+radius = 6
+scatter = 0.65
 
 [post]
 tonemap = "aces"
 exposure = 1.0
 vignette = 0.35
+streaks = 0.0
+streak_tint = "#8fb4ff"
+chromatic = 0.0
+grain = 0.0
+saturation = 1.0
+contrast = 1.0
 
 [playback]
 speed = 1.0

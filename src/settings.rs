@@ -129,7 +129,7 @@ impl Default for ReverbCfg {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct DisplayCfg {
-    /// "immediate" (lowest latency, may tear), "mailbox", "fifo" (vsync), "auto".
+    /// "mailbox" (low latency, no tearing; default), "immediate" (lowest latency, tears), "fifo" (vsync), "auto".
     pub present_mode: String,
     /// Frame cap; 0 = uncapped (lowest latency). A cap of N fps adds at most 1/N s of latency.
     pub max_fps: u32,
@@ -145,7 +145,7 @@ pub struct DisplayCfg {
 impl Default for DisplayCfg {
     fn default() -> Self {
         Self {
-            present_mode: "immediate".into(),
+            present_mode: "mailbox".into(),
             max_fps: 0,
             backend: "auto".into(),
             fullscreen: false,
@@ -595,7 +595,9 @@ impl Default for RecordingCfg {
 // ---------------------------------------------------------------------------------------------
 // Loading, presets, hot reload
 
-pub const CONFIG_VERSION: u32 = 4;
+pub const CONFIG_VERSION: u32 = 5;
+/// Sections a preset never touches.
+const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "playback", "recording"];
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
 pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("1-classic.toml", include_str!("../presets/1-classic.toml")),
@@ -689,12 +691,31 @@ impl SettingsManager {
             let src = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
             let over: toml::Table =
                 toml::from_str(&src).map_err(|e| format!("{}: {e}", p.display()))?;
+            // A preset is a complete look: start from the built-in look, not from whatever the last
+            // preset left in config.toml, so nothing (sky, smoke, note style...) lingers between presets.
+            // Devices, sound, display, playback and recording stay as they are.
+            let mut look = toml::Table::try_from(Settings::default()).map_err(|e| e.to_string())?;
+            for k in KEEP_SECTIONS {
+                match table.get(*k) {
+                    Some(v) => {
+                        look.insert(k.to_string(), v.clone());
+                    }
+                    None => {
+                        look.remove(*k);
+                    }
+                }
+            }
+            table = look;
             merge(&mut table, over);
         }
         let mut s = toml::Value::Table(table)
             .try_into::<Settings>()
             .map_err(|e| format!("settings: {e}"))?;
-        if s.version < CONFIG_VERSION {
+        if s.version < 5 && s.display.present_mode == "immediate" {
+            // v5: immediate present tears on real monitors; mailbox is nearly as fast without tearing.
+            s.display.present_mode = "mailbox".into();
+        }
+        if s.version < 4 {
             // v4: reverb level/decay and treble measured against SeeMusic (same soundfont, same notes).
             // Older reverb/EQ values don't carry over.
             let d = AudioCfg::default();
@@ -703,8 +724,8 @@ impl SettingsManager {
             s.audio.eq_low_db = d.eq_low_db;
             s.audio.eq_high_db = d.eq_high_db;
             s.audio.gain_db = d.gain_db;
-            s.version = CONFIG_VERSION;
         }
+        s.version = CONFIG_VERSION;
         Ok(s)
     }
 
@@ -733,7 +754,7 @@ impl SettingsManager {
     /// Save the current *look* (no device/audio/playback settings) as a preset.
     pub fn save_preset(&mut self, s: &Settings, name: &str) -> Result<PathBuf, String> {
         let mut table: toml::Table = toml::Table::try_from(s).map_err(|e| e.to_string())?;
-        for k in ["audio", "midi", "display", "playback", "recording"] {
+        for k in KEEP_SECTIONS.iter().copied().filter(|k| *k != "version") {
             table.remove(k);
         }
         let body = toml::to_string_pretty(&table).map_err(|e| e.to_string())?;
@@ -806,5 +827,44 @@ mod tests {
             merge(&mut t, toml::from_str(body).unwrap());
             toml::Value::Table(t).try_into::<Settings>().unwrap_or_else(|e| panic!("{name}: {e}"));
         }
+    }
+
+    #[test]
+    fn presets_dont_linger() {
+        let dir = std::env::temp_dir().join(format!("pv-preset-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("presets")).unwrap();
+        for (name, body) in DEFAULT_PRESETS {
+            std::fs::write(dir.join("presets").join(name), body).unwrap();
+        }
+        // a config.toml polluted by an earlier preset (as auto-save used to leave it)
+        let mut polluted = Settings::default();
+        polluted.background.style = "aurora".into();
+        polluted.smoke.enabled = true;
+        polluted.notes.style = "glass".into();
+        polluted.layout.first_key = 36;
+        std::fs::write(dir.join("config.toml"), toml::to_string(&polluted).unwrap()).unwrap();
+        let mut m = SettingsManager {
+            base_dir: dir.clone(),
+            config_path: dir.join("config.toml"),
+            presets_dir: dir.join("presets"),
+            preset_files: vec![],
+            active_preset: None,
+            last_mtime: None,
+            last_check: std::time::Instant::now(),
+        };
+        m.scan_presets();
+        let i = m.preset_files.iter().position(|p| p.ends_with("2-neon.toml")).unwrap();
+        m.active_preset = Some(i);
+        let s = m.load().unwrap();
+        assert_eq!(s.background.style, "gradient");
+        assert!(!s.smoke.enabled);
+        assert_eq!(s.notes.style, "solid");
+        assert_eq!(s.layout.first_key, 36, "keyboard range is kept");
+        assert_eq!(s.colors.left_hand, "#ff2bd6", "preset applied");
+        // natural order: 10 comes after 9
+        let names: Vec<String> = m.preset_files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names.last().unwrap(), "10-gem-galaxy.toml");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

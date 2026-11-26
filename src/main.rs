@@ -304,7 +304,11 @@ impl App {
                 n.display = self.s.display.clone();
                 n.playback = self.s.playback.clone();
                 n.recording = self.s.recording.clone();
+                n.layout = self.s.layout.clone();
                 self.s = n;
+                if let Some(g) = self.gfx.as_mut() {
+                    g.reset_effects();
+                }
                 self.flash(format!("preset {}", self.mgr.preset_name()));
             }
             Err(e) => {
