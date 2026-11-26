@@ -1,0 +1,57 @@
+# Frosted-ice glass notes under a pale aurora, with twinkling star glints and cold light shafts.
+[colors]
+scheme = "hands"
+left_hand = "#8fd8ff"
+right_hand = "#d6f4ff"
+saturation = 0.6
+[notes]
+style = "glass"
+style_amount = 1.1
+texture = "frost"
+texture_amount = 1.0
+texture_scale = 0.9
+bevel = 0.5
+inner_glow = 0.6
+approach_glow = 0.5
+contact_flash = 1.0
+emissive = 1.6
+glow_size = 12.0
+glow_strength = 0.45
+corner_radius = 6.0
+[particles]
+style = "stars"
+burst = 18
+emit_rate = 18.0
+speed = 140.0
+gravity = -40.0
+drag = 0.8
+turbulence = 90.0
+lifetime = 2.6
+size = 2.2
+twinkle = 0.9
+color_mode = "white"
+white_core = 0.8
+[keys]
+led_strip = true
+led_intensity = 0.8
+hit_flare = 0.8
+edge_line_color = "#1a3040"
+horizon_glow = 0.4
+horizon_color = "#7fd4ff"
+[background]
+top = "#01040a"
+bottom = "#061424"
+style = "aurora"
+accent = "#3fc8ff"
+accent2 = "#b0f0ff"
+intensity = 0.3
+stars = 250
+star_brightness = 0.7
+[bloom]
+intensity = 0.9
+radius = 7
+[post]
+light_shafts = 0.5
+shaft_length = 0.5
+lens_dirt = 0.4
+saturation = 0.95

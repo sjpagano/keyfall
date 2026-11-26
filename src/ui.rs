@@ -565,6 +565,35 @@ fn tab_notes(ui: &mut Ui, s: &mut Settings) {
     if n.style != "solid" {
         slider(ui, "Highlight strength", &mut n.style_amount, 0.0..=2.0);
     }
+    section(ui, "Texture");
+    combo_str(
+        ui,
+        "note-texture",
+        "Pattern",
+        &mut n.texture,
+        &[
+            ("none", "None"),
+            ("facets", "Crystal facets"),
+            ("plasma", "Flowing plasma"),
+            ("marble", "Marble veins"),
+            ("frost", "Frost and ice"),
+            ("silk", "Silk sheen"),
+            ("stardust", "Stardust"),
+        ],
+    );
+    if n.texture != "none" {
+        slider(ui, "Pattern strength", &mut n.texture_amount, 0.0..=1.5);
+        slider(ui, "Pattern size", &mut n.texture_scale, 0.3..=4.0);
+        slider(ui, "Pattern motion", &mut n.texture_speed, 0.0..=4.0);
+    }
+    section(ui, "Material");
+    slider(ui, "3D bevel", &mut n.bevel, 0.0..=1.5).on_hover_text("Rounded edges with a highlight and a glint.");
+    slider(ui, "Inner glow", &mut n.inner_glow, 0.0..=2.0);
+    slider(ui, "Heat up near the keys", &mut n.approach_glow, 0.0..=2.0);
+    if n.approach_glow > 0.0 {
+        slider(ui, "Heat range", &mut n.approach_range, 0.02..=1.0);
+    }
+    slider(ui, "White-hot contact", &mut n.contact_flash, 0.0..=2.0).on_hover_text("Where a sounding note touches the keys.");
     section(ui, "Shape");
     slider(ui, "Corner radius", &mut n.corner_radius, 0.0..=20.0);
     slider(ui, "Gap between bars", &mut n.gap, 0.0..=8.0);
@@ -700,6 +729,10 @@ fn tab_keyboard(ui: &mut Ui, s: &mut Settings) {
         slider(ui, "Flare intensity", &mut k.flare_intensity, 0.0..=4.0);
         slider(ui, "Flare size", &mut k.flare_size, 0.2..=4.0);
     }
+    slider(ui, "Star flare on each hit", &mut k.hit_flare, 0.0..=2.0);
+    if k.hit_flare > 0.0 {
+        slider(ui, "Star flare size", &mut k.hit_flare_size, 0.2..=4.0);
+    }
     section(ui, "Light beams");
     ui.checkbox(&mut k.beams, "Beams shining up from pressed keys");
     if k.beams {
@@ -721,6 +754,7 @@ fn tab_effects(ui: &mut Ui, s: &mut Settings) {
         slider(ui, "Puff size (keys)", &mut sm.size, 0.3..=6.0);
         slider(ui, "Linger (s)", &mut sm.linger, 0.2..=8.0);
         slider(ui, "Swirl", &mut sm.swirl, 0.0..=80.0);
+        slider(ui, "Volumetric lighting", &mut sm.shading, 0.0..=1.0).on_hover_text("Lit from the keyboard, with self-shadowing.");
         ui.checkbox(&mut sm.notes_stir, "Rising notes stir the smoke");
         ui.horizontal(|ui| {
             ui.radio_value(&mut sm.quality, 1, "Fast");
@@ -737,7 +771,12 @@ fn tab_effects(ui: &mut Ui, s: &mut Settings) {
             "pstyle",
             "Look",
             &mut p.style,
-            &[("dots", "Glowing dots"), ("sparks", "Sparks (streak with speed)"), ("embers", "Embers (flicker)")],
+            &[
+                ("dots", "Glowing dots"),
+                ("sparks", "Sparks (streak with speed)"),
+                ("embers", "Embers (flicker)"),
+                ("stars", "Star glints"),
+            ],
         );
         combo_str(
             ui,
@@ -802,6 +841,11 @@ fn tab_effects(ui: &mut Ui, s: &mut Settings) {
     if pp.streaks > 0.0 {
         color(ui, "Streak tint", &mut pp.streak_tint);
     }
+    slider(ui, "Light shafts (god rays)", &mut pp.light_shafts, 0.0..=2.0).on_hover_text("Rays streaming from the keyboard. Needs bloom.");
+    if pp.light_shafts > 0.0 {
+        slider(ui, "Ray length", &mut pp.shaft_length, 0.05..=1.0);
+    }
+    slider(ui, "Lens dirt", &mut pp.lens_dirt, 0.0..=2.0).on_hover_text("Bokeh smudges that light up in the glow. Needs bloom.");
     slider(ui, "Chromatic aberration", &mut pp.chromatic, 0.0..=2.0);
     slider(ui, "Film grain", &mut pp.grain, 0.0..=1.0);
 }

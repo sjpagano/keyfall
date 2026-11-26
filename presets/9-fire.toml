@@ -4,6 +4,11 @@ scheme = "single"
 single = "#ffae3d"
 velocity_brightness = 0.3
 [notes]
+texture = "plasma"
+texture_amount = 0.5
+texture_speed = 1.4
+approach_glow = 0.7
+contact_flash = 1.2
 style = "hollow"
 outline = 2.0
 emissive = 2.2
@@ -11,6 +16,7 @@ glow_size = 14.0
 glow_strength = 0.5
 corner_radius = 4.0
 [smoke]
+shading = 0.8
 enabled = true
 intensity = 0.7
 amount = 0.8
@@ -46,6 +52,8 @@ radius = 7
 scatter = 0.75
 threshold = 0.75
 [post]
+light_shafts = 0.5
+shaft_length = 0.6
 streaks = 0.25
 streak_tint = "#ffb070"
 grain = 0.2

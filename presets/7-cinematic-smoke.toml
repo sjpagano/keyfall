@@ -4,12 +4,15 @@ scheme = "hands"
 left_hand = "#ff3d7f"
 right_hand = "#2fc9ff"
 [notes]
+bevel = 0.5
+contact_flash = 1.0
 style = "neon"
 emissive = 2.0
 glow_size = 16.0
 glow_strength = 0.6
 corner_radius = 6.0
 [smoke]
+shading = 0.9
 enabled = true
 intensity = 0.8
 amount = 0.9
@@ -21,6 +24,7 @@ speed = 420.0
 gravity = 700.0
 size = 2.2
 [keys]
+hit_flare = 0.8
 led_strip = true
 led_intensity = 1.2
 light_spill = 0.8
@@ -37,6 +41,7 @@ intensity = 1.0
 radius = 7
 scatter = 0.7
 [post]
+lens_dirt = 0.5
 streaks = 0.35
 grain = 0.25
 chromatic = 0.25

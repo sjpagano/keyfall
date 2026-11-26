@@ -1,7 +1,7 @@
 //! Visual state (held keys, note bars, particles, ripples) and per-frame draw-list building.
 
 use crate::gfx::fluid::Splat;
-use crate::gfx::{Blend, DrawList, Quad, K_BEAM, K_BG, K_BLACK, K_RECT, K_RING, K_SHADOW, K_SKY, K_SOFT, K_STREAK, K_WHITE};
+use crate::gfx::{Blend, DrawList, Quad, K_BEAM, K_BG, K_BLACK, K_RECT, K_RING, K_SHADOW, K_SKY, K_SOFT, K_STAR, K_STREAK, K_WHITE};
 use crate::settings::Settings;
 use crate::song::Player;
 
@@ -182,6 +182,14 @@ struct Particle {
     seed: f32,
 }
 
+struct Flare {
+    x: f32,
+    t0: f64,
+    col: [f32; 3],
+    vel: f32,
+    seed: f32,
+}
+
 struct Ripple {
     x: f32,
     y: f32,
@@ -197,6 +205,7 @@ pub struct Scene {
     spans: Vec<Span>,
     particles: Vec<Particle>,
     ripples: Vec<Ripple>,
+    flares: Vec<Flare>,
     pending: Vec<(u8, u8, u8)>, // note-ons waiting for effects spawn
     emit_acc: [f32; 128],
     rng: u64,
@@ -218,6 +227,7 @@ impl Scene {
             spans: Vec::new(),
             particles: Vec::with_capacity(4096),
             ripples: Vec::new(),
+            flares: Vec::new(),
             pending: Vec::new(),
             emit_acc: [0.0; 128],
             rng: 0x9E3779B97F4A7C15,
@@ -333,6 +343,10 @@ impl Scene {
             if s.ripples.enabled {
                 self.ripples.push(Ripple { x: lay.center(p), y: lay.edge, t0: now, col, vel });
             }
+            if s.keys.hit_flare > 0.0 {
+                let seed = self.rand();
+                self.flares.push(Flare { x: lay.center(p), t0: now, col, vel, seed });
+            }
         }
 
         // continuous emission from held keys
@@ -375,6 +389,11 @@ impl Scene {
 
         let dur = s.ripples.duration.max(0.05) as f64;
         self.ripples.retain(|r| now - r.t0 < dur);
+        self.flares.retain(|f| now - f.t0 < 0.6);
+        if self.flares.len() > 256 {
+            let cut = self.flares.len() - 256;
+            self.flares.drain(..cut);
+        }
 
         // starfield
         let n = s.background.stars as usize;
@@ -415,6 +434,9 @@ impl Scene {
     pub fn build(&self, now: f64, s: &Settings, lay: &Layout, player: Option<&Player>, has_bg_image: bool, out: &mut DrawList) {
         out.clear();
         let t = now as f32;
+        // light shafts radiate from just inside the keyboard
+        out.light = [lay.w * 0.5, lay.edge - lay.away() * lay.kb_h.max(20.0) * 0.35];
+        out.light_dir = -lay.away();
 
         // background
         out.begin(Blend::Alpha);
@@ -446,6 +468,7 @@ impl Scene {
                 params: [0.0, 0.0, K_SKY, k],
                 extra: [b[0], b[1], b[2], 0.0],
                 extra2: [self.sky_time, sky, 0.0, 0.0],
+                ..Default::default()
             });
         }
 
@@ -540,7 +563,11 @@ impl Scene {
                     let playing = sn.start <= pos;
                     let col = note_color(s, sn.pitch, sn.vel, sn.ch);
                     let k = n.emissive * if playing { 1.0 + n.attack_flash * 0.5 } else { 1.0 };
-                    self.push_note(out, s, lay, sn.pitch, d0, d1, col, k, 1.0, 1.0);
+                    // texture anchor: where the note's start is, unclipped (moves with the note)
+                    let anchor = lay.edge + lay.away() * ((sn.start - pos) as f32 * speed);
+                    let seed = ((sn.start * 7.31).fract() as f32 + sn.pitch as f32 * 0.137).fract();
+                    let sounding = if playing { 1.0 } else { 0.0 };
+                    self.push_note(out, s, lay, sn.pitch, d0, d1, col, k, 1.0, 1.0, [anchor, seed, sounding]);
                 }
             }
             // live notes rising away from the keyboard
@@ -557,7 +584,10 @@ impl Scene {
                 let col = note_color(s, sp.pitch, sp.vel, sp.ch);
                 let flash = 1.0 + n.attack_flash * (-((now - sp.start) as f32) * 7.0).exp();
                 let (a_near, a_far) = (fade_a(d0), fade_a(d1c));
-                self.push_note(out, s, lay, sp.pitch, d0, d1c, col, n.emissive * flash, a_near, a_far);
+                let anchor = lay.edge + lay.away() * d1;
+                let seed = ((sp.start * 7.31).fract() as f32 + sp.pitch as f32 * 0.137).fract();
+                let sounding = if sp.end.is_none() { 1.0 } else { 0.0 };
+                self.push_note(out, s, lay, sp.pitch, d0, d1c, col, n.emissive * flash, a_near, a_far, [anchor, seed, sounding]);
             }
         }
 
@@ -675,6 +705,17 @@ impl Scene {
                             ..Default::default()
                         });
                     }
+                    "stars" => {
+                        let r = q.size * (0.35 + 0.65 * lf) * 3.2;
+                        let ang = q.seed * 6.28 + now as f32 * (q.seed - 0.5) * 2.0;
+                        out.push(Quad {
+                            rect: [q.x - r, q.y - r, r * 2.0, r * 2.0],
+                            color: [col[0] * b, col[1] * b, col[2] * b, lf_a],
+                            params: [0.0, 0.0, K_STAR, 0.0],
+                            extra: [ang.cos(), ang.sin(), 0.0, 0.0],
+                            ..Default::default()
+                        });
+                    }
                     _ => {
                         let flick = if style == "embers" {
                             0.55 + 0.45 * (now as f32 * (9.0 + q.seed * 14.0) + q.seed * 40.0).sin().abs()
@@ -731,6 +772,7 @@ impl Scene {
                     params: [3.0, if la > 0.0 { 10.0 } else { 0.0 }, K_WHITE, k.key_glow * 0.5],
                     extra: [flip, pr, 0.0, 0.0],
                     extra2: [lc[0], lc[1], lc[2], la],
+                    ..Default::default()
                 });
             }
             let bh = lay.kb_h * 0.63;
@@ -762,6 +804,7 @@ impl Scene {
                     params: [2.5, if la > 0.0 { 8.0 } else { 0.0 }, K_BLACK, k.key_glow * 0.5],
                     extra: [flip, pr, 0.0, 0.0],
                     extra2: [lc[0], lc[1], lc[2], la],
+                    ..Default::default()
                 });
             }
             if k.felt {
@@ -853,6 +896,33 @@ impl Scene {
                 }
             }
         }
+
+        // star flares where notes are struck (on top of the keys)
+        if s.keys.hit_flare > 0.0 && !self.flares.is_empty() {
+            if out.overlay_from.is_none() {
+                out.begin_overlay(Blend::Add);
+            } else {
+                out.begin(Blend::Add);
+            }
+            let kw = lay.w / 52.0;
+            for f in &self.flares {
+                let age = (now - f.t0) as f32;
+                let env = (age * 60.0).min(1.0) * (-age * 6.5).exp();
+                let k = s.keys.hit_flare * (0.35 + 0.65 * f.vel) * env * 1.8;
+                if k < 0.01 {
+                    continue;
+                }
+                let r = kw * 4.5 * s.keys.hit_flare_size.max(0.1) * (0.55 + 0.45 * f.vel) * (1.0 + age * 0.8);
+                let ang = (f.seed - 0.5) * 0.5;
+                out.push(Quad {
+                    rect: [f.x - r, lay.edge - r, r * 2.0, r * 2.0],
+                    color: [f.col[0] * k + k * 0.3, f.col[1] * k + k * 0.3, f.col[2] * k + k * 0.3, 1.0],
+                    params: [0.0, 0.0, K_STAR, 0.0],
+                    extra: [ang.cos(), ang.sin(), 0.6, 0.0],
+                    ..Default::default()
+                });
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -868,6 +938,7 @@ impl Scene {
         k: f32,
         a_near: f32,
         a_far: f32,
+        mat: [f32; 3],
     ) {
         let n = &s.notes;
         let gap = n.gap.max(0.0);
@@ -884,6 +955,7 @@ impl Scene {
             params: [n.corner_radius, n.glow_size, K_RECT, n.glow_strength],
             extra: [a_top, a_bot, n.edge_highlight, grad],
             extra2: [n.outline.max(0.0), n.outline_brightness, note_style(&n.style), n.style_amount],
+            extra3: [mat[0], mat[1], mat[2], lay.edge.max(0.5)],
         });
     }
 

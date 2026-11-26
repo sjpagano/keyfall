@@ -19,6 +19,7 @@ pub const K_BEAM: f32 = 7.0;
 pub const K_SHADOW: f32 = 8.0;
 pub const K_STREAK: f32 = 9.0;
 pub const K_SKY: f32 = 10.0;
+pub const K_STAR: f32 = 11.0;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable, Default)]
@@ -29,6 +30,8 @@ pub struct Quad {
     pub extra: [f32; 4],
     /// notes: outline width px, outline brightness
     pub extra2: [f32; 4],
+    /// notes: anchor y px (moves with the note), seed 0..1, sounding 0..1, keyboard edge y px
+    pub extra3: [f32; 4],
 }
 
 #[derive(Copy, Clone, PartialEq, Eq)]
@@ -50,6 +53,9 @@ pub struct DrawList {
     pub dye_splats: Vec<fluid::Splat>,
     /// Seconds since the previous frame (for the smoke simulation).
     pub dt: f32,
+    /// Where light shafts radiate from (px), and which way the keyboard is (+1 below, -1 above).
+    pub light: [f32; 2],
+    pub light_dir: f32,
 }
 
 impl DrawList {
@@ -99,6 +105,12 @@ struct Globals {
     screen: [f32; 2],
     time: f32,
     pad: f32,
+    /// note texture: kind, amount, scale px, speed
+    tex: [f32; 4],
+    /// note shading: bevel, inner glow, approach glow, contact flash
+    shade: [f32; 4],
+    /// approach range px, unused
+    shade2: [f32; 4],
 }
 
 #[repr(C)]
@@ -120,6 +132,7 @@ struct PostParams {
     saturation: f32,
     contrast: f32,
     dither: f32,
+    /// composite: light shaft gain, lens dirt amount
     pad2: [f32; 2],
     tint: [f32; 4],
 }
@@ -140,6 +153,8 @@ struct Targets {
     streak_size: (u32, u32),
     /// first reads mips[1], then ping-pong
     bg_streak: Vec<wgpu::BindGroup>,
+    shafts: wgpu::TextureView,
+    bg_shafts: wgpu::BindGroup,
     bg_composite: wgpu::BindGroup,
 }
 
@@ -173,6 +188,9 @@ pub struct Gfx {
     p_down: wgpu::RenderPipeline,
     p_up: wgpu::RenderPipeline,
     p_streak: wgpu::RenderPipeline,
+    p_shafts: wgpu::RenderPipeline,
+    u_shafts: wgpu::Buffer,
+    dirt: wgpu::TextureView,
     u_bright: wgpu::Buffer,
     u_down: Vec<wgpu::Buffer>,
     u_up: Vec<wgpu::Buffer>,
@@ -257,7 +275,7 @@ impl Gfx {
             bind_group_layouts: &[Some(&globals_layout)],
             immediate_size: 0,
         });
-        let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
+        let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4];
         let mk_quad = |blend: wgpu::BlendState, label: &str| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -323,6 +341,8 @@ impl Gfx {
                 tex_entry(0),
                 tex_entry(1),
                 tex_entry(4),
+                tex_entry(5),
+                tex_entry(6),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -383,6 +403,7 @@ impl Gfx {
         let p_down = mk_post("fs_down", HDR);
         let p_up = mk_post_b("fs_up", HDR, Some(wgpu::BlendState { color: add, alpha: add }));
         let p_streak = mk_post("fs_streak", HDR);
+        let p_shafts = mk_post("fs_shafts", HDR);
         let p_composite = mk_post("fs_composite", format);
         let p_image = mk_post("fs_image", HDR);
         let egui = egui_wgpu::Renderer::new(&device, format, egui_wgpu::RendererOptions::default());
@@ -408,9 +429,22 @@ impl Gfx {
         let u_streak: Vec<_> = (0..STREAK_PASSES).map(|_| ubuf("u-streak")).collect();
         let u_composite = ubuf("u-composite");
         let u_image = ubuf("u-image");
+        let u_shafts = ubuf("u-shafts");
+        let dirt = make_dirt(&device, &queue);
 
         let targets = make_targets(
-            &device, &post_layout, &sampler, &u_bright, &u_down, &u_up, &u_streak, &u_composite, config.width, config.height,
+            &device,
+            &post_layout,
+            &sampler,
+            &u_bright,
+            &u_down,
+            &u_up,
+            &u_streak,
+            &u_composite,
+            &u_shafts,
+            &dirt,
+            config.width,
+            config.height,
         );
 
         Ok(Self {
@@ -436,6 +470,9 @@ impl Gfx {
             p_down,
             p_up,
             p_streak,
+            p_shafts,
+            u_shafts,
+            dirt,
             u_bright,
             u_down,
             u_up,
@@ -483,6 +520,8 @@ impl Gfx {
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: self.u_image.as_entire_binding() },
             ],
@@ -568,6 +607,8 @@ impl Gfx {
             &self.u_up,
             &self.u_streak,
             &self.u_composite,
+            &self.u_shafts,
+            &self.dirt,
             w,
             h,
         );
@@ -596,7 +637,7 @@ impl Gfx {
         self.queue.write_buffer(
             &self.globals_buf,
             0,
-            bytemuck::bytes_of(&Globals { screen: [w as f32, h as f32], time, pad: 0.0 }),
+            bytemuck::bytes_of(&note_globals(s, [w as f32, h as f32], time)),
         );
         if list.quads.len() > self.inst_cap {
             self.inst_cap = list.quads.len().next_power_of_two();
@@ -635,6 +676,9 @@ impl Gfx {
             tint: [tint[0], tint[1], tint[2], 1.0],
             ..Default::default()
         };
+        let shafts_on = bloom_on && s.post.light_shafts > 0.0 && self.targets.mips.len() > 1;
+        let mut comp = base;
+        comp.pad2 = [if shafts_on { s.post.light_shafts * 1.5 } else { 0.0 }, if bloom_on { s.post.lens_dirt.max(0.0) } else { 0.0 }];
         if bloom_on {
             let mut p = base;
             p.texel = [0.5 / w as f32, 0.5 / h as f32];
@@ -659,7 +703,14 @@ impl Gfx {
                 }
             }
         }
-        self.queue.write_buffer(&self.u_composite, 0, bytemuck::bytes_of(&base));
+        self.queue.write_buffer(&self.u_composite, 0, bytemuck::bytes_of(&comp));
+        if shafts_on {
+            let mut ps = base;
+            ps.dir = [list.light[0] / w as f32, list.light[1] / h as f32];
+            ps.scatter = s.post.shaft_length.clamp(0.05, 1.0);
+            ps.intensity = 1.0;
+            self.queue.write_buffer(&self.u_shafts, 0, bytemuck::bytes_of(&ps));
+        }
         if let Some((_, ia)) = &self.bg_image {
             let sa = w as f32 / h.max(1) as f32;
             let dir = if sa > *ia { [1.0, ia / sa] } else { [sa / ia, 1.0] };
@@ -686,6 +737,8 @@ impl Gfx {
                 linger: s.smoke.linger,
                 swirl: s.smoke.swirl,
                 intensity: s.smoke.intensity,
+                shading: s.smoke.shading,
+                light_dir: if list.light_dir < 0.0 { -1.0 } else { 1.0 },
             };
             f.step(&self.device, &self.queue, &mut enc, &list.vel_splats, &list.dye_splats, &prm);
             Some(f.show_bg(&self.device))
@@ -716,6 +769,9 @@ impl Gfx {
             fullscreen(&mut enc, &t.mips[0].0, &self.p_bright, &t.bg_bright, "bright");
             for i in 0..levels.saturating_sub(1) {
                 fullscreen(&mut enc, &t.mips[i + 1].0, &self.p_down, &t.bg_down[i], "bloom-down");
+            }
+            if shafts_on {
+                fullscreen(&mut enc, &t.shafts, &self.p_shafts, &t.bg_shafts, "shafts");
             }
             if streaks_on && t.mips.len() > 1 {
                 for i in 0..STREAK_PASSES {
@@ -864,6 +920,8 @@ fn make_targets(
     u_up: &[wgpu::Buffer],
     u_streak: &[wgpu::Buffer],
     u_composite: &wgpu::Buffer,
+    u_shafts: &wgpu::Buffer,
+    dirt: &wgpu::TextureView,
     w: u32,
     h: u32,
 ) -> Targets {
@@ -880,7 +938,14 @@ fn make_targets(
     }
     let streak_size = mips.get(1).map(|m| m.1).unwrap_or(mips[0].1);
     let streak = [make_tex(device, streak_size.0, streak_size.1, "streak-a"), make_tex(device, streak_size.0, streak_size.1, "streak-b")];
-    let bg = |a: &wgpu::TextureView, b: &wgpu::TextureView, c: &wgpu::TextureView, u: &wgpu::Buffer| {
+    let shafts_size = mips.get(1).map(|m| m.1).unwrap_or(mips[0].1);
+    let shafts = make_tex(device, shafts_size.0, shafts_size.1, "shafts");
+    let bg5 = |a: &wgpu::TextureView,
+               b: &wgpu::TextureView,
+               c: &wgpu::TextureView,
+               d: &wgpu::TextureView,
+               e: &wgpu::TextureView,
+               u: &wgpu::Buffer| {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("post"),
             layout,
@@ -888,11 +953,14 @@ fn make_targets(
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(a) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(b) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(c) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(d) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(e) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: u.as_entire_binding() },
             ],
         })
     };
+    let bg = |a: &wgpu::TextureView, b: &wgpu::TextureView, c: &wgpu::TextureView, u: &wgpu::Buffer| bg5(a, b, c, a, a, u);
     let n = mips.len();
     let bg_down = (0..n.saturating_sub(1)).map(|i| bg(&mips[i].0, &mips[i].0, &mips[i].0, &u_down[i])).collect();
     let bg_up = (0..n.saturating_sub(1)).map(|i| bg(&mips[i + 1].0, &mips[i + 1].0, &mips[i + 1].0, &u_up[i])).collect();
@@ -904,7 +972,8 @@ fn make_targets(
         })
         .collect();
     // after STREAK_PASSES passes writing streak[(i+1)%2], the last result is in streak[STREAK_PASSES % 2]
-    let bg_composite = bg(&scene, &mips[0].0, &streak[STREAK_PASSES % 2], u_composite);
+    let bg_composite = bg5(&scene, &mips[0].0, &streak[STREAK_PASSES % 2], &shafts, dirt, u_composite);
+    let bg_shafts = bg(src, src, src, u_shafts);
     Targets {
         bg_bright: bg(&scene, &scene, &scene, u_bright),
         mips,
@@ -913,7 +982,98 @@ fn make_targets(
         streak,
         streak_size,
         bg_streak,
+        shafts,
+        bg_shafts,
         bg_composite,
         scene,
     }
+}
+
+fn note_globals(s: &Settings, screen: [f32; 2], time: f32) -> Globals {
+    let n = &s.notes;
+    let tex = match n.texture.to_lowercase().as_str() {
+        "facets" | "crystal" => 1.0,
+        "plasma" | "energy" => 2.0,
+        "marble" => 3.0,
+        "frost" | "ice" => 4.0,
+        "silk" => 5.0,
+        "stardust" => 6.0,
+        _ => 0.0,
+    };
+    let area = screen[1] * (1.0 - s.layout.keyboard_height.clamp(0.0, 0.9));
+    Globals {
+        screen,
+        time,
+        pad: 0.0,
+        tex: [tex, n.texture_amount.max(0.0), 22.0 * n.texture_scale.clamp(0.1, 10.0), n.texture_speed],
+        shade: [n.bevel.max(0.0), n.inner_glow.max(0.0), n.approach_glow.max(0.0), n.contact_flash.max(0.0)],
+        shade2: [(area * n.approach_range.clamp(0.01, 1.0)).max(4.0), 0.0, 0.0, 0.0],
+    }
+}
+
+/// A procedurally generated "lens dirt" picture: soft bokeh discs, a few rings and faint smudges.
+fn make_dirt(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    let (w, h) = (640u32, 360u32);
+    let mut px = vec![0.0f32; (w * h) as usize];
+    let mut rng = 0x2545F4914F6CDD1Du64;
+    let mut rnd = || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        (rng >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let blob = |px: &mut Vec<f32>, cx: f32, cy: f32, r: f32, a: f32, ring: f32| {
+        let (x0, x1) = ((cx - r - 2.0).max(0.0) as u32, ((cx + r + 2.0) as u32).min(w - 1));
+        let (y0, y1) = ((cy - r - 2.0).max(0.0) as u32, ((cy + r + 2.0) as u32).min(h - 1));
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let d = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt() / r;
+                if d >= 1.0 {
+                    continue;
+                }
+                let disc = 1.0 - ((d - 0.82) / 0.18).clamp(0.0, 1.0).powi(2);
+                let rim = (-((d - 0.9) / 0.06).powi(2)).exp() * ring;
+                px[(y * w + x) as usize] += a * (disc * (1.0 - ring * 0.6) + rim);
+            }
+        }
+    };
+    // large faint smudges
+    for _ in 0..10 {
+        let (x, y) = (rnd() * w as f32, rnd() * h as f32);
+        blob(&mut px, x, y, 60.0 + rnd() * 110.0, 0.05 + rnd() * 0.06, 0.0);
+    }
+    // bokeh discs, more toward the edges of the frame
+    for _ in 0..170 {
+        let (x, y) = (rnd() * w as f32, rnd() * h as f32);
+        let e = (((x / w as f32 - 0.5).abs() * 2.0).max((y / h as f32 - 0.5).abs() * 2.0)).powf(1.5);
+        let r = 3.0 + rnd().powi(3) * 30.0;
+        let a = (0.10 + rnd() * 0.35) * (0.35 + 0.65 * e);
+        let ring = if rnd() < 0.3 { 0.8 } else { 0.0 };
+        blob(&mut px, x, y, r, a, ring);
+    }
+    let data: Vec<u8> = px
+        .iter()
+        .flat_map(|v| {
+            let b = (v.min(1.0) * 255.0) as u8;
+            [b, b, b, 255]
+        })
+        .collect();
+    let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("lens-dirt"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        &data,
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) },
+        size,
+    );
+    tex.create_view(&wgpu::TextureViewDescriptor::default())
 }

@@ -217,6 +217,25 @@ pub struct NotesCfg {
     pub style: String,
     /// Strength of the style's highlight (neon core, glass shine, gem sparkle), 0..2.
     pub style_amount: f32,
+    /// Procedural pattern inside each note: "none", "facets" (crystal cells), "plasma" (flowing energy),
+    /// "marble", "frost", "silk", "stardust". The pattern is fixed to the note and moves with it.
+    pub texture: String,
+    /// How strongly the pattern shows, 0..1.5.
+    pub texture_amount: f32,
+    /// Pattern size multiplier.
+    pub texture_scale: f32,
+    /// How fast the pattern flows and sparkles.
+    pub texture_speed: f32,
+    /// Rounded 3D bevel with a highlight and specular glint, 0..1.5.
+    pub bevel: f32,
+    /// Light glowing inward from the note's edges, 0..2.
+    pub inner_glow: f32,
+    /// Notes heat up and brighten as they near the keyboard, 0..2.
+    pub approach_glow: f32,
+    /// How far from the keyboard the heating starts, as a fraction of the note area.
+    pub approach_range: f32,
+    /// White-hot band where a sounding note touches the keys, 0..2.
+    pub contact_flash: f32,
 }
 impl Default for NotesCfg {
     fn default() -> Self {
@@ -237,6 +256,15 @@ impl Default for NotesCfg {
             outline_brightness: 1.8,
             style: "solid".into(),
             style_amount: 1.0,
+            texture: "none".into(),
+            texture_amount: 0.7,
+            texture_scale: 1.0,
+            texture_speed: 1.0,
+            bevel: 0.0,
+            inner_glow: 0.0,
+            approach_glow: 0.0,
+            approach_range: 0.2,
+            contact_flash: 0.6,
         }
     }
 }
@@ -325,6 +353,9 @@ pub struct KeysCfg {
     pub horizon_color: String,
     /// Light from each pressed key spilling down into the keys around it.
     pub light_spill: f32,
+    /// Star-shaped lens flare that flashes where each note is struck, 0..2.
+    pub hit_flare: f32,
+    pub hit_flare_size: f32,
 }
 impl Default for KeysCfg {
     fn default() -> Self {
@@ -353,6 +384,8 @@ impl Default for KeysCfg {
             horizon_glow: 0.0,
             horizon_color: "#ff7a3a".into(),
             light_spill: 0.0,
+            hit_flare: 0.0,
+            hit_flare_size: 1.0,
         }
     }
 }
@@ -379,7 +412,8 @@ pub struct ParticlesCfg {
     /// Blend toward white at birth, 0..1.
     pub white_core: f32,
     pub max: usize,
-    /// "dots" (soft glowing points), "sparks" (streaks that stretch with speed), "embers" (flickering, drifting).
+    /// "dots" (soft glowing points), "sparks" (streaks that stretch with speed), "embers" (flickering, drifting),
+    /// "stars" (four-point glints).
     pub style: String,
     /// "note" (note color), "fire" (white to orange to red), "white".
     pub color_mode: String,
@@ -452,6 +486,8 @@ pub struct SmokeCfg {
     pub quality: u32,
     /// Rising notes stir the smoke as they pass.
     pub notes_stir: bool,
+    /// Volumetric lighting: smoke is lit from the keyboard and shadows itself, 0..1.
+    pub shading: f32,
 }
 impl Default for SmokeCfg {
     fn default() -> Self {
@@ -466,6 +502,7 @@ impl Default for SmokeCfg {
             burst: 1.0,
             quality: 1,
             notes_stir: true,
+            shading: 0.7,
         }
     }
 }
@@ -548,6 +585,12 @@ pub struct PostCfg {
     pub grain: f32,
     pub saturation: f32,
     pub contrast: f32,
+    /// God rays: bright light streams outward from the keyboard, 0..2.
+    pub light_shafts: f32,
+    /// How far the rays reach, 0..1.
+    pub shaft_length: f32,
+    /// Soft bokeh smudges on the "lens" that light up in the glow, 0..2.
+    pub lens_dirt: f32,
 }
 impl Default for PostCfg {
     fn default() -> Self {
@@ -561,6 +604,9 @@ impl Default for PostCfg {
             grain: 0.0,
             saturation: 1.0,
             contrast: 1.0,
+            light_shafts: 0.0,
+            shaft_length: 0.55,
+            lens_dirt: 0.0,
         }
     }
 }
@@ -610,7 +656,29 @@ pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("8-aurora-glass.toml", include_str!("../presets/8-aurora-glass.toml")),
     ("9-fire.toml", include_str!("../presets/9-fire.toml")),
     ("10-gem-galaxy.toml", include_str!("../presets/10-gem-galaxy.toml")),
+    ("11-crystal-cathedral.toml", include_str!("../presets/11-crystal-cathedral.toml")),
+    ("12-molten-core.toml", include_str!("../presets/12-molten-core.toml")),
+    ("13-frozen.toml", include_str!("../presets/13-frozen.toml")),
+    ("14-stardust.toml", include_str!("../presets/14-stardust.toml")),
 ];
+
+/// FNV-1a hashes of earlier versions of the built-in presets. A preset file that still matches one of
+/// these was never edited by the user, so it is safe to replace with the current version.
+const OLD_PRESET_HASHES: &[u64] = &[
+    0x57ab05571984268c, // 10-gem-galaxy v1
+    0x20c5347ca974c4dd, // 7-cinematic-smoke v1
+    0x69f1e422ad3d1024, // 8-aurora-glass v1
+    0x55963387b5dded4d, // 9-fire v1
+];
+
+pub fn preset_hash(text: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in text.replace('\r', "").trim().bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
 
 pub struct SettingsManager {
     pub base_dir: PathBuf,
@@ -638,9 +706,13 @@ impl SettingsManager {
         }
         // Install any built-in preset that isn't there yet (new versions add presets).
         let _ = std::fs::create_dir_all(&presets_dir);
+        // Built-in presets the user never edited are refreshed to the current version.
         for (name, body) in DEFAULT_PRESETS {
             let f = presets_dir.join(name);
-            if !f.exists() {
+            let stale = std::fs::read_to_string(&f)
+                .map(|old| OLD_PRESET_HASHES.contains(&preset_hash(&old)) && preset_hash(&old) != preset_hash(body))
+                .unwrap_or(true);
+            if stale {
                 let _ = std::fs::write(f, body);
             }
         }
@@ -821,6 +893,11 @@ mod tests {
     }
 
     #[test]
+    fn preset_hash_matches_tooling() {
+        assert_eq!(preset_hash("a\r\nb\n"), preset_hash("a\nb"));
+    }
+
+    #[test]
     fn presets_parse() {
         for (name, body) in DEFAULT_PRESETS {
             let mut t: toml::Table = toml::from_str(DEFAULT_CONFIG).unwrap();
@@ -862,9 +939,10 @@ mod tests {
         assert_eq!(s.notes.style, "solid");
         assert_eq!(s.layout.first_key, 36, "keyboard range is kept");
         assert_eq!(s.colors.left_hand, "#ff2bd6", "preset applied");
-        // natural order: 10 comes after 9
+        // natural order: 10 comes after 9, 14 is last
         let names: Vec<String> = m.preset_files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
-        assert_eq!(names.last().unwrap(), "10-gem-galaxy.toml");
+        assert_eq!(names[9], "10-gem-galaxy.toml");
+        assert_eq!(names.last().unwrap(), "14-stardust.toml");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

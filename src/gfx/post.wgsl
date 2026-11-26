@@ -25,6 +25,8 @@ struct P {
 @group(0) @binding(2) var s: sampler;
 @group(0) @binding(3) var<uniform> p: P;
 @group(0) @binding(4) var tc: texture_2d<f32>;
+@group(0) @binding(5) var td: texture_2d<f32>; // light shafts
+@group(0) @binding(6) var te: texture_2d<f32>; // lens dirt
 
 struct V { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
 
@@ -136,7 +138,16 @@ fn fs_composite(v: V) -> @location(0) vec4<f32> {
     } else {
         c = A(v.uv);
     }
-    c += textureSampleLevel(tb, s, v.uv, 0.0).rgb * p.intensity;
+    var bloom = textureSampleLevel(tb, s, v.uv, 0.0).rgb * p.intensity;
+    if (p.pad2.x > 0.0) {
+        bloom += textureSampleLevel(td, s, v.uv, 0.0).rgb * p.pad2.x;
+    }
+    if (p.pad2.y > 0.0) {
+        // lens dirt lights up where the glow passes over it
+        let dirt = textureSampleLevel(te, s, v.uv, 0.0).rgb;
+        bloom *= vec3<f32>(1.0) + dirt * p.pad2.y * 3.0;
+    }
+    c += bloom;
     if (p.streaks > 0.0) {
         let st = textureSampleLevel(tc, s, v.uv, 0.0).rgb;
         let lum = dot(st, vec3<f32>(0.3, 0.5, 0.2));
@@ -168,6 +179,28 @@ fn fs_composite(v: V) -> @location(0) vec4<f32> {
     var e = to_srgb(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0))) + vec3<f32>(dn * p.dither);
     c = to_linear(clamp(e, vec3<f32>(0.0), vec3<f32>(1.0)));
     return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+
+// Light shafts (screen-space volumetric light scattering, GPU Gems 3 ch. 13): march from each
+// pixel toward the light, summing the blurred bright-pass with exponential decay.
+// dir = light position (uv), scatter = ray length 0..1, intensity = overall gain.
+const SHAFT_STEPS: i32 = 28;
+@fragment
+fn fs_shafts(v: V) -> @location(0) vec4<f32> {
+    let to_light = p.dir - v.uv;
+    let delta = to_light * (p.scatter * 0.9 / f32(SHAFT_STEPS));
+    // interleaved gradient noise jitters the start to hide step banding
+    let ign = fract(52.9829189 * fract(dot(v.pos.xy, vec2<f32>(0.06711056, 0.00583715))));
+    var uv = v.uv + delta * ign;
+    var acc = vec3<f32>(0.0);
+    var w = 1.0;
+    let decay = mix(0.90, 0.985, p.scatter);
+    for (var i = 0; i < SHAFT_STEPS; i++) {
+        uv += delta;
+        acc += A(clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0))) * w;
+        w *= decay;
+    }
+    return vec4<f32>(acc * (p.intensity / f32(SHAFT_STEPS)), 1.0);
 }
 
 // Background picture, "cover" fit. dir = visible uv span, intensity = brightness.

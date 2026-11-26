@@ -25,14 +25,20 @@ Everything is adjustable live from the menu, and changes save automatically:
 - **Presets**: one-click looks; save your own.
 - **Notes**: look (solid glow, neon tube with a white-hot core, glass, gem, hollow outline), speed,
   fade, sustain-pedal growth, roundness, gap, outline, brightness, glow, hit flash, rim light, gradient.
+  Procedural textures that travel with each note (crystal facets, flowing plasma, marble veins,
+  frost, silk sheen, stardust), a rounded 3D bevel with a specular glint, inner glow, notes that
+  heat up as they near the keys, and a white-hot band where a sounding note touches the keys.
 - **Colors**: per hand (with split point), single, velocity, rainbow, by note name, circle of fifths,
   per MIDI channel; saturation/hue; soft-note dimming.
 - **Keyboard**: position, height, key range (88/76/61/49), key colors, key lighting, press depth,
-  hit line, LED strip, horizon glow, light spilling into the keys, flares, light beams.
+  hit line, LED strip, horizon glow, light spilling into the keys, flares, star flares on each hit,
+  light beams.
 - **Effects**: smoke (a GPU fluid simulation: colored smoke rises from the keys, swirls, and is
-  stirred by rising notes), particles (dots, sparks that streak with speed, flickering embers; note,
+  stirred by rising notes, with volumetric lighting and self-shadowing), particles (dots, sparks that
+  streak with speed, flickering embers, four-point star glints; note,
   fire or white colors; twinkle, burst, stream, speed, spread, gravity, drag, turbulence, lifetime,
-  size), ripples, multi-scale bloom, lens streaks, chromatic aberration, film grain, saturation,
+  size), ripples, multi-scale bloom, light shafts (god rays from the keyboard), lens dirt (bokeh that
+  lights up in the glow), lens streaks, chromatic aberration, film grain, saturation,
   contrast, tone mapping, exposure, vignette.
 - **Background**: animated nebula or aurora that brightens while you play, gradient, your own
   picture, starfield, octave guide lines.
@@ -100,16 +106,21 @@ tails and the spectrum matched. Settings > Sound > "Reset sound to SeeMusic matc
 - **Audio never waits on graphics**: the MIDI callback sends each note straight to the audio thread.
 - **Input is read as late as possible**: each frame first acquires the swapchain image (where vsync
   would block), *then* reads MIDI, then draws and presents, so nothing waits in a queue.
-- **Immediate present + 1 frame in flight** by default: no vsync queue. It renders at hundreds or
-  thousands of FPS, so a frame with your note is on screen within about one monitor refresh.
-  Set `max_fps` (e.g. 360) if you'd rather spare the GPU.
+- **Mailbox present + 1 frame in flight** by default: no vsync queue and no tearing. It renders at
+  hundreds of FPS and always shows the newest frame, so your note is on screen within about one
+  monitor refresh. Set `max_fps` (e.g. 360) if you'd rather spare the GPU.
 - Everything is drawn by one instanced shader, a mip-chain bloom and (if on) a quarter-resolution
   smoke simulation. All effects run on the GPU; the CPU only uploads a few hundred small structs per
   frame, so turning effects on doesn't delay when your note is read. On a weak GPU, set smoke detail
   to Fast and lower bloom Size if the FPS counter drops below your monitor's refresh rate.
+- Note textures are computed per pixel inside the note only (no texture files), light shafts are a
+  28-tap march at quarter resolution, and lens dirt is one texture read, so the newest effects add a
+  fraction of a millisecond of GPU time and nothing to input latency.
 
-Presets 7 to 10 (Cinematic smoke, Aurora glass, Fire, Gem galaxy) show off the newer effects. Press
-the number keys 7, 8 and 9, or pick one in the Presets tab.
+Presets 7 to 14 (Cinematic smoke, Aurora glass, Fire, Gem galaxy, Crystal cathedral, Molten core,
+Frozen, Stardust) show off the newer effects. Press the number keys 7, 8 and 9, or pick one in the
+Presets tab. Built-in presets you haven't edited are updated automatically when you install a new
+version.
 
 ## Build from source
 

@@ -10,7 +10,8 @@ struct FP {
     p_keep: f32,           // pressure warm start multiplier
     intensity: f32,        // display brightness
     screen: vec2<f32>,     // px
-    pad: vec2<f32>,
+    shading: f32,          // volumetric lighting 0..1
+    light_dir: f32,        // +1: light (keyboard) is below, -1: above
 };
 @group(0) @binding(0) var ta: texture_2d<f32>;
 @group(0) @binding(1) var tb: texture_2d<f32>;
@@ -113,8 +114,38 @@ fn fs_advect_dye(v: V) -> @location(0) vec4<f32> {
 @fragment
 fn fs_show(v: V) -> @location(0) vec4<f32> {
     let d = A(v.uv).rgb;
-    // soft shoulder so dense smoke saturates instead of blowing out
-    let c = d / (vec3<f32>(1.0) + 0.35 * d);
+    if (p.shading <= 0.0) {
+        // soft shoulder so dense smoke saturates instead of blowing out
+        let c = d / (vec3<f32>(1.0) + 0.35 * d);
+        return vec4<f32>(c * p.intensity, 0.0);
+    }
+    // Volumetric look: the smoke glows with its own color, is lit from the keyboard side, and
+    // shadows itself (Beer-Lambert transmittance marched toward the light).
+    let t = p.texel;
+    let dens = dot(d, vec3<f32>(0.333));
+    let dl = dot(A(v.uv - vec2<f32>(t.x * 1.5, 0.0)).rgb, vec3<f32>(0.333));
+    let dr = dot(A(v.uv + vec2<f32>(t.x * 1.5, 0.0)).rgb, vec3<f32>(0.333));
+    let du = dot(A(v.uv - vec2<f32>(0.0, t.y * 1.5)).rgb, vec3<f32>(0.333));
+    let dd = dot(A(v.uv + vec2<f32>(0.0, t.y * 1.5)).rgb, vec3<f32>(0.333));
+    // surface normal of the density field (x right, y down, z toward the viewer)
+    let g = vec2<f32>(dr - dl, dd - du) / (dens + 0.08);
+    let n = normalize(vec3<f32>(-g * 1.6, 1.0));
+    let L = normalize(vec3<f32>(0.25, p.light_dir, 0.55));
+    let diff = max(dot(n, L), 0.0);
+    // optical depth toward the light
+    var tau = 0.0;
+    for (var i = 1; i <= 6; i++) {
+        let o = vec2<f32>(0.25, p.light_dir) * t * (f32(i) * f32(i) * 1.1 + 1.0);
+        tau += dot(A(v.uv + o).rgb, vec3<f32>(0.333));
+    }
+    let trans = exp(-tau * 0.55);
+    // edges facing the light catch a bright silver lining
+    let rim = pow(1.0 - n.z, 2.0) * max(dot(normalize(n.xy + vec2<f32>(1e-4)), L.xy), 0.0);
+    let lit = 0.30 + 1.15 * diff * mix(1.0, trans, 0.85) + rim * 0.9 * trans;
+    let shaded = d * mix(1.0, lit, p.shading);
+    // denser cores read as thicker, slightly deeper colored smoke
+    let deep = mix(shaded, shaded * shaded / (dens + 0.02) * 0.9, 0.25 * p.shading);
+    let c = deep / (vec3<f32>(1.0) + 0.35 * deep);
     return vec4<f32>(c * p.intensity, 0.0);
 }
 

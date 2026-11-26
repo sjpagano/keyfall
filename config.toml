@@ -68,6 +68,15 @@ outline = 0.0
 outline_brightness = 1.8
 style = "solid"
 style_amount = 1.0
+texture = "none"
+texture_amount = 0.7
+texture_scale = 1.0
+texture_speed = 1.0
+bevel = 0.0
+inner_glow = 0.0
+approach_glow = 0.0
+approach_range = 0.2
+contact_flash = 0.6
 
 [colors]
 scheme = "hands"
@@ -117,6 +126,8 @@ led_spread = 5.0
 horizon_glow = 0.0
 horizon_color = "#ff7a3a"
 light_spill = 0.0
+hit_flare = 0.0
+hit_flare_size = 1.0
 
 [particles]
 enabled = true
@@ -157,6 +168,7 @@ swirl = 18.0
 burst = 1.0
 quality = 1
 notes_stir = true
+shading = 0.7
 
 [background]
 top = "#04050a"
@@ -191,6 +203,9 @@ chromatic = 0.0
 grain = 0.0
 saturation = 1.0
 contrast = 1.0
+light_shafts = 0.0
+shaft_length = 0.55
+lens_dirt = 0.0
 
 [playback]
 speed = 1.0

@@ -1,0 +1,53 @@
+# Faceted crystal notes with a 3D bevel, god rays streaming from the keys, star glints and lens bokeh.
+[colors]
+scheme = "hands"
+left_hand = "#b78bff"
+right_hand = "#5fd0ff"
+[notes]
+style = "solid"
+texture = "facets"
+texture_amount = 0.9
+texture_scale = 1.1
+bevel = 0.8
+inner_glow = 0.3
+approach_glow = 0.6
+contact_flash = 1.2
+emissive = 1.7
+glow_size = 14.0
+glow_strength = 0.5
+corner_radius = 4.0
+edge_highlight = 0.2
+[particles]
+style = "stars"
+burst = 14
+emit_rate = 12.0
+speed = 220.0
+gravity = 120.0
+drag = 1.0
+turbulence = 60.0
+lifetime = 1.6
+size = 2.6
+twinkle = 0.6
+white_core = 0.6
+[keys]
+led_strip = true
+light_spill = 0.6
+hit_flare = 1.0
+edge_line_color = "#241a3a"
+[background]
+top = "#020108"
+bottom = "#080614"
+style = "nebula"
+accent = "#2a1a6a"
+accent2 = "#0a3a5a"
+intensity = 0.3
+stars = 200
+star_brightness = 0.6
+[bloom]
+intensity = 0.95
+radius = 7
+[post]
+light_shafts = 0.8
+shaft_length = 0.6
+lens_dirt = 0.6
+vignette = 0.45

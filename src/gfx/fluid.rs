@@ -36,6 +36,10 @@ pub struct Params {
     pub linger: f32,
     pub swirl: f32,
     pub intensity: f32,
+    /// volumetric lighting amount 0..1
+    pub shading: f32,
+    /// +1 when the keyboard (the light) is below the smoke, -1 when above
+    pub light_dir: f32,
 }
 
 struct Tex {
@@ -264,7 +268,7 @@ impl Fluid {
             p_keep: 0.8,
             intensity: prm.intensity,
             screen: [self.screen.0 as f32, self.screen.1 as f32],
-            pad: [0.0; 2],
+            pad: [prm.shading.clamp(0.0, 1.0), prm.light_dir],
         };
         queue.write_buffer(&self.ubuf, 0, bytemuck::bytes_of(&fp));
 

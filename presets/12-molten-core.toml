@@ -1,0 +1,64 @@
+# Rounded notes of flowing molten plasma, embers, heat-lit smoke and warm god rays.
+[colors]
+scheme = "velocity"
+velocity_low = "#ff3a12"
+velocity_high = "#ffc24a"
+velocity_brightness = 0.3
+[notes]
+style = "solid"
+texture = "plasma"
+texture_amount = 1.0
+texture_speed = 1.2
+bevel = 0.6
+inner_glow = 0.5
+approach_glow = 0.9
+contact_flash = 1.4
+emissive = 2.0
+glow_size = 16.0
+glow_strength = 0.6
+corner_radius = 8.0
+edge_highlight = 0.1
+gradient = 0.15
+[smoke]
+enabled = true
+intensity = 0.6
+amount = 0.7
+speed = 480.0
+swirl = 24.0
+linger = 1.6
+shading = 1.0
+[particles]
+style = "embers"
+color_mode = "fire"
+burst = 30
+emit_rate = 45.0
+speed = 300.0
+gravity = -80.0
+drag = 0.9
+turbulence = 150.0
+lifetime = 2.0
+size = 2.4
+white_core = 0.3
+[keys]
+led_strip = true
+led_intensity = 1.3
+light_spill = 1.0
+horizon_glow = 0.8
+horizon_color = "#ff5a1a"
+hit_flare = 0.7
+edge_line_color = "#ff6a2a"
+felt_color = "#2a0a04"
+[background]
+top = "#020000"
+bottom = "#0c0301"
+[bloom]
+intensity = 1.05
+radius = 7
+scatter = 0.72
+threshold = 0.8
+[post]
+light_shafts = 0.7
+shaft_length = 0.55
+streak_tint = "#ffb070"
+grain = 0.15
+contrast = 1.06

@@ -4,6 +4,10 @@ scheme = "hands"
 left_hand = "#a06bff"
 right_hand = "#3dffc2"
 [notes]
+texture = "frost"
+texture_amount = 0.6
+approach_glow = 0.6
+contact_flash = 0.9
 style = "glass"
 style_amount = 1.2
 emissive = 1.8
@@ -39,5 +43,7 @@ motion = 1.0
 intensity = 0.9
 radius = 7
 [post]
+light_shafts = 0.45
+shaft_length = 0.5
 grain = 0.12
 saturation = 1.1

@@ -3,6 +3,9 @@
 scheme = "rainbow"
 saturation = 0.85
 [notes]
+texture = "facets"
+texture_amount = 0.55
+contact_flash = 0.9
 style = "gem"
 emissive = 1.7
 glow_size = 14.0
@@ -20,6 +23,7 @@ stretch = 0.05
 [ripples]
 enabled = false
 [keys]
+hit_flare = 0.9
 led_strip = true
 light_spill = 0.6
 [background]
@@ -33,6 +37,7 @@ star_brightness = 0.8
 intensity = 1.0
 radius = 7
 [post]
+lens_dirt = 0.6
 streaks = 0.5
 chromatic = 0.3
 grain = 0.1

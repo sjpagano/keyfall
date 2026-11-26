@@ -1,0 +1,48 @@
+# Soft pastel rainbow notes filled with twinkling stardust, with star glints and lens bokeh.
+[colors]
+scheme = "rainbow"
+saturation = 0.55
+[notes]
+style = "solid"
+texture = "stardust"
+texture_amount = 1.0
+bevel = 1.0
+inner_glow = 0.4
+approach_glow = 0.6
+contact_flash = 1.0
+emissive = 1.5
+glow_size = 14.0
+glow_strength = 0.5
+corner_radius = 9.0
+edge_highlight = 0.0
+[particles]
+style = "stars"
+burst = 16
+emit_rate = 14.0
+speed = 200.0
+gravity = 40.0
+drag = 1.0
+turbulence = 80.0
+lifetime = 2.0
+size = 2.4
+twinkle = 0.7
+white_core = 0.6
+[keys]
+led_strip = true
+light_spill = 0.7
+hit_flare = 0.9
+[background]
+style = "nebula"
+accent = "#3a1c6c"
+accent2 = "#6c1c4a"
+intensity = 0.35
+stars = 300
+star_brightness = 0.7
+[bloom]
+intensity = 1.0
+radius = 7
+[post]
+lens_dirt = 0.7
+light_shafts = 0.35
+chromatic = 0.25
+grain = 0.08
