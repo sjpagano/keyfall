@@ -64,7 +64,7 @@ struct App {
     audio_tx: AudioTx,
     play_live: Arc<AtomicBool>,
     hub: MidiHub,
-    midi_out: Option<midir::MidiOutputConnection>,
+    midi_out: Option<midi::MidiOut>,
     player: Option<Player>,
     recorder: Option<Recorder>,
     mods: ModifiersState,
@@ -344,7 +344,18 @@ impl App {
         match Song::load(&path) {
             Ok(song) => {
                 self.stop_song_sound();
-                log!("Loaded {} ({} notes, {:.0}s)", song.name, song.notes.len(), song.duration);
+                let mut chans: Vec<u8> = song.notes.iter().map(|n| n.ch + 1).collect();
+                chans.sort();
+                chans.dedup();
+                log!(
+                    "Loaded {} ({} notes, {} events, {:.0}s, channels {:?}, MIDI out: {})",
+                    song.name,
+                    song.notes.len(),
+                    song.events.len(),
+                    song.duration,
+                    chans,
+                    if self.midi_out.is_some() { self.s.midi.playback_output.as_str() } else { "off" }
+                );
                 self.flash(format!("playing {}", song.name));
                 self.player = Some(Player::new(song, self.s.playback.lead_in));
             }

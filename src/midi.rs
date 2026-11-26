@@ -6,7 +6,7 @@
 //! each frame. A background thread rescans ports every 2 s, so unplugging/replugging just works.
 
 use crate::audio::AudioTx;
-use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
+use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -134,7 +134,29 @@ fn scan_loop(
 }
 
 /// Optional MIDI output used to mirror file playback to an external device.
-pub fn open_output(filter: &str) -> Option<MidiOutputConnection> {
+/// MIDI output that never blocks the caller: messages go through a bounded queue to a thread
+/// that owns the port. Some drivers (Bluetooth MIDI especially) block while their buffer is full;
+/// before this, that froze the whole frame loop and left notes stuck in the synth.
+pub struct MidiOut {
+    tx: std::sync::mpsc::SyncSender<([u8; 3], u8)>,
+    dropped: u32,
+}
+
+impl MidiOut {
+    pub fn send(&mut self, b: &[u8]) {
+        let mut a = [0u8; 3];
+        let n = b.len().min(3);
+        a[..n].copy_from_slice(&b[..n]);
+        if self.tx.try_send((a, n as u8)).is_err() {
+            self.dropped += 1;
+            if self.dropped == 1 || self.dropped % 1000 == 0 {
+                crate::log!("MIDI output is falling behind; dropped {} messages", self.dropped);
+            }
+        }
+    }
+}
+
+pub fn open_output(filter: &str) -> Option<MidiOut> {
     if filter.is_empty() {
         return None;
     }
@@ -146,9 +168,19 @@ pub fn open_output(filter: &str) -> Option<MidiOutputConnection> {
         .find(|p| mo.port_name(p).map(|n| n.to_lowercase().contains(&f)).unwrap_or(false))?;
     let name = mo.port_name(&port).unwrap_or_default();
     match mo.connect(&port, "piano-viz-out") {
-        Ok(c) => {
+        Ok(mut c) => {
             crate::log!("MIDI playback output: {name}");
-            Some(c)
+            let (tx, rx) = std::sync::mpsc::sync_channel::<([u8; 3], u8)>(8192);
+            std::thread::Builder::new()
+                .name("midi-out".into())
+                .spawn(move || {
+                    while let Ok((b, n)) = rx.recv() {
+                        let _ = c.send(&b[..n as usize]);
+                    }
+                    c.close();
+                })
+                .ok()?;
+            Some(MidiOut { tx, dropped: 0 })
         }
         Err(e) => {
             crate::log!("MIDI output '{name}' failed: {e}");

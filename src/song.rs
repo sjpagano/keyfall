@@ -50,7 +50,7 @@ impl Song {
             t += (tick - last_tick) as f64 * sec_per_tick;
             last_tick = tick;
             match kind {
-                TrackEventKind::Meta(MetaMessage::Tempo(us)) => {
+                TrackEventKind::Meta(MetaMessage::Tempo(us)) if us.as_int() > 0 => {
                     if let Some(ppq) = metrical_ppq {
                         sec_per_tick = us.as_int() as f64 / 1e6 / ppq;
                     }
