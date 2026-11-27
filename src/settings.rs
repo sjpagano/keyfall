@@ -213,7 +213,8 @@ pub struct NotesCfg {
     /// Outline brightness multiplier.
     pub outline_brightness: f32,
     /// "solid", "neon" (white-hot core), "glass" (see-through with bright edges), "gem" (beveled, sparkling),
-    /// "hollow" (outline only; width from `outline`, min 1.6 px).
+    /// "hollow" (outline only; width from `outline`, min 1.6 px), "comet" (glowing head, tapering tail),
+    /// "bubble" (see-through capsule with an iridescent rim).
     pub style: String,
     /// Strength of the style's highlight (neon core, glass shine, gem sparkle), 0..2.
     pub style_amount: f32,
@@ -413,9 +414,10 @@ pub struct ParticlesCfg {
     pub white_core: f32,
     pub max: usize,
     /// "dots" (soft glowing points), "sparks" (streaks that stretch with speed), "embers" (flickering, drifting),
-    /// "stars" (four-point glints).
+    /// "stars" (four-point glints), "bubbles" (rising rings), "confetti" (tumbling paper),
+    /// "ink" (dark drops, for light backgrounds), "pixels" (square glowing chips).
     pub style: String,
-    /// "note" (note color), "fire" (white to orange to red), "white".
+    /// "note" (note color), "fire" (white to orange to red), "white", "rainbow" (random hues).
     pub color_mode: String,
     /// Streak length per unit of speed (sparks style).
     pub stretch: f32,
@@ -488,6 +490,8 @@ pub struct SmokeCfg {
     pub notes_stir: bool,
     /// Volumetric lighting: smoke is lit from the keyboard and shadows itself, 0..1.
     pub shading: f32,
+    /// "glow" (smoke gives off light) or "ink" (dark ink spreading through water, for light backgrounds).
+    pub mode: String,
 }
 impl Default for SmokeCfg {
     fn default() -> Self {
@@ -503,6 +507,7 @@ impl Default for SmokeCfg {
             quality: 1,
             notes_stir: true,
             shading: 0.7,
+            mode: "glow".into(),
         }
     }
 }
@@ -519,7 +524,9 @@ pub struct BackgroundCfg {
     pub image: String,
     /// Picture brightness, 0..1.
     pub image_brightness: f32,
-    /// "gradient", "nebula" (drifting colored clouds), "aurora" (moving light curtains).
+    /// "gradient", "nebula" (drifting colored clouds), "aurora" (moving light curtains), "grid" (retro
+    /// perspective grid and striped sun), "paper" (fibers and blotches; use light top/bottom colors),
+    /// "warp" (hyperspace star streaks), "caustics" (underwater light).
     pub style: String,
     /// Accent color for nebula/aurora.
     pub accent: String,
@@ -591,6 +598,18 @@ pub struct PostCfg {
     pub shaft_length: f32,
     /// Soft bokeh smudges on the "lens" that light up in the glow, 0..2.
     pub lens_dirt: f32,
+    /// CRT scanlines and RGB mask, 0..1.5.
+    pub scanlines: f32,
+    /// Chunky pixels: pixel size in screen pixels (0 or 1 = off).
+    pub pixelate: f32,
+    /// Limit each color channel to this many levels with ordered dithering (0 = off, e.g. 4-8 for retro).
+    pub posterize: u32,
+    /// Digital glitch bursts on loud hits, 0..2.
+    pub glitch: f32,
+    /// Two-color grading: 0 = off, 1 = fully mapped onto the dark/light colors.
+    pub duotone: f32,
+    pub duotone_dark: String,
+    pub duotone_light: String,
 }
 impl Default for PostCfg {
     fn default() -> Self {
@@ -607,6 +626,13 @@ impl Default for PostCfg {
             light_shafts: 0.0,
             shaft_length: 0.55,
             lens_dirt: 0.0,
+            scanlines: 0.0,
+            pixelate: 0.0,
+            posterize: 0,
+            glitch: 0.0,
+            duotone: 0.0,
+            duotone_dark: "#0a0a12".into(),
+            duotone_light: "#f4e6c8".into(),
         }
     }
 }
@@ -660,6 +686,14 @@ pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("12-molten-core.toml", include_str!("../presets/12-molten-core.toml")),
     ("13-frozen.toml", include_str!("../presets/13-frozen.toml")),
     ("14-stardust.toml", include_str!("../presets/14-stardust.toml")),
+    ("15-synthwave.toml", include_str!("../presets/15-synthwave.toml")),
+    ("16-sumi-ink.toml", include_str!("../presets/16-sumi-ink.toml")),
+    ("17-arcade.toml", include_str!("../presets/17-arcade.toml")),
+    ("18-hyperspace.toml", include_str!("../presets/18-hyperspace.toml")),
+    ("19-deep-sea.toml", include_str!("../presets/19-deep-sea.toml")),
+    ("20-noir.toml", include_str!("../presets/20-noir.toml")),
+    ("21-confetti-day.toml", include_str!("../presets/21-confetti-day.toml")),
+    ("22-glitch.toml", include_str!("../presets/22-glitch.toml")),
 ];
 
 /// FNV-1a hashes of earlier versions of the built-in presets. A preset file that still matches one of
@@ -939,10 +973,10 @@ mod tests {
         assert_eq!(s.notes.style, "solid");
         assert_eq!(s.layout.first_key, 36, "keyboard range is kept");
         assert_eq!(s.colors.left_hand, "#ff2bd6", "preset applied");
-        // natural order: 10 comes after 9, 14 is last
+        // natural order: 10 comes after 9, 22 is last
         let names: Vec<String> = m.preset_files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names[9], "10-gem-galaxy.toml");
-        assert_eq!(names.last().unwrap(), "14-stardust.toml");
+        assert_eq!(names.last().unwrap(), "22-glitch.toml");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

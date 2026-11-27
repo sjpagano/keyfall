@@ -20,6 +20,8 @@ pub const K_SHADOW: f32 = 8.0;
 pub const K_STREAK: f32 = 9.0;
 pub const K_SKY: f32 = 10.0;
 pub const K_STAR: f32 = 11.0;
+pub const K_CONFETTI: f32 = 12.0;
+pub const K_INK: f32 = 13.0;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable, Default)]
@@ -56,6 +58,8 @@ pub struct DrawList {
     /// Where light shafts radiate from (px), and which way the keyboard is (+1 below, -1 above).
     pub light: [f32; 2],
     pub light_dir: f32,
+    /// 0..~1.5: how hard the glitch effect is hitting this frame
+    pub glitch: f32,
 }
 
 impl DrawList {
@@ -135,6 +139,12 @@ struct PostParams {
     /// composite: light shaft gain, lens dirt amount
     pad2: [f32; 2],
     tint: [f32; 4],
+    /// scanlines, pixel size, posterize levels, glitch level
+    fx: [f32; 4],
+    /// duotone amount
+    fx2: [f32; 4],
+    duo_lo: [f32; 4],
+    duo_hi: [f32; 4],
 }
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -678,6 +688,17 @@ impl Gfx {
         };
         let shafts_on = bloom_on && s.post.light_shafts > 0.0 && self.targets.mips.len() > 1;
         let mut comp = base;
+        let dlo = crate::scene::hex(&s.post.duotone_dark);
+        let dhi = crate::scene::hex(&s.post.duotone_light);
+        comp.fx = [
+            s.post.scanlines.max(0.0),
+            if s.post.pixelate >= 1.5 { s.post.pixelate.min(64.0) } else { 0.0 },
+            if s.post.posterize >= 2 { s.post.posterize.min(64) as f32 + 1.0 } else { 0.0 },
+            list.glitch,
+        ];
+        comp.fx2 = [s.post.duotone.clamp(0.0, 1.0), 0.0, 0.0, 0.0];
+        comp.duo_lo = [dlo[0], dlo[1], dlo[2], 1.0];
+        comp.duo_hi = [dhi[0], dhi[1], dhi[2], 1.0];
         comp.pad2 = [if shafts_on { s.post.light_shafts * 1.5 } else { 0.0 }, if bloom_on { s.post.lens_dirt.max(0.0) } else { 0.0 }];
         if bloom_on {
             let mut p = base;
@@ -756,7 +777,7 @@ impl Gfx {
             match (list.smoke_at, &smoke_bg, &self.fluid) {
                 (Some(at), Some(bg), Some(f)) if at <= split => {
                     self.draw_batches(&mut pass, &list.batches[..at]);
-                    pass.set_pipeline(&f.p_show);
+                    pass.set_pipeline(if s.smoke.mode.eq_ignore_ascii_case("ink") { &f.p_show_ink } else { &f.p_show });
                     pass.set_bind_group(0, bg, &[]);
                     pass.draw(0..3, 0..1);
                     self.draw_batches(&mut pass, &list.batches[at..split]);

@@ -40,7 +40,8 @@ Everything is adjustable live from the menu, and changes save automatically:
   size), ripples, multi-scale bloom, light shafts (god rays from the keyboard), lens dirt (bokeh that
   lights up in the glow), lens streaks, chromatic aberration, film grain, saturation,
   contrast, tone mapping, exposure, vignette.
-- **Background**: animated nebula or aurora that brightens while you play, gradient, your own
+- **Background**: animated nebula, aurora, retro grid with sun, paper, hyperspace warp or underwater
+  light, all reacting to your playing; gradient, your own
   picture, starfield, octave guide lines.
 - **Sound**: SoundFont switcher (Browse, or drop an .sf2 on the window), volume, boost, limiter,
   bass/treble, reverb (decay, wet, dry, pre-delay, low cut, damping, width), polyphony.
@@ -118,7 +119,11 @@ tails and the spectrum matched. Settings > Sound > "Reset sound to SeeMusic matc
   fraction of a millisecond of GPU time and nothing to input latency.
 
 Presets 7 to 14 (Cinematic smoke, Aurora glass, Fire, Gem galaxy, Crystal cathedral, Molten core,
-Frozen, Stardust) show off the newer effects. Press the number keys 7, 8 and 9, or pick one in the
+Frozen, Stardust) show off the newer effects. Presets 15 to 22 are deliberately different worlds:
+Synthwave (retro grid and sunset, CRT), Sumi ink (ink blooming on paper), Arcade (8-bit pixels and
+dithered palette), Hyperspace (comet notes in a star warp), Deep sea (bubble notes, underwater light),
+Noir (black and white film), Confetti day (bright daytime party) and Glitch (the picture tears on loud
+hits). Press the number keys 7, 8 and 9, or pick one in the
 Presets tab. Built-in presets you haven't edited are updated automatically when you install a new
 version.
 

@@ -149,6 +149,24 @@ fn fs_show(v: V) -> @location(0) vec4<f32> {
     return vec4<f32>(c * p.intensity, 0.0);
 }
 
+// Ink display: the dye absorbs light instead of emitting it. Output is the absorbed fraction per
+// channel; the blend multiplies the scene by (1 - output). Ink is darkest in the colors the note
+// isn't, so a blue note leaves blue-black ink.
+@fragment
+fn fs_show_ink(v: V) -> @location(0) vec4<f32> {
+    let d = A(v.uv).rgb * p.intensity;
+    let dens = dot(d, vec3<f32>(0.333));
+    let hue = d / max(max(d.r, max(d.g, d.b)), 1e-4);
+    let k = dens * 2.2;
+    // slightly darker, sharper edges where the ink thins out (like pigment collecting at a rim)
+    let t = p.texel;
+    let nb = dot(A(v.uv + vec2<f32>(t.x * 2.0, 0.0)).rgb + A(v.uv - vec2<f32>(t.x * 2.0, 0.0)).rgb
+        + A(v.uv + vec2<f32>(0.0, t.y * 2.0)).rgb + A(v.uv - vec2<f32>(0.0, t.y * 2.0)).rgb, vec3<f32>(0.0833)) * p.intensity;
+    let edge = clamp(abs(nb - dens) * 4.0, 0.0, 0.6);
+    let absorb = vec3<f32>(1.0) - exp(-(k + edge * k) * (vec3<f32>(1.25) - hue * 0.75));
+    return vec4<f32>(clamp(absorb, vec3<f32>(0.0), vec3<f32>(0.97)), 0.0);
+}
+
 // ---- splats: instanced gaussians added into velocity or dye
 struct SIn {
     @builtin(vertex_index) vi: u32,

@@ -310,7 +310,15 @@ impl SettingsPanel {
             "sky",
             "Style",
             &mut b.style,
-            &[("gradient", "None (plain gradient)"), ("nebula", "Nebula clouds"), ("aurora", "Aurora curtains")],
+            &[
+                ("gradient", "None (plain gradient)"),
+                ("nebula", "Nebula clouds"),
+                ("aurora", "Aurora curtains"),
+                ("grid", "Retro grid and sun"),
+                ("paper", "Paper (use light colors)"),
+                ("warp", "Hyperspace warp"),
+                ("caustics", "Underwater light"),
+            ],
         );
         if b.style != "gradient" {
             color(ui, "Color 1", &mut b.accent);
@@ -574,6 +582,8 @@ fn tab_notes(ui: &mut Ui, s: &mut Settings) {
             ("glass", "Glass (see-through, bright edges)"),
             ("gem", "Gem (beveled, sparkling)"),
             ("hollow", "Hollow (outline only)"),
+            ("comet", "Comet (glowing head, tapering tail)"),
+            ("bubble", "Bubble (see-through, iridescent rim)"),
         ],
     );
     if n.style != "solid" {
@@ -768,6 +778,7 @@ fn tab_effects(ui: &mut Ui, s: &mut Settings) {
         slider(ui, "Puff size (keys)", &mut sm.size, 0.3..=6.0);
         slider(ui, "Linger (s)", &mut sm.linger, 0.2..=8.0);
         slider(ui, "Swirl", &mut sm.swirl, 0.0..=80.0);
+        combo_str(ui, "smoke-mode", "Kind", &mut sm.mode, &[("glow", "Glowing smoke"), ("ink", "Ink in water (light backgrounds)")]);
         slider(ui, "Volumetric lighting", &mut sm.shading, 0.0..=1.0).on_hover_text("Lit from the keyboard, with self-shadowing.");
         ui.checkbox(&mut sm.notes_stir, "Rising notes stir the smoke");
         ui.horizontal(|ui| {
@@ -790,6 +801,10 @@ fn tab_effects(ui: &mut Ui, s: &mut Settings) {
                 ("sparks", "Sparks (streak with speed)"),
                 ("embers", "Embers (flicker)"),
                 ("stars", "Star glints"),
+                ("bubbles", "Bubbles"),
+                ("confetti", "Confetti"),
+                ("pixels", "Pixels"),
+                ("ink", "Ink drops (light backgrounds)"),
             ],
         );
         combo_str(
@@ -797,7 +812,7 @@ fn tab_effects(ui: &mut Ui, s: &mut Settings) {
             "pcolor",
             "Color",
             &mut p.color_mode,
-            &[("note", "Note color"), ("fire", "Fire (white, orange, red)"), ("white", "White")],
+            &[("note", "Note color"), ("fire", "Fire (white, orange, red)"), ("white", "White"), ("rainbow", "Random rainbow")],
         );
         if p.style == "sparks" {
             slider(ui, "Streak length", &mut p.stretch, 0.0..=0.2);
@@ -862,6 +877,16 @@ fn tab_effects(ui: &mut Ui, s: &mut Settings) {
     slider(ui, "Lens dirt", &mut pp.lens_dirt, 0.0..=2.0).on_hover_text("Bokeh smudges that light up in the glow. Needs bloom.");
     slider(ui, "Chromatic aberration", &mut pp.chromatic, 0.0..=2.0);
     slider(ui, "Film grain", &mut pp.grain, 0.0..=1.0);
+    section(ui, "Stylize");
+    slider(ui, "CRT scanlines", &mut pp.scanlines, 0.0..=1.5);
+    slider(ui, "Pixel size", &mut pp.pixelate, 0.0..=16.0).on_hover_text("Chunky retro pixels. 0 = off.");
+    ui.add(egui::Slider::new(&mut pp.posterize, 0..=16).text("Color levels (0 = off)"));
+    slider(ui, "Glitch on hits", &mut pp.glitch, 0.0..=2.0);
+    slider(ui, "Duotone", &mut pp.duotone, 0.0..=1.0);
+    if pp.duotone > 0.0 {
+        color(ui, "Shadows", &mut pp.duotone_dark);
+        color(ui, "Highlights", &mut pp.duotone_light);
+    }
 }
 
 fn tab_video(ui: &mut Ui, s: &mut Settings, info: &UiInfo) {

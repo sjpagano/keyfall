@@ -19,6 +19,10 @@ struct P {
     dither: f32,
     pad2: vec2<f32>,
     tint: vec4<f32>,
+    fx: vec4<f32>,     // scanlines, pixel size px, posterize levels, glitch level
+    fx2: vec4<f32>,    // duotone amount, unused...
+    duo_lo: vec4<f32>,
+    duo_hi: vec4<f32>,
 };
 @group(0) @binding(0) var ta: texture_2d<f32>;
 @group(0) @binding(1) var tb: texture_2d<f32>;
@@ -54,7 +58,9 @@ fn fs_bright(v: V) -> @location(0) vec4<f32> {
     let wb = 1.0 / (1.0 + max(b.r, max(b.g, b.b)));
     let wc = 1.0 / (1.0 + max(c.r, max(c.g, c.b)));
     let wd = 1.0 / (1.0 + max(d.r, max(d.g, d.b)));
-    let col = (a * wa + b * wb + c * wc + d * wd) / (wa + wb + wc + wd);
+    var col = (a * wa + b * wb + c * wc + d * wd) / (wa + wb + wc + wd);
+    // never let a NaN/inf pixel into the bloom chain (it would smear into big black/white blocks)
+    col = select(vec3<f32>(0.0), min(col, vec3<f32>(60000.0)), col == col);
     let br = max(col.r, max(col.g, col.b));
     var soft = clamp(br - p.threshold + p.knee, 0.0, 2.0 * p.knee);
     soft = soft * soft / (4.0 * p.knee + 0.0001);
@@ -138,11 +144,28 @@ fn hash(q: vec2<f32>) -> f32 {
 fn fs_composite(v: V) -> @location(0) vec4<f32> {
     var c: vec3<f32>;
     let off = v.uv - vec2<f32>(0.5);
-    if (p.chromatic > 0.0) {
-        let k = off * dot(off, off) * p.chromatic * 0.014;
-        c = vec3<f32>(A(v.uv - k).r, A(v.uv).g, A(v.uv + k).b);
+    let dims = vec2<f32>(textureDimensions(ta));
+    var suv = v.uv;
+    // pixelate: sample the scene on a coarse grid
+    if (p.fx.y > 1.0) {
+        let cell = vec2<f32>(p.fx.y) / dims;
+        suv = (floor(v.uv / cell) + vec2<f32>(0.5)) * cell;
+    }
+    // glitch: random horizontal bands slip sideways and split their colors, for a moment after hits
+    var split = 0.0;
+    if (p.fx.w > 0.01) {
+        let tq = floor(p.time * 24.0);
+        let band = floor(v.uv.y * (8.0 + 30.0 * hash(vec2<f32>(tq, 3.0))));
+        let h = hash(vec2<f32>(band, tq));
+        let on = step(1.0 - 0.35 * min(p.fx.w, 1.5), h);
+        suv.x += (hash(vec2<f32>(band, tq + 7.0)) - 0.5) * 0.08 * p.fx.w * on;
+        split = (0.004 + 0.01 * on) * p.fx.w;
+    }
+    if (p.chromatic > 0.0 || split > 0.0) {
+        let k = off * dot(off, off) * p.chromatic * 0.014 + vec2<f32>(split, 0.0);
+        c = vec3<f32>(A(suv - k).r, A(suv).g, A(suv + k).b);
     } else {
-        c = A(v.uv);
+        c = A(suv);
     }
     var bloom = textureSampleLevel(tb, s, v.uv, 0.0).rgb * p.intensity;
     if (p.pad2.x > 0.0) {
@@ -171,13 +194,39 @@ fn fs_composite(v: V) -> @location(0) vec4<f32> {
     if (abs(p.contrast - 1.0) > 0.001) {
         c = 0.18 * pow(c / 0.18, vec3<f32>(p.contrast));
     }
+    // duotone: map brightness onto a two-color ramp
+    if (p.fx2.x > 0.0) {
+        let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let duo = mix(p.duo_lo.rgb, p.duo_hi.rgb, smoothstep(0.0, 0.85, sqrt(l)));
+        c = mix(c, duo, clamp(p.fx2.x, 0.0, 1.0));
+    }
     let d = length(off * vec2<f32>(1.0, 0.85));
     c *= 1.0 - p.vignette * smoothstep(0.3, 0.85, d);
     let px = v.pos.xy;
+    // CRT: dark gaps between scanlines and a faint RGB aperture grille
+    if (p.fx.x > 0.0) {
+        let sl = 0.5 - 0.5 * cos(px.y * 2.0943951);
+        let col_i = i32(px.x) % 3;
+        var mask = vec3<f32>(0.82);
+        if (col_i == 0) { mask.r = 1.0; } else if (col_i == 1) { mask.g = 1.0; } else { mask.b = 1.0; }
+        let k = clamp(p.fx.x, 0.0, 1.5);
+        c *= mix(vec3<f32>(1.0), mask * (1.0 - 0.55 * sl), k * 0.8) * (1.0 + 0.25 * k);
+    }
     if (p.grain > 0.0) {
         let n = hash(px + vec2<f32>(fract(p.time * 7.13) * 97.0, fract(p.time * 3.71) * 61.0)) - 0.5;
         let w = sqrt(clamp(luma, 0.0, 1.0)) * (1.0 - clamp(luma, 0.0, 1.0)) * 4.0 + 0.15;
         c += vec3<f32>(n * p.grain * 0.06 * w);
+    }
+    if (p.fx.z >= 2.0) {
+        // posterize to a few levels per channel with a 4x4 ordered dither (retro)
+        let ip = vec2<i32>(floor(px / max(p.fx.y, 1.0)));
+        let bi = (ip.x & 3) + (ip.y & 3) * 4;
+        var bayer = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+        let bd = (bayer[bi] + 0.5) / 16.0 - 0.5;
+        let L = p.fx.z - 1.0;
+        let e0 = to_srgb(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)));
+        let q = clamp(floor(e0 * L + 0.5 + bd), vec3<f32>(0.0), vec3<f32>(L)) / L;
+        return vec4<f32>(to_linear(q), 1.0);
     }
     // triangular dither against banding in dark gradients and smoke
     let dn = hash(px * 1.37 + vec2<f32>(p.time, 0.0)) + hash(px * 0.71 + vec2<f32>(0.0, p.time)) - 1.0;

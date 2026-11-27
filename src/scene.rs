@@ -1,7 +1,7 @@
 //! Visual state (held keys, note bars, particles, ripples) and per-frame draw-list building.
 
 use crate::gfx::fluid::Splat;
-use crate::gfx::{Blend, DrawList, Quad, K_BEAM, K_BG, K_BLACK, K_RECT, K_RING, K_SHADOW, K_SKY, K_SOFT, K_STAR, K_STREAK, K_WHITE};
+use crate::gfx::{Blend, DrawList, Quad, K_BEAM, K_BG, K_BLACK, K_RECT, K_RING, K_SHADOW, K_SKY, K_SOFT, K_STAR, K_STREAK, K_WHITE, K_CONFETTI, K_INK};
 use crate::settings::Settings;
 use crate::song::Player;
 
@@ -216,6 +216,8 @@ pub struct Scene {
     activity: f32,
     sky_time: f32,
     dt: f32,
+    /// short punch on each loud hit, drives the glitch effect
+    hit_pulse: f32,
 }
 
 impl Scene {
@@ -236,6 +238,7 @@ impl Scene {
             activity: 0.0,
             sky_time: 0.0,
             dt: 1.0 / 60.0,
+            hit_pulse: 0.0,
         }
     }
 
@@ -323,6 +326,7 @@ impl Scene {
         self.dt = dt;
         self.bursts.clear();
         self.activity *= (-dt * 1.2).exp();
+        self.hit_pulse *= (-dt * 7.0).exp();
         self.sky_time += dt * s.background.motion * (1.0 + 0.8 * s.background.react * self.activity.min(2.0));
         // effects for new notes
         let pending = std::mem::take(&mut self.pending);
@@ -333,6 +337,7 @@ impl Scene {
             let col = note_color(s, p, v, ch);
             let vel = v as f32 / 127.0;
             self.activity = (self.activity + 0.12 * vel).min(3.0);
+            self.hit_pulse = self.hit_pulse.max(vel * vel * 1.3);
             self.bursts.push((p, vel, col));
             if s.particles.enabled {
                 let n = (s.particles.burst as f32 * (0.3 + 0.7 * vel)) as u32;
@@ -437,6 +442,12 @@ impl Scene {
         // light shafts radiate from just inside the keyboard
         out.light = [lay.w * 0.5, lay.edge - lay.away() * lay.kb_h.max(20.0) * 0.35];
         out.light_dir = -lay.away();
+        out.glitch = if s.post.glitch > 0.0 {
+            let p = (self.hit_pulse - 0.15).max(0.0);
+            s.post.glitch * p * (0.6 + 0.4 * (t * 37.0).sin().abs())
+        } else {
+            0.0
+        };
 
         // background
         out.begin(Blend::Alpha);
@@ -455,10 +466,14 @@ impl Scene {
         let sky = match style.as_str() {
             "nebula" => 1.0,
             "aurora" => 2.0,
+            "grid" | "synthwave" => 3.0,
+            "paper" => 4.0,
+            "warp" | "hyperspace" => 5.0,
+            "caustics" | "underwater" => 6.0,
             _ => 0.0,
         };
         if sky > 0.0 && s.background.intensity > 0.0 {
-            out.begin(Blend::Add);
+            out.begin(if sky == 4.0 { Blend::Alpha } else { Blend::Add });
             let a = hex(&s.background.accent);
             let b = hex(&s.background.accent2);
             let k = s.background.intensity * (1.0 + s.background.react * self.activity.min(2.0) * 0.6);
@@ -467,7 +482,12 @@ impl Scene {
                 color: [a[0], a[1], a[2], 1.0],
                 params: [0.0, 0.0, K_SKY, k],
                 extra: [b[0], b[1], b[2], 0.0],
-                extra2: [self.sky_time, sky, 0.0, 0.0],
+                extra2: [
+                    self.sky_time,
+                    sky,
+                    (lay.area / lay.h.max(1.0)) * if lay.bottom { 1.0 } else { -1.0 },
+                    (self.activity * s.background.react).min(2.0),
+                ],
                 ..Default::default()
             });
         }
@@ -672,9 +692,9 @@ impl Scene {
 
         // particles
         if !self.particles.is_empty() {
-            out.begin(Blend::Add);
             let pc = &s.particles;
             let style = pc.style.to_lowercase();
+            out.begin(if style == "confetti" || style == "ink" { Blend::Alpha } else { Blend::Add });
             let mode = pc.color_mode.to_lowercase();
             let b = pc.brightness;
             for q in &self.particles {
@@ -688,6 +708,7 @@ impl Scene {
                 let base = match mode.as_str() {
                     "fire" => fire_color(lf),
                     "white" => [1.0, 0.97, 0.92],
+                    "rainbow" => hsv(q.seed, 0.8, 1.0),
                     _ => q.col,
                 };
                 let col = lerp3(base, [1.0, 1.0, 1.0], pc.white_core * lf * lf);
@@ -702,6 +723,49 @@ impl Scene {
                             color: [col[0] * b, col[1] * b, col[2] * b, lf_a],
                             params: [0.0, 0.0, K_STREAK, 0.0],
                             extra: [dx, dy, 0.0, 0.0],
+                            ..Default::default()
+                        });
+                    }
+                    "bubbles" => {
+                        let r = q.size * (0.6 + 0.4 * lf) * 2.2;
+                        let k = b * 0.6;
+                        out.push(Quad {
+                            rect: [q.x - r, q.y - r, r * 2.0, r * 2.0],
+                            color: [col[0] * k, col[1] * k, col[2] * k, lf_a],
+                            params: [1.1, 2.0, K_RING, 0.5],
+                            ..Default::default()
+                        });
+                        let hr = r * 0.35;
+                        out.push(Quad {
+                            rect: [q.x - r * 0.45 - hr, q.y - r * 0.45 - hr, hr * 2.0, hr * 2.0],
+                            color: [k, k, k, lf_a * 0.8],
+                            params: [0.0, 0.0, K_SOFT, 0.0],
+                            ..Default::default()
+                        });
+                    }
+                    "confetti" | "pixels" => {
+                        let px = style == "pixels";
+                        let sz = q.size * if px { 1.6 } else { 2.2 };
+                        let spin = now as f32 * (2.0 + q.seed * 6.0) + q.seed * 40.0;
+                        let (ang, tumble) = if px { (0.0f32, 1.0f32) } else { (spin * 0.4, (spin * 1.3).cos()) };
+                        let (w, h) = if px { (sz, sz) } else { (sz * 1.6, sz) };
+                        let (c, a) = if px { (scale3(col, b), lf_a) } else { (col, lf.sqrt().min(1.0)) };
+                        out.push(Quad {
+                            rect: [q.x - w * 0.5, q.y - h * 0.5, w, h],
+                            color: [c[0], c[1], c[2], a],
+                            params: [0.0, 0.0, K_CONFETTI, 0.0],
+                            extra: [ang.cos(), ang.sin(), tumble, if px { 1.0 } else { 0.0 }],
+                            ..Default::default()
+                        });
+                    }
+                    "ink" => {
+                        let r = q.size * (1.0 + 0.8 * (1.0 - lf)) * 1.4;
+                        let ink = scale3(q.col, 0.18);
+                        out.push(Quad {
+                            rect: [q.x - r, q.y - r, r * 2.0, r * 2.0],
+                            color: [ink[0], ink[1], ink[2], lf.sqrt() * 0.85],
+                            params: [0.0, 0.0, K_INK, 0.0],
+                            extra: [q.seed, 0.0, 0.0, 0.0],
                             ..Default::default()
                         });
                     }
@@ -963,6 +1027,7 @@ impl Scene {
     /// rising notes drag the smoke along with them.
     fn smoke_splats(&self, now: f64, s: &Settings, lay: &Layout, out: &mut DrawList) {
         let sm = &s.smoke;
+        let ink = sm.mode.eq_ignore_ascii_case("ink");
         let dt = self.dt.clamp(0.001, 0.05);
         let away = lay.away();
         let kw = lay.w / 52.0;
@@ -973,7 +1038,12 @@ impl Scene {
                 continue;
             }
             let v = h.vel as f32 / 127.0;
-            let col = note_color(s, p, h.vel.max(60), h.ch);
+            let mut col = note_color(s, p, h.vel.max(60), h.ch);
+            if ink {
+                // ink density must not depend on how dark the note color is
+                let m = col[0].max(col[1]).max(col[2]).max(1e-3);
+                col = scale3(col, 1.0 / m);
+            }
             let age = (now - h.since) as f32;
             let fade_in = (age * 12.0).min(1.0);
             let cx = lay.center(p) + (t * 7.0 + p as f32).sin() * kw * 0.12;
@@ -988,6 +1058,7 @@ impl Scene {
             out.dye_splats.push(Splat { pos_r: [cx, y, r * 0.9, r * 1.1], value: [col[0] * amt, col[1] * amt, col[2] * amt, 0.0] });
         }
         for &(p, v, col) in &self.bursts {
+            let col = if ink { scale3(col, 1.0 / col[0].max(col[1]).max(col[2]).max(1e-3)) } else { col };
             let cx = lay.center(p);
             let r = kw * sm.size.max(0.1) * 0.8;
             let y = lay.edge + away * r * 0.5;
@@ -1025,6 +1096,8 @@ fn note_style(s: &str) -> f32 {
         "glass" => 2.0,
         "gem" => 3.0,
         "hollow" => 4.0,
+        "comet" => 5.0,
+        "bubble" => 6.0,
         _ => 0.0,
     }
 }

@@ -1,0 +1,46 @@
+# Retro synthwave: a neon perspective grid racing toward a striped sunset, CRT scanlines and lens streaks.
+[colors]
+scheme = "hands"
+left_hand = "#ff2bd6"
+right_hand = "#22e4ff"
+[notes]
+style = "neon"
+emissive = 2.1
+glow_size = 16.0
+glow_strength = 0.7
+corner_radius = 2.0
+gap = 2.0
+contact_flash = 1.2
+[particles]
+style = "sparks"
+burst = 16
+emit_rate = 18.0
+speed = 460.0
+gravity = 900.0
+size = 2.0
+[keys]
+led_strip = true
+led_intensity = 1.4
+edge_line_color = "#ff2bd6"
+felt_color = "#2a0630"
+hit_flare = 0.6
+[background]
+top = "#07001a"
+bottom = "#12002a"
+style = "grid"
+accent = "#ff7a2a"
+accent2 = "#d42bff"
+intensity = 0.75
+motion = 1.0
+react = 0.6
+stars = 120
+star_brightness = 0.5
+[bloom]
+intensity = 1.1
+radius = 7
+[post]
+streaks = 0.6
+streak_tint = "#ff5ad6"
+chromatic = 0.5
+scanlines = 0.55
+vignette = 0.5

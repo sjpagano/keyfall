@@ -169,6 +169,7 @@ burst = 1.0
 quality = 1
 notes_stir = true
 shading = 0.7
+mode = "glow"
 
 [background]
 top = "#04050a"
@@ -206,6 +207,13 @@ contrast = 1.0
 light_shafts = 0.0
 shaft_length = 0.55
 lens_dirt = 0.0
+scanlines = 0.0
+pixelate = 0.0
+posterize = 0
+glitch = 0.0
+duotone = 0.0
+duotone_dark = "#0a0a12"
+duotone_light = "#f4e6c8"
 
 [playback]
 speed = 1.0

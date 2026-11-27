@@ -40,7 +40,7 @@ fn vs_main(v: VIn) -> VOut {
     let local = (corner * 2.0 - 1.0) * (half_size + vec2<f32>(margin));
     var p = v.rect.xy + half_size + local;
     let vk = i32(v.params.z + 0.5);
-    if ((vk == 9 || vk == 11) && dot(v.extra.xy, v.extra.xy) > 1e-6) {
+    if ((vk == 9 || vk == 11 || vk == 12) && dot(v.extra.xy, v.extra.xy) > 1e-6) {
         // streak / star: rotate so local +x points along extra.xy
         let d = v.extra.xy;
         p = v.rect.xy + half_size + vec2<f32>(local.x * d.x - local.y * d.y, local.x * d.y + local.y * d.x);
@@ -214,6 +214,113 @@ fn note_texture(kind: i32, q: vec2<f32>, t: f32, c: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(1.0, 0.0, 0.0, 0.0);
 }
 
+// ---- extra backgrounds -------------------------------------------------------------------------
+
+// Retro perspective grid floor under a striped setting sun. a = sun / glow color, b = grid color.
+fn sky_grid(uv: vec2<f32>, ay: f32, pay: f32, aspect: f32, t: f32, a: vec3<f32>, b: vec3<f32>, act: f32) -> vec3<f32> {
+    let hz = 0.46; // horizon, in note-area units
+    let x = (uv.x - 0.5) * aspect;
+    var col = vec3<f32>(0.0);
+    if (ay > hz) {
+        let dy = ay - hz;
+        let z = 0.35 / dy;                    // distance into the screen
+        let wx = x * z * 2.2;
+        let wz = z * 2.2 + t * 1.6 * (1.0 + act * 0.6);
+        let fx = abs(fract(wx) - 0.5);
+        let fz = abs(fract(wz) - 0.5);
+        // analytic screen-space derivatives (fwidth isn't allowed in this branch)
+        let dfx = max(z * 2.2 * aspect / g.screen.x + abs(wx) / dy * pay, 1e-4);
+        let dfz = max(2.2 * 0.35 / (dy * dy) * pay, 1e-4);
+        let lx = exp(-fx / (dfx * 1.3)) + 0.35 * exp(-fx / (dfx * 6.0));
+        let lz = exp(-fz / (dfz * 1.3)) + 0.35 * exp(-fz / (dfz * 6.0));
+        let fog = exp(-z * 0.18);
+        let lines = max(lx, lz) * fog;
+        col = b * lines * 1.6 + b * 0.05 * fog;
+        // haze hugging the horizon
+        col += a * exp(-dy * 18.0) * 0.6;
+    } else {
+        let dy = hz - ay;
+        // sky: dark at the top, glowing toward the horizon
+        col = mix(a * 0.35, b * 0.08, smoothstep(0.0, 0.45, dy)) * exp(-dy * 2.5);
+        // sun
+        let sr = 0.24;
+        let sc = vec2<f32>(0.0, hz - sr * 0.55);
+        let x_ay = x * pay * g.screen.y; // x in the same units as ay
+        let q = vec2<f32>(x_ay / sr, (ay - sc.y) / sr);
+        let rr = length(q);
+        let disc = 1.0 - smoothstep(0.97, 1.0, rr);
+        let sun_col = mix(a * 1.6 + vec3<f32>(0.25, 0.2, 0.0), b * 1.2, smoothstep(-0.9, 0.9, q.y));
+        // horizontal slits through the lower half, scrolling down slowly
+        let band = fract(q.y * 5.0 - t * 0.15);
+        let gap = smoothstep(0.0, 0.9, q.y) * 0.55;
+        let slit = step(gap, band);
+        col += sun_col * disc * slit * 0.8;
+        col += a * exp(-max(rr - 1.0, 0.0) * 3.5) * 0.3 * (1.0 - disc);
+    }
+    return col;
+}
+
+// Paper: warm fibers and soft blotches. Drawn alpha-blended: it only darkens the background color.
+fn sky_paper(P: vec2<f32>, uv: vec2<f32>, k: f32) -> vec4<f32> {
+    let fib = fbm3(vec2<f32>(P.x * 90.0, P.y * 22.0)) * 0.5 + fbm3(P * 160.0) * 0.5;
+    let blot = fbm(P * 3.0);
+    let edge = smoothstep(0.35, 0.75, length((uv - vec2<f32>(0.5)) * vec2<f32>(1.0, 0.8)));
+    let a = (fib * 0.07 + blot * 0.06 + edge * 0.14) * k;
+    return vec4<f32>(0.0, 0.0, 0.0, clamp(a, 0.0, 0.6));
+}
+
+// Hyperspace: star streaks rushing out of a vanishing point; faster while you play.
+fn sky_warp(uv: vec2<f32>, ay: f32, aspect: f32, t: f32, a: vec3<f32>, b: vec3<f32>, act: f32) -> vec3<f32> {
+    let center = vec2<f32>(0.0, 0.38);
+    let p = vec2<f32>((uv.x - 0.5) * aspect, ay * 0.86) - center;
+    let r = length(p);
+    let ang = atan2(p.y, p.x) / 6.2831853 + 0.5;
+    var col = vec3<f32>(0.0);
+    for (var l = 0; l < 3; l++) {
+        let n = 90.0 + f32(l) * 70.0;
+        let cell = floor(ang * n);
+        let fa = fract(ang * n) - 0.5;
+        let h = hash22(vec2<f32>(cell, f32(l) * 13.0));
+        let spd = (0.25 + h.y * 0.6) * (1.0 + act * 1.5);
+        let s = fract(h.x + t * spd * 0.35);
+        let head = s * s * 1.6;                   // accelerate outward
+        let len = 0.02 + s * s * 0.35 * (1.0 + act);
+        let along = smoothstep(head - len, head, r) * (1.0 - smoothstep(head, head + 0.01, r));
+        let w = 0.06 + r * 0.6;
+        let across = exp(-fa * fa / (w * w * 0.02));
+        let on = step(0.35, hash2(vec2<f32>(cell * 1.7, f32(l))));
+        let tint = mix(a, b, h.y) * 0.6 + vec3<f32>(0.5);
+        col += tint * along * across * on * s * 1.4;
+    }
+    // soft glow at the vanishing point
+    col += mix(a, b, 0.5) * exp(-r * 7.0) * 0.5;
+    return col;
+}
+
+// Underwater: shimmering caustic light (iterated warp), brighter near the surface, with soft rays.
+fn sky_caustics(P: vec2<f32>, ay: f32, t: f32, a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
+    let tt = t * 0.35 + 23.0;
+    var p = P * 4.5 - vec2<f32>(250.0);
+    var i = p;
+    var c = 1.0;
+    let inten = 0.005;
+    for (var n = 0; n < 4; n++) {
+        let tn = tt * (1.0 - 3.5 / f32(n + 1));
+        i = p + vec2<f32>(cos(tn - i.x) + sin(tn + i.y), sin(tn - i.y) + cos(tn + i.x));
+        let sx = sin(i.x + tn);
+        let sy = cos(i.y + tn);
+        let ssx = select(sx, 1e-3, abs(sx) < 1e-3);
+        let ssy = select(sy, 1e-3, abs(sy) < 1e-3);
+        c += 1.0 / max(length(vec2<f32>(p.x * inten / ssx, p.y * inten / ssy)), 1e-3);
+    }
+    c /= 4.0;
+    c = 1.17 - pow(c, 1.4);
+    let caus = min(pow(abs(c), 8.0), 4.0);
+    let depth = exp(-ay * 1.6);
+    let rays = pow(fbm3(vec2<f32>(P.x * 2.5 + P.y * 0.6 + t * 0.03, t * 0.02)), 3.0) * 2.0 * depth;
+    return a * caus * (0.25 + 0.75 * depth) * 0.6 + b * rays * 0.5 + b * depth * 0.08;
+}
+
 fn glow_of(d: f32, margin: f32, strength: f32) -> f32 {
     if (margin <= 0.0 || strength <= 0.0) { return 0.0; }
     let x = max(d, 0.0) / margin;
@@ -247,6 +354,27 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
         let hot = mix(c.rgb, vec3<f32>(max(c.r, max(c.g, c.b))), 0.5 * t * t * core);
         return vec4<f32>(hot * a, 0.0);
     }
+    // 12: confetti / pixel chip. Rotated by extra.xy; extra.z = tumble (-1..1 squashes the width,
+    // the back side is darker); alpha-blended unless extra.w > 0.5 (then it glows additively, square).
+    if (kind == 12) {
+        let tw = max(abs(v.extra.z), 0.08);
+        let q = vec2<f32>(v.local.x / tw, v.local.y);
+        let dd = sd_box(q, hs, 0.5);
+        let a = (1.0 - smoothstep(-0.6, 0.6, dd * tw)) * c.a;
+        if (v.extra.w > 0.5) {
+            return vec4<f32>(c.rgb * a, 0.0);
+        }
+        let shade = select(0.6, 1.0, v.extra.z > 0.0) * (0.85 + 0.15 * v.extra.z * v.extra.z);
+        return vec4<f32>(c.rgb * shade * a, a);
+    }
+    // 13: ink blot: soft irregular dark drop, alpha-blended (c.rgb = ink color, already dark)
+    if (kind == 13) {
+        let q = v.local / hs;
+        let n = vnoise(q * 2.5 + vec2<f32>(v.extra.x * 31.0, v.extra.x * 17.0));
+        let rr = length(q) * (0.8 + 0.35 * n);
+        let a = (1.0 - smoothstep(0.55, 1.0, rr)) * c.a * (0.75 + 0.25 * smoothstep(1.0, 0.3, rr));
+        return vec4<f32>(c.rgb * a, a);
+    }
     // 11: star glint / lens flare. rect = bounding square, extra.xy = rotation, extra.z = diagonal spikes 0..1
     if (kind == 11) {
         let q = v.local / hs;
@@ -273,6 +401,15 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
         let P = vec2<f32>(uv.x * aspect, uv.y);
         let t = v.extra2.x;
         var col = vec3<f32>(0.0);
+        let sky = i32(v.extra2.y + 0.5);
+        // keyboard-relative coordinates: ay = 0 at the far edge of the note area, 1 at the keyboard
+        let ef = abs(v.extra2.z);
+        var ay = uv.y / max(ef, 0.05);
+        if (v.extra2.z < 0.0) { ay = (1.0 - uv.y) / max(ef, 0.05); }
+        if (sky == 3) { return vec4<f32>(sky_grid(uv, ay, 1.0 / (max(ef, 0.05) * g.screen.y), aspect, t, c.rgb, v.extra.rgb, v.extra2.w) * v.params.w, 0.0); }
+        if (sky == 4) { return sky_paper(P, uv, v.params.w); }
+        if (sky == 5) { return vec4<f32>(sky_warp(uv, ay, aspect, t, c.rgb, v.extra.rgb, v.extra2.w) * v.params.w, 0.0); }
+        if (sky == 6) { return vec4<f32>(sky_caustics(P, ay, t, c.rgb, v.extra.rgb) * v.params.w, 0.0); }
         if (v.extra2.y < 1.5) {
             let q = vec2<f32>(fbm(P * 1.6 + vec2<f32>(t * 0.020, 0.0)), fbm(P * 1.6 + vec2<f32>(5.2, 1.3 - t * 0.015)));
             let r = vec2<f32>(fbm(P * 1.6 + 3.5 * q + vec2<f32>(1.7, 9.2) + t * 0.03), fbm(P * 1.6 + 3.5 * q + vec2<f32>(8.3, 2.8) - t * 0.025));
@@ -439,6 +576,44 @@ fn note_body(v: VOut, c: vec4<f32>, d: f32, fill: f32, fade: f32, rim: f32, glow
     let style = i32(v.extra2.z + 0.5);
     let amt = v.extra2.w;
     let sx = v.local.x / hs.x;
+    if (style == 5) {
+        // comet: a blazing round head at the note's start, a tapering tail behind it
+        let cy = v.pos.y - v.local.y;            // rect center y
+        let anchor = v.extra3.x;
+        let dir = select(-1.0, 1.0, cy > anchor); // from head into the tail
+        let along = (v.pos.y - anchor) * dir;     // px from the head
+        let len = max(abs(cy - anchor) + hs.y, 1.0);
+        let k = clamp(along / len, 0.0, 1.0);
+        let inside = step(abs(v.local.y), hs.y);
+        let hw = max(hs.x * mix(0.85, 0.12, sqrt(k)), 0.6);
+        let dx = abs(v.local.x);
+        let tail = (1.0 - smoothstep(hw - 0.8, hw + 0.8, dx)) * pow(1.0 - k, 1.6) * inside * step(0.0, along);
+        let core = exp(-dx * dx / (hw * hw * 0.12)) * pow(1.0 - k, 2.0) * inside * step(0.0, along);
+        let hr = max(hs.x * 1.05, 2.0);
+        let hy = anchor + dir * hr * 0.9;
+        let hd2 = (v.local.x * v.local.x + (v.pos.y - hy) * (v.pos.y - hy)) / (hr * hr);
+        let head = exp(-hd2 * 1.6) * 1.4 + exp(-hd2 * 0.25) * 0.35;
+        let white = vec3<f32>(max(c.r, max(c.g, c.b)));
+        let col = c.rgb * (tail * 0.9 + head) + (white * 0.8 + c.rgb * 0.3) * (core * 0.8 + exp(-hd2 * 5.0) * 1.2 * v.extra2.w);
+        return vec4<f32>(col * fade * c.a, (tail * 0.5 + min(head, 1.0) * 0.6) * fade * c.a);
+    }
+    if (style == 6) {
+        // bubble: see-through capsule with an iridescent rim and a bright highlight
+        let rb = min(hs.x, hs.y);
+        let db = sd_box(v.local, hs, rb);
+        let fb = 1.0 - smoothstep(-0.7, 0.7, db);
+        let rimw = max(1.2, rb * 0.22);
+        let rim = exp(db / rimw) * fb;
+        let ang = atan2(v.local.y, v.local.x) + g.time * 0.6 + v.local.y * 0.02;
+        let irid = 0.5 + 0.5 * cos(vec3<f32>(0.0, 2.1, 4.2) + ang * 2.0);
+        let rimc = mix(c.rgb, c.rgb * 0.5 + irid * max(c.r, max(c.g, c.b)) * 0.8, 0.5 * v.extra2.w);
+        let hl_pos = vec2<f32>(-hs.x * 0.42, -hs.y + rb * 0.75);
+        let hd = (v.local - hl_pos) / vec2<f32>(rb * 0.28, rb * 0.42);
+        let hl = exp(-dot(hd, hd) * 1.5) * fb * v.extra2.w;
+        let body = 0.10 * fb;
+        let col = c.rgb * body + rimc * rim * 1.5 + vec3<f32>(1.0) * hl * 0.9 * max(c.r, max(c.g, c.b)) + cg * glow * 0.6;
+        return vec4<f32>(col * fade * c.a, (body + rim * 0.5 + hl * 0.4) * fade * c.a);
+    }
     if (style == 1) {
         // neon tube: white-hot core, saturated edges
         let core = exp(-sx * sx / 0.10) * amt;

@@ -59,6 +59,8 @@ pub struct Fluid {
     p_adv_vel: wgpu::RenderPipeline,
     p_adv_dye: wgpu::RenderPipeline,
     pub p_show: wgpu::RenderPipeline,
+    /// ink mode: darkens the scene (multiplies by 1 - absorption)
+    pub p_show_ink: wgpu::RenderPipeline,
     p_splat: wgpu::RenderPipeline,
     p_splat_set: wgpu::RenderPipeline,
     splat_buf: wgpu::Buffer,
@@ -208,6 +210,22 @@ impl Fluid {
             p_adv_vel: mk("fs_advect_vel", FMT, None),
             p_adv_dye: mk("fs_advect_dye", FMT, None),
             p_show: mk("fs_show", scene_fmt, Some(add_state)),
+            p_show_ink: mk(
+                "fs_show_ink",
+                scene_fmt,
+                Some(wgpu::BlendState {
+                    color: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::Zero,
+                        dst_factor: wgpu::BlendFactor::OneMinusSrc,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                    alpha: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::Zero,
+                        dst_factor: wgpu::BlendFactor::One,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                }),
+            ),
             p_splat,
             p_splat_set,
             splat_buf: make_splat_buf(device, splat_cap),

@@ -1,0 +1,46 @@
+# Daytime party: a bright pastel sky, glossy candy notes and tumbling confetti. No dark background at all.
+[colors]
+scheme = "rainbow"
+saturation = 0.6
+velocity_brightness = 0.0
+[notes]
+style = "solid"
+emissive = 0.85
+glow_size = 0.0
+glow_strength = 0.0
+attack_flash = 0.3
+corner_radius = 12.0
+gap = 3.0
+bevel = 1.0
+edge_highlight = 0.0
+gradient = 0.0
+contact_flash = 0.4
+[particles]
+style = "confetti"
+color_mode = "rainbow"
+burst = 22
+emit_rate = 4.0
+speed = 520.0
+speed_jitter = 0.7
+spread_deg = 45.0
+gravity = 420.0
+drag = 2.2
+turbulence = 160.0
+lifetime = 3.0
+size = 3.4
+[keys]
+led_strip = false
+flare = false
+light_intensity = 0.6
+key_glow = 0.0
+edge_line_color = "#f2a7c4"
+felt_color = "#c86c9a"
+[background]
+top = "#bfe3ff"
+bottom = "#ffe3f0"
+stars = 0
+[bloom]
+enabled = false
+[post]
+tonemap = "none"
+vignette = 0.1

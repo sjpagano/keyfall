@@ -1,0 +1,48 @@
+# Hyperspace: comet notes streaking through warping starlight that speeds up the harder you play.
+[colors]
+scheme = "hands"
+left_hand = "#7a8cff"
+right_hand = "#9ff4ff"
+[notes]
+style = "comet"
+style_amount = 1.0
+emissive = 2.2
+glow_size = 24.0
+glow_strength = 0.0
+corner_radius = 0.0
+gap = 0.0
+contact_flash = 1.2
+[particles]
+style = "stars"
+burst = 10
+emit_rate = 6.0
+speed = 520.0
+spread_deg = 70.0
+gravity = 0.0
+drag = 0.6
+lifetime = 1.0
+size = 2.4
+white_core = 0.8
+[keys]
+led_strip = true
+light_spill = 0.6
+hit_flare = 1.3
+hit_flare_size = 1.4
+edge_line_color = "#202a50"
+[background]
+top = "#000003"
+bottom = "#02030c"
+style = "warp"
+accent = "#6a7dff"
+accent2 = "#7ff0ff"
+intensity = 0.9
+react = 1.2
+stars = 0
+[bloom]
+intensity = 1.1
+radius = 7
+[post]
+light_shafts = 0.5
+shaft_length = 0.8
+streaks = 0.4
+chromatic = 0.6
