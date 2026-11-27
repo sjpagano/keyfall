@@ -123,9 +123,15 @@ fn to_linear(x: vec3<f32>) -> vec3<f32> {
     return select(pow((x + 0.055) / 1.055, vec3<f32>(2.4)), x / 12.92, x <= vec3<f32>(0.04045));
 }
 
+// Integer hash (PCG): sin()-based hashes lose precision on GPUs and turn grain/dither into patterns.
+fn pcg(v: u32) -> u32 {
+    let s = v * 747796405u + 2891336453u;
+    let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
 fn hash(q: vec2<f32>) -> f32 {
-    let h = dot(q, vec2<f32>(127.1, 311.7));
-    return fract(sin(h) * 43758.5453);
+    let b = bitcast<vec2<u32>>(q);
+    return f32(pcg(b.x ^ pcg(b.y)) >> 8u) * (1.0 / 16777216.0);
 }
 
 @fragment

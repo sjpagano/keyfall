@@ -499,13 +499,27 @@ impl SettingsPanel {
                     acts.push(UiAction::StopSong);
                 }
             });
-            let mut p = self.seek_drag.unwrap_or(pos.max(0.0));
-            let r = ui.add(egui::Slider::new(&mut p, 0.0..=dur.max(0.1)).text("s").fixed_decimals(0));
+            // Seek only on a real user action. (The slider must not round or clamp the live position:
+            // a rounded value reads as "changed" every frame, which used to seek back to the start
+            // and re-strike the first notes about 100 times a second.)
+            let shown = pos.clamp(0.0, dur.max(0.1));
+            let mut p = self.seek_drag.unwrap_or(shown);
+            let r = ui.horizontal(|ui| {
+                let r = ui.add(
+                    egui::Slider::new(&mut p, 0.0..=dur.max(0.1)).show_value(false).clamping(egui::SliderClamping::Never),
+                );
+                ui.label(format!("{} / {}", mmss(p), mmss(*dur)));
+                r
+            });
+            let r = r.inner;
             if r.dragged() {
                 self.seek_drag = Some(p);
             }
-            if r.drag_stopped() || (r.changed() && !r.dragged()) {
+            let user = r.drag_stopped() || r.clicked() || (r.changed() && r.has_focus());
+            if user && (p - shown).abs() > 0.05 {
                 acts.push(UiAction::SeekTo(p));
+            }
+            if !r.dragged() {
                 self.seek_drag = None;
             }
         }
@@ -948,4 +962,9 @@ fn file_name(p: &str) -> String {
 fn note_name(n: u8) -> String {
     const N: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
     format!("{}{}", N[(n % 12) as usize], n as i32 / 12 - 1)
+}
+
+fn mmss(t: f64) -> String {
+    let t = t.max(0.0) as u64;
+    format!("{}:{:02}", t / 60, t % 60)
 }

@@ -62,8 +62,16 @@ fn sd_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
+// Integer hash (PCG). sin()-based hashes break up into blocky patterns on many GPUs because
+// sin() loses precision for large arguments, so everything random goes through this instead.
+fn pcg(v: u32) -> u32 {
+    let s = v * 747796405u + 2891336453u;
+    let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
 fn hash2(q: vec2<f32>) -> f32 {
-    return fract(sin(dot(q, vec2<f32>(127.1, 311.7))) * 43758.5453);
+    let b = bitcast<vec2<u32>>(q + vec2<f32>(0.0)); // + 0.0 folds -0.0 into 0.0
+    return f32(pcg(b.x ^ pcg(b.y)) >> 8u) * (1.0 / 16777216.0);
 }
 fn vnoise(x: vec2<f32>) -> f32 {
     let i = floor(x);
