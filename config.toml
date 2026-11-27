@@ -1,7 +1,7 @@
 # Piano Visualizer settings. Easiest way to change them: press Tab in the app.
 # You can also edit this file; changes apply as soon as you save it.
 
-version = 5
+version = 6
 
 [midi]
 input_filter = ""
@@ -13,7 +13,7 @@ soundfont = 'C:\Program Files\SeeMusic\SeeMusic_Data\StreamingAssets\sample soun
 play_live_input = true
 play_files = true
 volume = 0.9
-gain_db = 9.0
+gain_db = 7.0
 eq_low_db = 0.0
 eq_high_db = -4.5
 limiter = true
@@ -21,6 +21,10 @@ recent_soundfonts = []
 buffer_frames = 128
 device = ""
 max_polyphony = 128
+interpolation = "cubic"
+retrigger_fade_ms = 60.0
+dynamics = 1.0
+stereo_width = 0.8
 
 [audio.reverb]
 enabled = true

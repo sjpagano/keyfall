@@ -84,7 +84,15 @@ impl AudioEngine {
             None => true,
             Some(p) => p.enabled != cfg.enabled || p.device != cfg.device || p.buffer_frames != cfg.buffer_frames,
         };
-        let poly_changed = prev.as_ref().map(|p| p.max_polyphony != cfg.max_polyphony).unwrap_or(false);
+        let poly_changed = prev
+            .as_ref()
+            .map(|p| {
+                p.max_polyphony != cfg.max_polyphony
+                    || p.interpolation != cfg.interpolation
+                    || p.retrigger_fade_ms != cfg.retrigger_fade_ms
+                    || p.dynamics != cfg.dynamics
+            })
+            .unwrap_or(false);
         self.cfg = Some(cfg.clone());
 
         if !cfg.enabled {
@@ -155,9 +163,7 @@ impl AudioEngine {
 
     fn send_synth(&mut self) {
         let (Some(font), Some(cfg)) = (&self.font, &self.cfg) else { return };
-        let mut s = SynthesizerSettings::new(self.sample_rate as i32);
-        s.maximum_polyphony = cfg.max_polyphony.clamp(8, 256);
-        s.enable_reverb_and_chorus = false; // we run our own reverb
+        let s = synth_settings(self.sample_rate, cfg);
         match Synthesizer::new(font, &s) {
             Ok(synth) => {
                 let _ = self.tx.send(AudioCmd::Synth(Box::new(synth)));
@@ -247,6 +253,7 @@ struct Dsp {
     eq: [[Biquad; 2]; 2], // [low, high][channel]
     lim_gain: f32,
     lim_release: f32,
+    lim_attack: f32,
     faults: u32,
     l: Vec<f32>,
     r: Vec<f32>,
@@ -263,6 +270,7 @@ impl Dsp {
             eq: [[Biquad::default(); 2]; 2],
             lim_gain: 1.0,
             lim_release: (-1.0 / (0.15 * sr)).exp(),
+            lim_attack: (-1.0 / (0.0007 * sr)).exp(),
             faults: 0,
             l: vec![0.0; MAX_BLOCK],
             r: vec![0.0; MAX_BLOCK],
@@ -352,6 +360,15 @@ impl Dsp {
                     r[i] = self.eq[1][1].run(b);
                 }
             }
+            let w = self.cfg.stereo_width.clamp(0.0, 1.5);
+            if (w - 1.0).abs() > 0.01 {
+                // mid/side: keep the mid, scale the side
+                for i in 0..n {
+                    let (m, sd) = ((l[i] + r[i]) * 0.5, (l[i] - r[i]) * 0.5 * w);
+                    l[i] = m + sd;
+                    r[i] = m - sd;
+                }
+            }
             if self.cfg.reverb.enabled {
                 self.reverb.process(l, r);
             }
@@ -360,16 +377,15 @@ impl Dsp {
             for i in 0..n {
                 let (mut a, mut b) = (l[i] * g, r[i] * g);
                 if limit {
+                    // Smooth limiter: ~0.7 ms attack and 150 ms release on the gain, so loud chords
+                    // are turned down without the gain jumping inside a waveform (which crackles);
+                    // whatever slips past the attack is caught by a soft clipper.
                     let peak = a.abs().max(b.abs());
-                    let target = if peak > 0.97 { 0.97 / peak } else { 1.0 };
-                    // instant attack, smooth release
-                    self.lim_gain = if target < self.lim_gain {
-                        target
-                    } else {
-                        target + (self.lim_gain - target) * self.lim_release
-                    };
-                    a *= self.lim_gain;
-                    b *= self.lim_gain;
+                    let target = if peak > 0.9 { 0.9 / peak } else { 1.0 };
+                    let coef = if target < self.lim_gain { self.lim_attack } else { self.lim_release };
+                    self.lim_gain = target + (self.lim_gain - target) * coef;
+                    a = soft_clip(a * self.lim_gain);
+                    b = soft_clip(b * self.lim_gain);
                 }
                 let frame = &mut chunk[i * channels..(i + 1) * channels];
                 frame[0] = a.clamp(-1.0, 1.0);
@@ -657,6 +673,29 @@ impl Reverb {
     }
 }
 
+
+/// Transparent below 0.9, then bends smoothly toward 1.0 instead of clipping hard.
+#[inline]
+fn soft_clip(x: f32) -> f32 {
+    let ax = x.abs();
+    if ax <= 0.9 {
+        x
+    } else {
+        (0.9 + 0.1 * ((ax - 0.9) / 0.1).tanh()).copysign(x)
+    }
+}
+
+/// Synth settings for our piano: our own reverb, cubic interpolation, re-strike fades.
+pub fn synth_settings(sample_rate: u32, cfg: &AudioCfg) -> SynthesizerSettings {
+    let mut s = SynthesizerSettings::new(sample_rate as i32);
+    s.maximum_polyphony = cfg.max_polyphony.clamp(8, 256);
+    s.enable_reverb_and_chorus = false; // we run our own reverb
+    s.cubic_interpolation = !cfg.interpolation.eq_ignore_ascii_case("linear");
+    s.retrigger_fade_ms = cfg.retrigger_fade_ms.clamp(0.0, 1000.0);
+    s.velocity_db = cfg.dynamics.clamp(0.25, 3.0);
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -776,14 +815,15 @@ mod tests {
             Err(_) => AudioCfg::default(),
         };
         let font = Arc::new(SoundFont::new(&mut std::fs::File::open(path).unwrap()).unwrap());
-        let mut st = SynthesizerSettings::new(sr as i32);
-        st.enable_reverb_and_chorus = false;
-        st.maximum_polyphony = cfg.max_polyphony as usize;
+        let st = synth_settings(sr as u32, &cfg);
         let synth = Synthesizer::new(&font, &st).unwrap();
         let (tx, rx) = channel();
         let rx = Mutex::new(rx);
         tx.send(AudioCmd::Synth(Box::new(synth))).unwrap();
         tx.send(AudioCmd::Params(Box::new(cfg))).unwrap();
+        if let Ok(p) = std::env::var("PV_PROG") {
+            tx.send(AudioCmd::Midi([0xC0, p.parse().unwrap(), 0])).unwrap();
+        }
         let mut ev: Vec<(f32, [u8; 3])> = Vec::new();
         for line in std::fs::read_to_string(notes).unwrap().lines() {
             let v: Vec<f32> = line.split_whitespace().filter_map(|x| x.parse().ok()).collect();
@@ -823,6 +863,75 @@ mod tests {
         f.extend_from_slice(b"data");
         f.extend_from_slice(&data.to_le_bytes());
         for s in out { f.extend_from_slice(&s.to_le_bytes()); }
+        std::fs::write(outp, f).unwrap();
+    }
+
+    /// Renders a .mid file through the real engine and reports limiter activity.
+    /// PV_SF2=font PV_MID=file.mid PV_OUT=out.wav [PV_CFG=audio.toml] cargo test --release render_midi -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn render_midi() {
+        let (Ok(path), Ok(mid), Ok(outp)) = (std::env::var("PV_SF2"), std::env::var("PV_MID"), std::env::var("PV_OUT")) else { return };
+        let sr = 48000.0f32;
+        let cfg: AudioCfg = match std::env::var("PV_CFG") {
+            Ok(c) => toml::from_str(&std::fs::read_to_string(c).unwrap()).unwrap(),
+            Err(_) => AudioCfg::default(),
+        };
+        let song = crate::song::Song::load(std::path::Path::new(&mid)).unwrap();
+        let font = Arc::new(SoundFont::new(&mut std::fs::File::open(path).unwrap()).unwrap());
+        let st = synth_settings(sr as u32, &cfg);
+        let synth = Synthesizer::new(&font, &st).unwrap();
+        let (tx, rx) = channel();
+        let rx = Mutex::new(rx);
+        tx.send(AudioCmd::Synth(Box::new(synth))).unwrap();
+        tx.send(AudioCmd::Params(Box::new(cfg))).unwrap();
+        let end = song.duration as f32 + 4.0;
+        let mut dsp = Dsp::new(sr);
+        let blk = 32usize;
+        let mut buf = vec![0f32; blk * 2];
+        let mut out: Vec<i16> = Vec::new();
+        let (mut k, mut t) = (0usize, 0usize);
+        let (mut limited, mut min_gain, mut total) = (0usize, 1.0f32, 0usize);
+        while (t as f32) < end * sr {
+            while k < song.events.len() && song.events[k].t as f32 * sr <= t as f32 {
+                tx.send(AudioCmd::Midi(song.events[k].bytes)).unwrap();
+                k += 1;
+            }
+            dsp.callback(&rx, &mut buf, 2);
+            if dsp.lim_gain < 0.89 {
+                limited += 1;
+            }
+            min_gain = min_gain.min(dsp.lim_gain);
+            total += 1;
+            out.extend(buf.iter().map(|x| (x * 32767.0) as i16));
+            t += blk;
+        }
+        eprintln!(
+            "limiter >1 dB reduction {:.1}% of the time, deepest {:.1} dB",
+            limited as f32 * 100.0 / total as f32,
+            20.0 * min_gain.log10()
+        );
+        write_wav(&outp, &out);
+    }
+
+    fn write_wav(outp: &str, out: &[i16]) {
+        let mut f = Vec::new();
+        let data = (out.len() * 2) as u32;
+        f.extend_from_slice(b"RIFF");
+        f.extend_from_slice(&(36 + data).to_le_bytes());
+        f.extend_from_slice(b"WAVEfmt ");
+        f.extend_from_slice(&16u32.to_le_bytes());
+        f.extend_from_slice(&1u16.to_le_bytes());
+        f.extend_from_slice(&2u16.to_le_bytes());
+        f.extend_from_slice(&48000u32.to_le_bytes());
+        f.extend_from_slice(&(48000u32 * 4).to_le_bytes());
+        f.extend_from_slice(&4u16.to_le_bytes());
+        f.extend_from_slice(&16u16.to_le_bytes());
+        f.extend_from_slice(b"data");
+        f.extend_from_slice(&data.to_le_bytes());
+        for s in out {
+            f.extend_from_slice(&s.to_le_bytes());
+        }
         std::fs::write(outp, f).unwrap();
     }
 

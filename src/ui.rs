@@ -402,6 +402,10 @@ impl SettingsPanel {
             a.limiter = d.limiter;
             a.eq_low_db = d.eq_low_db;
             a.eq_high_db = d.eq_high_db;
+            a.dynamics = d.dynamics;
+            a.stereo_width = d.stereo_width;
+            a.interpolation = d.interpolation.clone();
+            a.retrigger_fade_ms = d.retrigger_fade_ms;
             a.reverb = d.reverb;
         }
         slider(ui, "Volume", &mut a.volume, 0.0..=1.5);
@@ -409,6 +413,23 @@ impl SettingsPanel {
         ui.checkbox(&mut a.limiter, "Limiter (prevents distortion when boosted)");
         slider(ui, "Bass (dB)", &mut a.eq_low_db, -12.0..=12.0);
         slider(ui, "Treble (dB)", &mut a.eq_high_db, -12.0..=12.0);
+        slider(ui, "Stereo width", &mut a.stereo_width, 0.0..=1.5)
+            .on_hover_text("Spread of the piano itself. 1 = as recorded (very wide), 0 = mono");
+
+        section(ui, "Touch");
+        slider(ui, "Dynamics", &mut a.dynamics, 0.5..=2.0).on_hover_text(
+            "How much quieter soft notes are than hard ones.\n1.0 matches SeeMusic: soft playing stays full and warm.\n2.0 is the SoundFont standard: you must play hard to be heard, which picks the brighter, harsher samples.",
+        );
+        slider(ui, "Re-strike fade (ms)", &mut a.retrigger_fade_ms, 0.0..=300.0)
+            .on_hover_text("When a key is played again while it still rings, the old note fades out over this time instead of piling up");
+        ui.horizontal(|ui| {
+            ui.label("Sample interpolation");
+            for (v, l) in [("cubic", "Cubic (clean)"), ("linear", "Linear")] {
+                if ui.selectable_label(a.interpolation.eq_ignore_ascii_case(v), l).clicked() {
+                    a.interpolation = v.into();
+                }
+            }
+        });
 
         section(ui, "Reverb");
         let r = &mut a.reverb;

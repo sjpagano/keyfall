@@ -9,4 +9,4 @@ https://creativecommons.org/licenses/by/3.0/
 The soundfont is not bundled with this program; it is loaded from your own installation.
 
 ## Libraries
-wgpu, winit, midir, midly, cpal, rustysynth, serde, toml, bytemuck, pollster (MIT / Apache-2.0).
+wgpu, winit, midir, midly, cpal, rustysynth (vendored and modified, MIT, see vendor/rustysynth/LICENSE), serde, toml, bytemuck, pollster (MIT / Apache-2.0).

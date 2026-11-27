@@ -69,6 +69,16 @@ pub struct AudioCfg {
     /// Output device name substring. Empty = system default.
     pub device: String,
     pub max_polyphony: usize,
+    /// Sample interpolation: "cubic" (cleaner, keeps the top end) or "linear" (older, duller).
+    pub interpolation: String,
+    /// When a key is struck again while it still rings (under the pedal), the old strike fades out
+    /// over this many ms, like a real hammer re-striking the string. 0 = let them pile up.
+    pub retrigger_fade_ms: f32,
+    /// How much louder hard notes are than soft ones. 2.0 = SoundFont standard (soft notes very
+    /// quiet), 1.0 = gentler, so soft playing is fuller and you don't have to hit hard to be heard.
+    pub dynamics: f32,
+    /// Stereo spread of the piano itself (before reverb). 1.0 = as recorded, 0 = mono.
+    pub stereo_width: f32,
     pub reverb: ReverbCfg,
 }
 impl Default for AudioCfg {
@@ -79,7 +89,7 @@ impl Default for AudioCfg {
             play_live_input: true,
             play_files: true,
             volume: 0.9,
-            gain_db: 9.0,
+            gain_db: 7.0,
             eq_low_db: 0.0,
             eq_high_db: -4.5,
             limiter: true,
@@ -87,6 +97,10 @@ impl Default for AudioCfg {
             buffer_frames: 128,
             device: String::new(),
             max_polyphony: 128,
+            interpolation: "cubic".into(),
+            retrigger_fade_ms: 60.0,
+            dynamics: 1.0,
+            stereo_width: 0.8,
             reverb: ReverbCfg::default(),
         }
     }
@@ -667,7 +681,7 @@ impl Default for RecordingCfg {
 // ---------------------------------------------------------------------------------------------
 // Loading, presets, hot reload
 
-pub const CONFIG_VERSION: u32 = 5;
+pub const CONFIG_VERSION: u32 = 6;
 /// Sections a preset never touches.
 const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "playback", "recording"];
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
@@ -830,6 +844,14 @@ impl SettingsManager {
             s.audio.eq_low_db = d.eq_low_db;
             s.audio.eq_high_db = d.eq_high_db;
             s.audio.gain_db = d.gain_db;
+        }
+        if s.version < 6 {
+            // v6: gentler velocity curve (matches SeeMusic: soft notes use the warmer samples),
+            // narrower stereo, and a lower boost so overall loudness stays about the same.
+            let d = AudioCfg::default();
+            s.audio.gain_db = d.gain_db;
+            s.audio.dynamics = d.dynamics;
+            s.audio.stereo_width = d.stereo_width;
         }
         s.version = CONFIG_VERSION;
         Ok(s)

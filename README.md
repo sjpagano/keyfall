@@ -96,10 +96,17 @@ By default it loads SeeMusic's grand piano:
 If your digital piano makes its own sound, press **A** or set `play_live_input = false`.
 
 Audio uses WASAPI with a 128-frame buffer (~2.7 ms at 48 kHz). If you hear crackles, raise the
-buffer in Settings > Devices. Output goes through a +9 dB boost and a peak limiter. The sound defaults (reverb level and length,
-treble) were fitted against a recording of SeeMusic playing all 88 keys with the same soundfont:
+buffer in Settings > Devices. Output goes through a +7 dB boost and a smooth peak limiter. The sound defaults (reverb level and length,
+treble, dynamics curve, stereo width) were fitted against a recording of SeeMusic playing all 88 keys with the same soundfont:
 our engine re-played the same notes offline and the settings were swept until note decay, release
 tails and the spectrum matched. Settings > Sound > "Reset sound to SeeMusic match" restores them.
+
+The synth is rustysynth, vendored in `vendor/rustysynth` with piano-specific changes:
+4-point cubic sample interpolation (cleaner pitch-shifted samples than linear), a short fade on the
+old voice when a ringing key is struck again under the pedal (so repeated notes don't pile up and
+get muddy), and an adjustable velocity curve. **Dynamics** (Sound > Touch) sets how much quieter soft
+notes are: 1.0 matches SeeMusic, so soft and medium playing stays full and uses the warmer samples;
+2.0 is the SoundFont standard, which needs harder playing and lands on the brighter, harsher layers.
 
 ## Why it's fast
 
