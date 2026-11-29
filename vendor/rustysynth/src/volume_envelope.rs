@@ -26,6 +26,8 @@ pub(crate) struct VolumeEnvelope {
     value: f32,
 
     priority: f32,
+    /// (piano-viz) release time multiplier
+    release_scale: f32,
 }
 
 impl VolumeEnvelope {
@@ -45,6 +47,7 @@ impl VolumeEnvelope {
             stage: EnvelopeStage::Delay,
             value: 0_f32,
             priority: 0_f32,
+            release_scale: settings.release_scale.max(0.05),
         }
     }
 
@@ -59,7 +62,7 @@ impl VolumeEnvelope {
     ) {
         self.attack_slope = 1_f64 / attack as f64;
         self.decay_slope = -9.226_f64 / decay as f64;
-        self.release_slope = -9.226_f64 / release as f64;
+        self.release_slope = -9.226_f64 / (release * self.release_scale) as f64;
 
         self.attack_start_time = delay as f64;
         self.hold_start_time = self.attack_start_time + attack as f64;

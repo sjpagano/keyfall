@@ -1,8 +1,9 @@
-# Black-MIDI look: thin flat rainbow notes racing down a pure black screen, no glow, built for very dense songs.
+# Black-MIDI look: thin flat notes in a smooth blue-to-orange spectrum on pure black, built for very dense songs.
 [colors]
-scheme = "chromatic"
+scheme = "palette"
 saturation = 1.0
 velocity_brightness = 0.0
+palette = ["#3f6bff", "#8a4dff", "#ff4fb0", "#ff9a4f"]
 [notes]
 speed = 420.0
 style = "solid"

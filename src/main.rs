@@ -509,7 +509,7 @@ impl App {
                         self.scene.release_all(self.now(), false);
                     }
                     "c" => {
-                        const SCHEMES: [&str; 7] = ["hands", "single", "velocity", "rainbow", "chromatic", "fifths", "channel"];
+                        const SCHEMES: [&str; 8] = ["hands", "single", "velocity", "palette", "rainbow", "chromatic", "fifths", "channel"];
                         let i = SCHEMES.iter().position(|x| *x == self.s.colors.scheme).unwrap_or(0);
                         self.s.colors.scheme = SCHEMES[(i + 1) % SCHEMES.len()].into();
                         self.flash(format!("colors: {}", self.s.colors.scheme));

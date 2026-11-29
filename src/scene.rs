@@ -47,6 +47,21 @@ fn scale3(a: [f32; 3], k: f32) -> [f32; 3] {
     [a[0] * k, a[1] * k, a[2] * k]
 }
 
+/// Smoothly blends the palette stops; t in 0..1.
+pub fn palette_color(stops: &[String], t: f32) -> [f32; 3] {
+    match stops.len() {
+        0 => [1.0, 1.0, 1.0],
+        1 => hex(&stops[0]),
+        n => {
+            let x = t.clamp(0.0, 1.0) * (n - 1) as f32;
+            let i = (x.floor() as usize).min(n - 2);
+            let f = x - i as f32;
+            let f = f * f * (3.0 - 2.0 * f);
+            lerp3(hex(&stops[i]), hex(&stops[i + 1]), f)
+        }
+    }
+}
+
 pub fn note_color(s: &Settings, pitch: u8, vel: u8, ch: u8) -> [f32; 3] {
     let c = &s.colors;
     let base = match c.scheme.to_lowercase().as_str() {
@@ -55,6 +70,10 @@ pub fn note_color(s: &Settings, pitch: u8, vel: u8, ch: u8) -> [f32; 3] {
         "rainbow" => {
             let (a, b) = (s.layout.first_key as f32, s.layout.last_key.max(s.layout.first_key + 1) as f32);
             hsv(c.hue_offset + (pitch as f32 - a) / (b - a) * 0.85, c.saturation, 1.0)
+        }
+        "palette" => {
+            let (a, b) = (s.layout.first_key as f32, s.layout.last_key.max(s.layout.first_key + 1) as f32);
+            palette_color(&c.palette, (pitch as f32 - a) / (b - a))
         }
         "chromatic" => hsv(c.hue_offset + (pitch % 12) as f32 / 12.0, c.saturation, 1.0),
         "fifths" => hsv(c.hue_offset + ((pitch % 12) as u32 * 7 % 12) as f32 / 12.0, c.saturation, 1.0),
@@ -709,6 +728,7 @@ impl Scene {
                     "fire" => fire_color(lf),
                     "white" => [1.0, 0.97, 0.92],
                     "rainbow" => hsv(q.seed, 0.8, 1.0),
+                    "palette" => palette_color(&s.colors.palette, q.seed),
                     _ => q.col,
                 };
                 let col = lerp3(base, [1.0, 1.0, 1.0], pc.white_core * lf * lf);

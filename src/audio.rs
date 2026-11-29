@@ -91,6 +91,7 @@ impl AudioEngine {
                     || p.interpolation != cfg.interpolation
                     || p.retrigger_fade_ms != cfg.retrigger_fade_ms
                     || p.dynamics != cfg.dynamics
+                    || p.release_scale != cfg.release_scale
             })
             .unwrap_or(false);
         self.cfg = Some(cfg.clone());
@@ -693,6 +694,7 @@ pub fn synth_settings(sample_rate: u32, cfg: &AudioCfg) -> SynthesizerSettings {
     s.cubic_interpolation = !cfg.interpolation.eq_ignore_ascii_case("linear");
     s.retrigger_fade_ms = cfg.retrigger_fade_ms.clamp(0.0, 1000.0);
     s.velocity_db = cfg.dynamics.clamp(0.25, 3.0);
+    s.release_scale = cfg.release_scale.clamp(0.1, 8.0);
     s
 }
 

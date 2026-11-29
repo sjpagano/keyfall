@@ -1,7 +1,8 @@
-# LED-strip piano rig: thin bright light bars, a glowing LED strip above the keys and light washing over the keyboard.
+# LED-strip piano rig: thin bright light bars in amber, coral and rose, light beams and a glowing strip above the keys.
 [colors]
-scheme = "chromatic"
+scheme = "palette"
 saturation = 0.9
+palette = ["#ffc04a", "#ff8a4f", "#ff5f7a"]
 [notes]
 emissive = 2.0
 glow_size = 14.0

@@ -1,8 +1,9 @@
-# Daytime: a bright pastel sky, glossy candy notes and a little confetti on each hit.
+# Daytime: a bright pastel sky, glossy candy notes in blue, lilac and pink, and matching confetti.
 [colors]
-scheme = "rainbow"
+scheme = "palette"
 saturation = 0.6
 velocity_brightness = 0.0
+palette = ["#8fc8ff", "#c4a8ff", "#ff9fc8"]
 [notes]
 style = "solid"
 emissive = 0.95
@@ -17,7 +18,7 @@ gradient = 0.25
 contact_flash = 0.3
 [particles]
 style = "confetti"
-color_mode = "rainbow"
+color_mode = "palette"
 burst = 18
 emit_rate = 5.0
 speed = 460.0

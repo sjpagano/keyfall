@@ -1,7 +1,8 @@
-# Rainbow notes in a purple-pink galaxy full of stars, with glowing motes drifting up from the keys.
+# Notes from blue through violet to pink and peach, in a purple galaxy full of stars, with motes drifting up.
 [colors]
-scheme = "rainbow"
+scheme = "palette"
 saturation = 0.8
+palette = ["#5a6bff", "#a35cff", "#ff5fbf", "#ffa98a"]
 [notes]
 glow_size = 12.0
 glow_strength = 0.45

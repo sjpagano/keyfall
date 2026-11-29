@@ -21,6 +21,8 @@ pub struct SynthesizerSettings {
     pub retrigger_fade_ms: f32,
     /// (piano-viz) velocity-to-loudness law: gain dB = velocity_db * 20*log10(v/127). 2.0 = SF2 standard (40 log).
     pub velocity_db: f32,
+    /// (piano-viz) multiplies every note's release time (how long it rings after the key is let go).
+    pub release_scale: f32,
 }
 
 impl SynthesizerSettings {
@@ -42,6 +44,7 @@ impl SynthesizerSettings {
             cubic_interpolation: false,
             retrigger_fade_ms: 0.0,
             velocity_db: 2.0,
+            release_scale: 1.0,
         }
     }
 

@@ -406,6 +406,7 @@ impl SettingsPanel {
             a.stereo_width = d.stereo_width;
             a.interpolation = d.interpolation.clone();
             a.retrigger_fade_ms = d.retrigger_fade_ms;
+            a.release_scale = d.release_scale;
             a.reverb = d.reverb;
         }
         slider(ui, "Volume", &mut a.volume, 0.0..=1.5);
@@ -420,6 +421,8 @@ impl SettingsPanel {
         slider(ui, "Dynamics", &mut a.dynamics, 0.5..=2.0).on_hover_text(
             "How much quieter soft notes are than hard ones.\n1.0 matches SeeMusic: soft playing stays full and warm.\n2.0 is the SoundFont standard: you must play hard to be heard, which picks the brighter, harsher samples.",
         );
+        slider(ui, "Release length", &mut a.release_scale, 0.25..=4.0)
+            .on_hover_text("How long notes ring after you let go of a key. 2.0 matches SeeMusic, 1.0 is the SoundFont as written");
         slider(ui, "Re-strike fade (ms)", &mut a.retrigger_fade_ms, 0.0..=300.0)
             .on_hover_text("When a key is played again while it still rings, the old note fades out over this time instead of piling up");
         ui.horizontal(|ui| {
@@ -661,6 +664,7 @@ fn tab_colors(ui: &mut Ui, s: &mut Settings) {
         ("hands", "Left / right hand"),
         ("single", "Single color"),
         ("velocity", "By velocity"),
+        ("palette", "Palette across keyboard"),
         ("rainbow", "Rainbow across keyboard"),
         ("chromatic", "By note name"),
         ("fifths", "Circle of fifths"),
@@ -673,6 +677,20 @@ fn tab_colors(ui: &mut Ui, s: &mut Settings) {
         "velocity" => {
             color(ui, "Soft notes", &mut c.velocity_low);
             color(ui, "Loud notes", &mut c.velocity_high);
+        }
+        "palette" => {
+            ui.weak("Colors blend from the lowest key (first) to the highest (last)");
+            for (i, col) in c.palette.iter_mut().enumerate() {
+                color(ui, &format!("Color {}", i + 1), col);
+            }
+            ui.horizontal(|ui| {
+                if c.palette.len() < 8 && ui.small_button("+ color").clicked() {
+                    c.palette.push(c.palette.last().cloned().unwrap_or_else(|| "#ffffff".into()));
+                }
+                if c.palette.len() > 1 && ui.small_button("- color").clicked() {
+                    c.palette.pop();
+                }
+            });
         }
         "rainbow" | "chromatic" | "fifths" => {
             slider(ui, "Saturation", &mut c.saturation, 0.0..=1.0);
@@ -833,7 +851,7 @@ fn tab_effects(ui: &mut Ui, s: &mut Settings) {
             "pcolor",
             "Color",
             &mut p.color_mode,
-            &[("note", "Note color"), ("fire", "Fire (white, orange, red)"), ("white", "White"), ("rainbow", "Random rainbow")],
+            &[("note", "Note color"), ("fire", "Fire (white, orange, red)"), ("white", "White"), ("rainbow", "Random rainbow"), ("palette", "Random from palette")],
         );
         if p.style == "sparks" {
             slider(ui, "Streak length", &mut p.stretch, 0.0..=0.2);

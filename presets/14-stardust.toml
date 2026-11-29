@@ -1,7 +1,8 @@
-# Soft pastel rainbow pills filled with twinkling stardust, on a plum night sky.
+# Soft pastel blue, lilac and pink pills filled with twinkling stardust, on a plum night sky.
 [colors]
-scheme = "rainbow"
+scheme = "palette"
 saturation = 0.55
+palette = ["#a8d8ff", "#c9b3ff", "#ffb3d9"]
 [notes]
 texture = "stardust"
 texture_amount = 0.6

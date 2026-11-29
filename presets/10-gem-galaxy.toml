@@ -1,7 +1,8 @@
-# Rainbow gem notes that flash a star glint when they land, over a blue nebula.
+# Sapphire and amethyst gem notes that flash a star glint when they land, over a blue nebula.
 [colors]
-scheme = "rainbow"
+scheme = "palette"
 saturation = 0.8
+palette = ["#3fd0ff", "#5a7cff", "#a15cff"]
 [notes]
 style = "gem"
 style_amount = 1.0

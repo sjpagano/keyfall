@@ -1,8 +1,8 @@
-# Cyber: hollow pink and acid-green notes with pixel bursts; the picture flickers on loud hits.
+# Cyber: hollow pink and violet notes with pixel bursts; the picture flickers on loud hits.
 [colors]
 scheme = "hands"
-left_hand = "#ff2a6a"
-right_hand = "#7aff2a"
+left_hand = "#ff2a8a"
+right_hand = "#9a4dff"
 [notes]
 style = "hollow"
 outline = 2.0
@@ -28,7 +28,7 @@ brightness = 2.0
 [keys]
 led_strip = true
 led_intensity = 1.2
-edge_line_color = "#7aff2a"
+edge_line_color = "#b42aff"
 white_color = "#f6f3ec"
 black_color = "#101012"
 light_intensity = 0.85

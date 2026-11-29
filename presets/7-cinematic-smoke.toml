@@ -1,8 +1,8 @@
-# Movie-poster look: amber and teal notes with thick colored smoke rolling up from the keys.
+# Movie-poster look: warm amber and coral notes with thick colored smoke rolling up from the keys.
 [colors]
 scheme = "hands"
-left_hand = "#ff9a3c"
-right_hand = "#2fd0d8"
+left_hand = "#ffa86a"
+right_hand = "#ff6f8a"
 [notes]
 emissive = 1.6
 glow_size = 12.0

@@ -1,7 +1,8 @@
-# Warm white notes that set off rainbow spark fireworks on every hit, under a few stars.
+# Warm white notes that set off gold, peach and rose spark fireworks on every hit, under a few stars.
 [colors]
 scheme = "single"
 single = "#ffe2b0"
+palette = ["#ffd27a", "#ff9a6a", "#ff6f9a"]
 [notes]
 emissive = 1.6
 glow_strength = 0.45
@@ -18,7 +19,7 @@ lifetime = 1.2
 size = 2.0
 brightness = 2.2
 white_core = 0.6
-color_mode = "rainbow"
+color_mode = "palette"
 [keys]
 hit_flare = 0.4
 [bloom]

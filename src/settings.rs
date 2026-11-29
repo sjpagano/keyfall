@@ -79,6 +79,8 @@ pub struct AudioCfg {
     pub dynamics: f32,
     /// Stereo spread of the piano itself (before reverb). 1.0 = as recorded, 0 = mono.
     pub stereo_width: f32,
+    /// Multiplies how long notes ring after you let go of a key. 1.0 = as the SoundFont says.
+    pub release_scale: f32,
     pub reverb: ReverbCfg,
 }
 impl Default for AudioCfg {
@@ -89,9 +91,9 @@ impl Default for AudioCfg {
             play_live_input: true,
             play_files: true,
             volume: 0.9,
-            gain_db: 7.0,
+            gain_db: 3.2,
             eq_low_db: 0.0,
-            eq_high_db: -4.5,
+            eq_high_db: -1.0,
             limiter: true,
             recent_soundfonts: Vec::new(),
             buffer_frames: 128,
@@ -100,7 +102,8 @@ impl Default for AudioCfg {
             interpolation: "cubic".into(),
             retrigger_fade_ms: 60.0,
             dynamics: 1.0,
-            stereo_width: 0.8,
+            stereo_width: 0.9,
+            release_scale: 2.0,
             reverb: ReverbCfg::default(),
         }
     }
@@ -130,7 +133,7 @@ impl Default for ReverbCfg {
         Self {
             enabled: true,
             decay: 2.2,
-            wet: 0.18,
+            wet: 0.3,
             dry: 1.0,
             damping: 0.5,
             width: 1.0,
@@ -287,8 +290,11 @@ impl Default for NotesCfg {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ColorsCfg {
-    /// "hands", "single", "velocity", "rainbow", "chromatic", "fifths", "channel".
+    /// "hands", "single", "velocity", "palette", "rainbow", "chromatic", "fifths", "channel".
     pub scheme: String,
+    /// Color stops blended smoothly from the lowest key to the highest (scheme = "palette").
+    /// Also used by particles with color_mode = "palette".
+    pub palette: Vec<String>,
     pub single: String,
     pub left_hand: String,
     pub right_hand: String,
@@ -309,6 +315,7 @@ impl Default for ColorsCfg {
     fn default() -> Self {
         Self {
             scheme: "hands".into(),
+            palette: vec!["#3f7cff".into(), "#9a5cff".into(), "#ff5fa8".into()],
             single: "#4fc3f7".into(),
             left_hand: "#ff4f8b".into(),
             right_hand: "#3fb8ff".into(),
@@ -431,7 +438,8 @@ pub struct ParticlesCfg {
     /// "stars" (four-point glints), "bubbles" (rising rings), "confetti" (tumbling paper),
     /// "ink" (dark drops, for light backgrounds), "pixels" (square glowing chips).
     pub style: String,
-    /// "note" (note color), "fire" (white to orange to red), "white", "rainbow" (random hues).
+    /// "note" (note color), "fire" (white to orange to red), "white", "rainbow" (random hues),
+    /// "palette" (random colors from colors.palette).
     pub color_mode: String,
     /// Streak length per unit of speed (sparks style).
     pub stretch: f32,
@@ -681,7 +689,7 @@ impl Default for RecordingCfg {
 // ---------------------------------------------------------------------------------------------
 // Loading, presets, hot reload
 
-pub const CONFIG_VERSION: u32 = 6;
+pub const CONFIG_VERSION: u32 = 7;
 /// Sections a preset never touches.
 const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "playback", "recording"];
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
@@ -880,6 +888,17 @@ impl SettingsManager {
             s.audio.gain_db = d.gain_db;
             s.audio.dynamics = d.dynamics;
             s.audio.stereo_width = d.stereo_width;
+        }
+        if s.version < 7 {
+            // v7: re-fitted note for note against SeeMusic playing the same MIDI file
+            // (level, treble, stereo width, release length, reverb amount).
+            let d = AudioCfg::default();
+            s.audio.gain_db = d.gain_db;
+            s.audio.eq_high_db = d.eq_high_db;
+            s.audio.eq_low_db = d.eq_low_db;
+            s.audio.stereo_width = d.stereo_width;
+            s.audio.release_scale = d.release_scale;
+            s.audio.reverb = d.reverb;
         }
         s.version = CONFIG_VERSION;
         Ok(s)

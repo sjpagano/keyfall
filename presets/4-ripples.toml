@@ -1,7 +1,8 @@
-# Pitch-colored notes on deep teal. Each key sends out a thin ring of light across the water-like dark.
+# Teal-to-violet notes on deep teal. Each key sends out a thin ring of light.
 [colors]
-scheme = "chromatic"
+scheme = "palette"
 saturation = 0.75
+palette = ["#2fd6c8", "#3f9cff", "#8a6bff"]
 [notes]
 glow_size = 10.0
 glow_strength = 0.4

@@ -1,7 +1,8 @@
-# Arcade: chunky retro pixels, square notes in bold primary colors with bright outlines, pixel bits and a starfield.
+# Arcade: chunky retro pixels, square sunset-colored notes with bright outlines, pixel bits and a starfield.
 [colors]
-scheme = "chromatic"
+scheme = "palette"
 saturation = 0.95
+palette = ["#ff3d7f", "#ff7a3d", "#ffc83d"]
 [notes]
 style = "solid"
 corner_radius = 0.0

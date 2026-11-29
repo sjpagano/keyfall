@@ -1,7 +1,8 @@
-# Cinematic particle storm: glowing rainbow notes that explode into rising, swirling particles and colored smoke.
+# Cinematic particle storm: glowing blue-to-magenta notes that burst into rising, swirling particles and smoke.
 [colors]
-scheme = "rainbow"
+scheme = "palette"
 saturation = 0.85
+palette = ["#3fa8ff", "#7a5cff", "#e05cff"]
 [notes]
 emissive = 1.7
 glow_size = 14.0
