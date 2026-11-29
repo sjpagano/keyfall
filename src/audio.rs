@@ -15,11 +15,17 @@ pub enum AudioCmd {
     Midi([u8; 3]),
     Synth(Box<Synthesizer>),
     Params(Box<AudioCfg>),
+    /// Metronome tick: (accented downbeat, volume 0..1)
+    Click(bool, f32),
 }
 
 #[derive(Clone)]
 pub struct AudioTx(Sender<AudioCmd>);
 impl AudioTx {
+    #[inline]
+    pub fn click(&self, accent: bool, vol: f32) {
+        let _ = self.0.send(AudioCmd::Click(accent, vol));
+    }
     #[inline]
     pub fn midi(&self, b: [u8; 3]) {
         let _ = self.0.send(AudioCmd::Midi(b));
@@ -252,6 +258,8 @@ fn db(x: f32) -> f32 {
 
 struct Dsp {
     sr: f32,
+    /// metronome click being played: (samples since start, frequency, amplitude)
+    click: Option<(u32, f32, f32)>,
     synth: Option<Box<Synthesizer>>,
     reverb: Reverb,
     cfg: AudioCfg,
@@ -270,6 +278,7 @@ impl Dsp {
     fn new(sr: f32) -> Self {
         let mut d = Self {
             sr,
+            click: None,
             synth: None,
             reverb: Reverb::new(sr),
             cfg: AudioCfg::default(),
@@ -333,6 +342,7 @@ impl Dsp {
                     }
                     AudioCmd::Synth(s) => self.synth = Some(s),
                     AudioCmd::Params(c) => self.set(*c),
+                    AudioCmd::Click(acc, v) => self.click = Some((0, if acc { 1760.0 } else { 1320.0 }, v.clamp(0.0, 1.0) * if acc { 0.5 } else { 0.35 })),
                 }
             }
         }
@@ -403,6 +413,18 @@ impl Dsp {
                     self.lim_gain = target + (self.lim_gain - target) * coef;
                     a = soft_clip(a * self.lim_gain);
                     b = soft_clip(b * self.lim_gain);
+                }
+                if let Some((k, f, amp)) = self.click.as_mut() {
+                    // a short woodblock-like tick: sine with a fast decay, added after the limiter
+                    let t = *k as f32 / self.sr;
+                    let env = (-t * 90.0).exp() * (t * 4000.0).min(1.0);
+                    let x = (t * *f * std::f32::consts::TAU).sin() * env * *amp;
+                    a += x;
+                    b += x;
+                    *k += 1;
+                    if t > 0.08 {
+                        self.click = None;
+                    }
                 }
                 let frame = &mut chunk[i * channels..(i + 1) * channels];
                 frame[0] = a.clamp(-1.0, 1.0);

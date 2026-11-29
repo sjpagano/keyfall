@@ -245,6 +245,8 @@ pub struct Scene {
     dt: f32,
     /// short punch on each loud hit, drives the glitch effect
     hit_pulse: f32,
+    /// last metronome click (time, downbeat), for the beat light
+    pub beat: Option<(f64, bool)>,
 }
 
 impl Scene {
@@ -266,6 +268,7 @@ impl Scene {
             sky_time: 0.0,
             dt: 1.0 / 60.0,
             hit_pulse: 0.0,
+            beat: None,
         }
     }
 
@@ -1159,6 +1162,28 @@ impl Scene {
             }
         }
 
+        // metronome beat light (top left)
+        if let Some((t0, down)) = self.beat {
+            let age = (now - t0) as f32;
+            if s.metronome.visual && age < 0.3 && age >= 0.0 {
+                if out.overlay_from.is_none() {
+                    out.begin_overlay(Blend::Add);
+                } else {
+                    out.begin(Blend::Add);
+                }
+                let u = (lay.h / 800.0).clamp(0.6, 2.5);
+                let k = (1.0 - age / 0.3).powi(2) * if down { 1.4 } else { 0.8 };
+                let c = if down { [1.0, 0.75, 0.35] } else { [0.5, 0.75, 1.0] };
+                let r = 16.0 * u;
+                let top = if lay.bottom { 0.0 } else { lay.kb_h };
+                out.push(Quad {
+                    rect: [28.0 * u - r, top + 28.0 * u - r, r * 2.0, r * 2.0],
+                    color: [c[0] * k, c[1] * k, c[2] * k, 1.0],
+                    params: [0.0, 0.0, K_SOFT, 0.0],
+                    ..Default::default()
+                });
+            }
+        }
         if let (Some(l), Some(pl)) = (learn, player) {
             self.draw_learn(now, s, lay, l, pl, out);
         }

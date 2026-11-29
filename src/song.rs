@@ -27,6 +27,9 @@ pub struct Song {
     pub events: Vec<SongEvent>,
     pub notes: Vec<SongNote>, // sorted by start
     pub duration: f64,
+    /// Beat times from the file's tempo map and time signature: (seconds, is the first beat
+    /// of a bar). Empty when the file has no musical timing (e.g. a clip of live playing).
+    pub beats: Vec<(f64, bool)>,
 }
 
 impl Song {
@@ -50,6 +53,9 @@ impl Song {
         let mut t = 0.0;
         let mut last_tick = 0u64;
         let mut events = Vec::new();
+        // tempo map (tick, seconds at that tick, seconds per tick) and time signatures (tick, num, den)
+        let mut tempo: Vec<(u64, f64, f64)> = vec![(0, 0.0, sec_per_tick)];
+        let mut sigs: Vec<(u64, u32, u32)> = vec![(0, 4, 4)];
         for (tick, _, kind, track) in all {
             t += (tick - last_tick) as f64 * sec_per_tick;
             last_tick = tick;
@@ -57,7 +63,12 @@ impl Song {
                 TrackEventKind::Meta(MetaMessage::Tempo(us)) if us.as_int() > 0 => {
                     if let Some(ppq) = metrical_ppq {
                         sec_per_tick = us.as_int() as f64 / 1e6 / ppq;
+                        tempo.push((tick, t, sec_per_tick));
                     }
+                }
+                TrackEventKind::Meta(MetaMessage::TimeSignature(num, den_pow, _, _)) if num > 0 => {
+                    sigs.retain(|x| x.0 != tick);
+                    sigs.push((tick, num as u32, 1u32 << den_pow.min(5)));
                 }
                 TrackEventKind::Midi { channel, message } => {
                     let mut buf = Vec::with_capacity(3);
@@ -73,7 +84,11 @@ impl Song {
             }
         }
         let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        Ok(Song::from_events(name, events, t))
+        let mut song = Song::from_events(name, events, t);
+        if let Some(ppq) = metrical_ppq {
+            song.beats = beat_grid(ppq as u64, &tempo, &sigs, last_tick);
+        }
+        Ok(song)
     }
 
     /// Build a song from time-sorted events (e.g. a clip of live playing).
@@ -103,8 +118,32 @@ impl Song {
             }
         }
         notes.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap());
-        Song { name, events, notes, duration: t }
+        Song { name, events, notes, duration: t, beats: Vec::new() }
     }
+}
+
+fn beat_grid(ppq: u64, tempo: &[(u64, f64, f64)], sigs: &[(u64, u32, u32)], end_tick: u64) -> Vec<(f64, bool)> {
+    let secs = |tick: u64| -> f64 {
+        let i = tempo.partition_point(|x| x.0 <= tick).max(1) - 1;
+        let (t0, s0, spt) = tempo[i];
+        s0 + (tick - t0) as f64 * spt
+    };
+    let mut out = Vec::new();
+    let mut tick = 0u64;
+    let mut in_bar = 0u32;
+    let mut si = 0usize;
+    let end = end_tick + ppq * 8;
+    while tick <= end && out.len() < 200_000 {
+        while si + 1 < sigs.len() && sigs[si + 1].0 <= tick {
+            si += 1;
+            in_bar = 0;
+        }
+        let (_, num, den) = sigs[si];
+        out.push((secs(tick), in_bar == 0));
+        in_bar = (in_bar + 1) % num.max(1);
+        tick += (ppq * 4 / den.max(1) as u64).max(1);
+    }
+    out
 }
 
 pub struct Player {
@@ -205,5 +244,22 @@ pub fn save_midi(path: &Path, events: &[(f64, [u8; 3], u8)]) -> Result<(), Strin
         let smf = Smf { header: Header::new(Format::SingleTrack, Timing::Metrical(480.into())), tracks: vec![track] };
         smf.save(path).map_err(|e| e.to_string())?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn beat_grid_from_file() {
+        let p = std::env::temp_dir().join(format!("pv-beats-{}.mid", std::process::id()));
+        save_midi(&p, &[(0.0, [0x90, 60, 90], 3), (3.0, [0x80, 60, 0], 3)]).unwrap();
+        let s = Song::load(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        // 120 BPM in 4/4: a beat every 0.5 s, a bar every 2 s
+        assert!((s.beats[1].0 - 0.5).abs() < 1e-6);
+        assert!(s.beats[0].1 && !s.beats[1].1 && s.beats[4].1);
+        assert!(s.beats.last().unwrap().0 >= 3.0);
     }
 }

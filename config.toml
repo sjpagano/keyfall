@@ -184,6 +184,14 @@ enabled = true
 keep_minutes = 10.0
 folder = "clips"
 
+[metronome]
+enabled = false
+count_in = true
+volume = 0.6
+bpm = 100.0
+beats_per_bar = 4
+visual = true
+
 [particles]
 enabled = true
 burst = 26

@@ -410,7 +410,7 @@ mod tests {
         let n = |pitch, track, start: f64| SongNote { pitch, vel: 80, ch: 0, track, start, end: start + 0.4 };
         let mut notes = vec![n(60, 1, 1.0), n(62, 1, 1.5), n(64, 1, 2.0), n(48, 2, 1.0), n(52, 2, 1.0)];
         notes.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap());
-        Song { name: "t".into(), events: Vec::new(), notes, duration: 3.0 }
+        Song { name: "t".into(), events: Vec::new(), notes, duration: 3.0, beats: Vec::new() }
     }
 
     fn cfg(mode: &str, hands: &str) -> LearnCfg {

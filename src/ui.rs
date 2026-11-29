@@ -821,6 +821,7 @@ impl SettingsPanel {
             }
         });
         ui.add(egui::Slider::new(&mut s.playback.speed, 0.1..=2.0).text("Speed").fixed_decimals(2));
+        metronome_section(ui, s);
         let l = &mut s.learn;
         section(ui, "Practice a section");
         let pos = info.song.as_ref().map(|x| x.1.max(0.0));
@@ -904,6 +905,7 @@ impl SettingsPanel {
         ui.add(egui::Slider::new(&mut s.playback.lead_in, 0.0..=10.0).text("Lead-in (s)"));
         ui.checkbox(&mut s.playback.loop_playback, "Loop");
         ui.checkbox(&mut s.playback.rising_notes_from_file, "Also show rising notes for file playback");
+        metronome_section(ui, s);
 
         self.export_section(ui, s, info, acts);
 
@@ -1400,4 +1402,18 @@ fn note_name(n: u8) -> String {
 fn mmss(t: f64) -> String {
     let t = t.max(0.0) as u64;
     format!("{}:{:02}", t / 60, t % 60)
+}
+
+fn metronome_section(ui: &mut Ui, s: &mut Settings) {
+    section(ui, "Metronome");
+    let m = &mut s.metronome;
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut m.enabled, "Click on every beat");
+        ui.checkbox(&mut m.count_in, "Count-in bar before the song");
+    });
+    ui.add(egui::Slider::new(&mut m.volume, 0.0..=1.0).text("Click volume"));
+    ui.add(egui::Slider::new(&mut m.bpm, 30.0..=240.0).text("Tempo (BPM) without a song").fixed_decimals(0));
+    ui.add(egui::Slider::new(&mut m.beats_per_bar, 1..=12).text("Beats per bar"));
+    ui.checkbox(&mut m.visual, "Flash a beat light");
+    ui.weak("With a MIDI file, the clicks follow the file's own tempo and time signature (and your speed).");
 }

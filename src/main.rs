@@ -101,6 +101,9 @@ struct App {
     clip_buf: clips::ClipBuffer,
     clip: Option<clips::Clip>,
     clip_msg: String,
+    metro_prev: f64,
+    metro_target: Option<f64>,
+    metro_free: Option<(Instant, i64)>,
 }
 
 /// `--demo`: plays a looping chord pattern as if from a keyboard, to preview effects without one.
@@ -225,6 +228,9 @@ impl App {
             clip_buf: clips::ClipBuffer::default(),
             clip: None,
             clip_msg: String::new(),
+            metro_prev: f64::NEG_INFINITY,
+            metro_target: None,
+            metro_free: None,
         }
     }
 
@@ -402,6 +408,8 @@ impl App {
                 self.flash(format!("playing {}", song.name));
                 self.learn = Some(learn::Learn::new(&song, &self.s.learn));
                 self.last_song = Some(song.clone());
+                self.metro_target = song.notes.first().map(|n| n.start);
+                self.metro_prev = -self.s.playback.lead_in;
                 self.player = Some(Player::new(song, self.s.playback.lead_in));
             }
         }
@@ -445,6 +453,8 @@ impl App {
         if let Some(p) = self.player.as_mut() {
             p.seek(t);
             self.sim_cursor = p.song.notes.partition_point(|n| n.start < p.pos);
+            self.metro_prev = p.pos;
+            self.metro_target = p.song.notes.iter().find(|n| n.start >= p.pos - 1e-6).map(|n| n.start);
             if let Some(l) = self.learn.as_mut() {
                 l.on_seek(&p.song, p.pos);
             }
@@ -494,6 +504,82 @@ impl App {
         } else {
             self.recorder = Some(Recorder::start());
             self.flash("recording...".into());
+        }
+    }
+
+    /// Metronome and count-in clicks. Follows the song's own beat grid while a song plays,
+    /// otherwise the tempo set in the menu.
+    fn metronome(&mut self, now: f64) {
+        let m = self.s.metronome.clone();
+        let vol = m.volume;
+        let mut clicks: Vec<bool> = Vec::new();
+        match self.player.as_ref() {
+            Some(p) if p.playing => {
+                self.metro_free = None;
+                let (prev, pos) = (self.metro_prev, p.pos);
+                self.metro_prev = pos;
+                if pos <= prev || (!m.enabled && !m.count_in) {
+                    return;
+                }
+                let song = &p.song;
+                // the grid: the file's beats (extended back into the lead-in), or the menu tempo
+                let bpb = m.beats_per_bar.clamp(1, 16) as i64;
+                let (grid, bar_len): (Vec<(f64, bool)>, f64) = if song.beats.len() >= 2 {
+                    let len0 = song.beats[1].0 - song.beats[0].0;
+                    let per_bar = song.beats.iter().skip(1).position(|b| b.1).map_or(bpb, |i| i as i64 + 1);
+                    let mut g: Vec<(f64, bool)> = Vec::new();
+                    let lo = song.beats.partition_point(|b| b.0 <= prev);
+                    if prev < song.beats[0].0 {
+                        let mut k = ((song.beats[0].0 - prev) / len0).ceil() as i64;
+                        while k > 0 {
+                            g.push((song.beats[0].0 - k as f64 * len0, k % per_bar == 0));
+                            k -= 1;
+                        }
+                    }
+                    for b in song.beats[lo..].iter().take_while(|b| b.0 <= pos) {
+                        g.push(*b);
+                    }
+                    (g, len0 * per_bar as f64)
+                } else {
+                    let len = 60.0 / m.bpm.clamp(20.0, 400.0);
+                    let anchor = song.notes.first().map_or(0.0, |n| n.start);
+                    let k0 = ((prev - anchor) / len).floor() as i64 + 1;
+                    let k1 = ((pos - anchor) / len).floor() as i64;
+                    ((k0..=k1).map(|k| (anchor + k as f64 * len, k.rem_euclid(bpb) == 0)).collect(), len * bpb as f64)
+                };
+                for (b, down) in grid {
+                    if b <= prev || b > pos {
+                        continue;
+                    }
+                    let count = m.count_in && self.metro_target.is_some_and(|t| b < t - 1e-3 && b >= t - bar_len - 0.02);
+                    if m.enabled || count {
+                        clicks.push(down);
+                    }
+                }
+            }
+            _ if m.enabled => {
+                let t = Instant::now();
+                let (start, last) = *self.metro_free.get_or_insert((t, -1));
+                let n = (t.saturating_duration_since(start).as_secs_f64() * m.bpm.clamp(20.0, 400.0) / 60.0).floor() as i64;
+                if n > last {
+                    self.metro_free = Some((start, n));
+                    clicks.push(n.rem_euclid(m.beats_per_bar.clamp(1, 16) as i64) == 0);
+                }
+            }
+            _ => self.metro_free = None,
+        }
+        // a long frame can cross more than one beat: click once, on the latest
+        if clicks.len() > 1 {
+            clicks.drain(..clicks.len() - 1);
+        }
+        for down in clicks {
+            if std::env::var("PV_LOG_CLICKS").is_ok() {
+                log!("click {} at song {:.3}", if down { "DOWN" } else { "beat" }, self.player.as_ref().map_or(-99.0, |p| p.pos));
+            }
+            if self.s.audio.enabled {
+                self.audio_tx.click(down, vol);
+            }
+            self.scene.beat = Some((now, down));
         }
     }
 
@@ -965,6 +1051,7 @@ impl App {
                 l.update(&p.song, &self.s.learn, p.pos, self.s.playback.speed, now);
             }
         }
+        self.metronome(now);
         if self.learn_sim {
             self.simulate_player(now);
         }

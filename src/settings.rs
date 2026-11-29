@@ -23,6 +23,7 @@ pub struct Settings {
     pub learn: LearnCfg,
     pub export: ExportCfg,
     pub clips: ClipsCfg,
+    pub metronome: MetronomeCfg,
     pub particles: ParticlesCfg,
     pub ripples: RipplesCfg,
     pub smoke: SmokeCfg,
@@ -210,6 +211,27 @@ impl Default for LayoutCfg {
             octave_line_color: "#ffffff".into(),
             octave_line_alpha: 0.05,
         }
+    }
+}
+
+/// Metronome clicks (follow the MIDI file's tempo when a song plays).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct MetronomeCfg {
+    /// Click on every beat.
+    pub enabled: bool,
+    /// One bar of clicks before the song (and before each loop of a practice section).
+    pub count_in: bool,
+    pub volume: f32,
+    /// Tempo when no song is playing (or the file has no tempo).
+    pub bpm: f64,
+    pub beats_per_bar: u32,
+    /// Flash a small beat light on screen.
+    pub visual: bool,
+}
+impl Default for MetronomeCfg {
+    fn default() -> Self {
+        Self { enabled: false, count_in: true, volume: 0.6, bpm: 100.0, beats_per_bar: 4, visual: true }
     }
 }
 
@@ -842,7 +864,7 @@ impl Default for RecordingCfg {
 
 pub const CONFIG_VERSION: u32 = 8;
 /// Sections a preset never touches.
-const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "learn", "export", "clips", "playback", "recording"];
+const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "learn", "export", "clips", "metronome", "playback", "recording"];
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
 pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("1-classic.toml", include_str!("../presets/1-classic.toml")),
