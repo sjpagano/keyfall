@@ -409,6 +409,23 @@ impl SettingsPanel {
             a.release_scale = d.release_scale;
             a.reverb = d.reverb;
         }
+        if ui
+            .button("Tutorial-video sound")
+            .on_hover_text("Same piano, mixed like popular YouTube piano videos: narrower stereo and louder (measured on 7 popular tutorial and cover videos)")
+            .clicked()
+        {
+            let d = crate::settings::AudioCfg::default();
+            a.volume = d.volume;
+            a.gain_db = d.gain_db + 5.5;
+            a.limiter = true;
+            a.eq_low_db = d.eq_low_db;
+            a.eq_high_db = d.eq_high_db;
+            a.dynamics = d.dynamics;
+            a.release_scale = d.release_scale;
+            a.stereo_width = 0.65;
+            a.reverb = d.reverb;
+            a.reverb.width = 0.7;
+        }
         slider(ui, "Volume", &mut a.volume, 0.0..=1.5);
         slider(ui, "Boost (dB)", &mut a.gain_db, -12.0..=24.0);
         ui.checkbox(&mut a.limiter, "Limiter (prevents distortion when boosted)");
