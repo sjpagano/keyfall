@@ -1083,7 +1083,8 @@ fn tab_keyboard(ui: &mut Ui, s: &mut Settings) {
         &mut lb.on_keys,
         &[("off", "Off"), ("pressed", "Keys being played"), ("c", "Every C"), ("white", "White keys"), ("all", "All keys")],
     );
-    if lb.on_notes || lb.on_keys != "off" {
+    ui.checkbox(&mut lb.chords, "Chord names (C, Am7, F/A...) over the notes");
+    if lb.on_notes || lb.on_keys != "off" || lb.chords {
         combo_str(ui, "lbname", "Names", &mut lb.naming, &[("letters", "Letters (C D E)"), ("solfege", "Solfege (Do Re Mi)")]);
         combo_str(ui, "lbacc", "Black keys", &mut lb.accidentals, &[("sharps", "Sharps (C#)"), ("flats", "Flats (Db)")]);
         ui.checkbox(&mut lb.octave, "Octave number (C4 = middle C)");

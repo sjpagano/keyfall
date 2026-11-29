@@ -358,6 +358,8 @@ pub struct LabelsCfg {
     pub octave: bool,
     /// Text size multiplier.
     pub size: f32,
+    /// Show the name of the chord being played (C, Am7, F/A...).
+    pub chords: bool,
 }
 impl Default for LabelsCfg {
     fn default() -> Self {
@@ -368,6 +370,7 @@ impl Default for LabelsCfg {
             accidentals: "sharps".into(),
             octave: false,
             size: 1.0,
+            chords: false,
         }
     }
 }

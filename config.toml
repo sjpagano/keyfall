@@ -149,6 +149,7 @@ naming = "letters"
 accidentals = "sharps"
 octave = false
 size = 1.0
+chords = false
 
 [learn]
 mode = "off"

@@ -17,6 +17,7 @@ mod gfx;
 mod learn;
 mod export;
 mod clips;
+mod chords;
 mod midi;
 mod scene;
 mod settings;

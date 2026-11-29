@@ -247,6 +247,8 @@ pub struct Scene {
     hit_pulse: f32,
     /// last metronome click (time, downbeat), for the beat light
     pub beat: Option<(f64, bool)>,
+    /// chord being shown: (name, when it started, when its keys were let go)
+    chord: Option<(String, f64, Option<f64>)>,
 }
 
 impl Scene {
@@ -269,6 +271,7 @@ impl Scene {
             dt: 1.0 / 60.0,
             hit_pulse: 0.0,
             beat: None,
+            chord: None,
         }
     }
 
@@ -345,6 +348,38 @@ impl Scene {
     }
 
     pub fn update(&mut self, now: f64, dt: f32, s: &Settings, lay: &Layout) {
+        if s.labels.chords {
+            // held keys, plus notes the sustain pedal is still holding
+            let mut on = [false; 128];
+            for p in 0..128usize {
+                on[p] = self.live[p].is_some() || self.file[p].is_some();
+            }
+            for sp in self.spans.iter().filter(|sp| sp.end.is_none()) {
+                on[sp.pitch as usize] = true;
+            }
+            let held: Vec<u8> = (0..128u8).filter(|&p| on[p as usize]).collect();
+            let flats = s.labels.accidentals.eq_ignore_ascii_case("flats");
+            match crate::chords::name(&held, flats) {
+                Some(n) => {
+                    if self.chord.as_ref().is_none_or(|c| c.0 != n || c.2.is_some()) {
+                        let since = match &self.chord {
+                            Some(c) if c.0 == n => c.1,
+                            _ => now,
+                        };
+                        self.chord = Some((n, since, None));
+                    }
+                }
+                None => {
+                    if let Some(c) = self.chord.as_mut() {
+                        if c.2.is_none() && held.len() < 2 {
+                            c.2 = Some(now);
+                        }
+                    }
+                }
+            }
+        } else {
+            self.chord = None;
+        }
         // prune spans that left the screen
         let speed = s.notes.speed.max(1.0) as f64;
         let area = lay.area as f64 + 50.0;
@@ -1159,6 +1194,24 @@ impl Scene {
                     extra: [ang.cos(), ang.sin(), 0.6, 0.0],
                     ..Default::default()
                 });
+            }
+        }
+
+        // chord name, centered over the notes
+        if let Some((name, t0, released)) = &self.chord {
+            let age_in = (now - t0) as f32;
+            let fade = released.map_or(1.0, |r| (1.0 - (now - r) as f32 / 1.2).clamp(0.0, 1.0));
+            if fade > 0.0 {
+                if out.overlay_from.is_none() {
+                    out.begin_overlay(Blend::Alpha);
+                } else {
+                    out.begin(Blend::Alpha);
+                }
+                let u = (lay.h / 800.0).clamp(0.6, 2.5);
+                let pop = 1.0 + 0.08 * (-age_in * 12.0).exp();
+                let size = 40.0 * u * s.labels.size.clamp(0.5, 2.0) * pop;
+                let y = lay.edge + lay.away() * lay.area * 0.82;
+                push_text(out, name, lay.w * 0.5, y, size, [1.25, 1.25, 1.3], fade * (age_in * 10.0).min(1.0), 0.55);
             }
         }
 
