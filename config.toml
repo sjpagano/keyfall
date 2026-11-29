@@ -49,6 +49,7 @@ ui_scale = 1.0
 
 [layout]
 keyboard_height = 0.14
+key_length = 5.8
 keyboard_position = "bottom"
 first_key = 21
 last_key = 108
@@ -140,6 +141,14 @@ horizon_color = "#ff7a3a"
 light_spill = 0.0
 hit_flare = 0.0
 hit_flare_size = 1.0
+
+[labels]
+on_notes = false
+on_keys = "off"
+naming = "letters"
+accidentals = "sharps"
+octave = false
+size = 1.0
 
 [particles]
 enabled = true

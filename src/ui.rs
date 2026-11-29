@@ -745,10 +745,31 @@ fn tab_colors(ui: &mut Ui, s: &mut Settings) {
 }
 
 fn tab_keyboard(ui: &mut Ui, s: &mut Settings) {
+    section(ui, "Note names (for learning)");
+    let lb = &mut s.labels;
+    ui.checkbox(&mut lb.on_notes, "On the falling notes");
+    combo_str(
+        ui,
+        "lbkeys",
+        "On the keys",
+        &mut lb.on_keys,
+        &[("off", "Off"), ("pressed", "Keys being played"), ("c", "Every C"), ("white", "White keys"), ("all", "All keys")],
+    );
+    if lb.on_notes || lb.on_keys != "off" {
+        combo_str(ui, "lbname", "Names", &mut lb.naming, &[("letters", "Letters (C D E)"), ("solfege", "Solfege (Do Re Mi)")]);
+        combo_str(ui, "lbacc", "Black keys", &mut lb.accidentals, &[("sharps", "Sharps (C#)"), ("flats", "Flats (Db)")]);
+        ui.checkbox(&mut lb.octave, "Octave number (C4 = middle C)");
+        slider(ui, "Text size", &mut lb.size, 0.5..=2.0);
+    }
+    section(ui, "Keyboard");
     let l = &mut s.layout;
     ui.checkbox(&mut l.show_keyboard, "Show keyboard");
     combo_str(ui, "kbpos", "Position", &mut l.keyboard_position, &[("bottom", "Bottom"), ("top", "Top")]);
-    slider(ui, "Height", &mut l.keyboard_height, 0.03..=0.4);
+    slider(ui, "Key length", &mut l.key_length, 0.0..=9.0)
+        .on_hover_text("White key length as a multiple of its width (a real piano is about 6.4). 0 = set the height directly.");
+    if l.key_length <= 0.0 {
+        slider(ui, "Height", &mut l.keyboard_height, 0.03..=0.4);
+    }
     ui.horizontal(|ui| {
         ui.label("Range");
         ui.add(egui::DragValue::new(&mut l.first_key).range(0..=120));

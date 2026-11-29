@@ -10,6 +10,8 @@ struct Globals {
     shade2: vec4<f32>, // approach range px
 };
 @group(0) @binding(0) var<uniform> g: Globals;
+@group(0) @binding(1) var glyph_tex: texture_2d<f32>;
+@group(0) @binding(2) var glyph_smp: sampler;
 
 struct VIn {
     @builtin(vertex_index) vi: u32,
@@ -335,6 +337,16 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
     let c = v.color;
     let margin = v.params.y;
 
+    // 14: text glyph from the signed distance atlas. extra.xy = cell origin uv, extra.zw = cell
+    // size uv, params.x = antialiasing width in field units, params.w = dark halo for contrast
+    if (kind == 14) {
+        let f = textureSampleLevel(glyph_tex, glyph_smp, v.extra.xy + uv * v.extra.zw, 0.0).r;
+        let aa = max(v.params.x, 0.004);
+        let a = smoothstep(0.5 - aa, 0.5 + aa, f) * c.a;
+        let halo = smoothstep(0.18, 0.5, f) * v.params.w * c.a;
+        return vec4<f32>(c.rgb * a, a + halo * (1.0 - a));
+    }
+
     // 5: vertical gradient background (extra.rgb = bottom color)
     if (kind == 5) {
         return vec4<f32>(mix(c.rgb, v.extra.rgb, uv.y), 1.0);
@@ -491,7 +503,7 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
             let grain = (hash2(vec2<f32>(floor(v.pos.x * 0.5), floor(v.pos.y * 0.06))) - 0.5) * 0.010;
             let base = c.rgb * (1.0 + grain);
             // front lip (the vertical face you see at the front), shrinks when pressed
-            let lip = mix(0.065, 0.03, pressed);
+            let lip = mix(0.05, 0.025, pressed);
             let lip_start = 1.0 - lip;
             let front = smoothstep(lip_start - 0.003, lip_start + 0.003, t);
             // top surface: a long soft falloff of light from the back (the keys sit under the
@@ -519,7 +531,7 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
             col += mix(ln, vec3<f32>(1.0), 0.35) * la * 0.35 * exp(-t * 9.0) * (1.0 - front);
         } else {
             // ebony lacquer: top face, sloped side bevels, a sloped front, mirror-like highlights
-            let bevel_f = mix(0.11, 0.06, pressed);
+            let bevel_f = mix(0.09, 0.05, pressed);
             let b0 = 1.0 - bevel_f;
             let fb = smoothstep(b0 - 0.02, b0 + 0.01, t);
             let side_w = clamp(hs.x * 0.2, 1.2, 3.5);

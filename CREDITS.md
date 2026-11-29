@@ -10,3 +10,7 @@ The soundfont is not bundled with this program; it is loaded from your own insta
 
 ## Libraries
 wgpu, winit, midir, midly, cpal, rustysynth (vendored and modified, MIT, see vendor/rustysynth/LICENSE), serde, toml, bytemuck, pollster (MIT / Apache-2.0).
+
+Note-name labels use glyphs from the Inter typeface (SIL Open Font License 1.1, by Rasmus Andersson)
+and the flat sign from DejaVu Sans (Bitstream Vera / DejaVu license). They are baked into
+src/gfx/glyphs.r8 by tools/gen_glyphs.py.

@@ -1,7 +1,7 @@
 //! Visual state (held keys, note bars, particles, ripples) and per-frame draw-list building.
 
 use crate::gfx::fluid::Splat;
-use crate::gfx::{Blend, DrawList, Quad, K_BEAM, K_BG, K_BLACK, K_RECT, K_RING, K_SHADOW, K_SKY, K_SOFT, K_STAR, K_STREAK, K_WHITE, K_CONFETTI, K_INK};
+use crate::gfx::{Blend, DrawList, Quad, K_BEAM, K_BG, K_BLACK, K_RECT, K_RING, K_SHADOW, K_SKY, K_SOFT, K_STAR, K_STREAK, K_WHITE, K_CONFETTI, K_GLYPH, K_INK};
 use crate::settings::Settings;
 use crate::song::Player;
 
@@ -120,13 +120,20 @@ pub struct Layout {
 impl Layout {
     pub fn new(s: &Settings, w: f32, h: f32) -> Self {
         let l = &s.layout;
-        let kb_h = if l.show_keyboard { (h * l.keyboard_height.clamp(0.02, 0.6)).round() } else { 0.0 };
-        let bottom = l.keyboard_position.to_lowercase() != "top";
-        let edge = if bottom { h - kb_h } else { kb_h };
         let first = l.first_key.min(126);
         let last = l.last_key.clamp(first + 1, 127);
         let n_white = (first..=last).filter(|&p| !is_black(p)).count().max(1) as f32;
         let ww = w / n_white;
+        let kb_h = if !l.show_keyboard {
+            0.0
+        } else if l.key_length > 0.0 {
+            // keys keep a real piano's proportions; never more than 40% of the window
+            (ww * l.key_length.clamp(2.0, 12.0)).min(h * 0.4).round()
+        } else {
+            (h * l.keyboard_height.clamp(0.02, 0.6)).round()
+        };
+        let bottom = l.keyboard_position.to_lowercase() != "top";
+        let edge = if bottom { h - kb_h } else { kb_h };
         let bw = ww * 0.6;
         let mut key_x = [0.0; 128];
         let mut key_w = [0.0; 128];
@@ -576,7 +583,9 @@ impl Scene {
             }
         }
 
-        // notes
+        // notes (and where their name labels go, drawn later on top of the bloom)
+        let mut note_labels: Vec<(u8, f32, f32, [f32; 3], f32)> = Vec::new();
+        let want_labels = s.labels.on_notes;
         if s.notes.enabled {
             let n = &s.notes;
             let speed = n.speed.max(1.0);
@@ -607,6 +616,9 @@ impl Scene {
                     let seed = ((sn.start * 7.31).fract() as f32 + sn.pitch as f32 * 0.137).fract();
                     let sounding = if playing { 1.0 } else { 0.0 };
                     self.push_note(out, s, lay, sn.pitch, d0, d1, col, k, 1.0, 1.0, [anchor, seed, sounding]);
+                    if want_labels {
+                        note_labels.push((sn.pitch, d0, d1, scale3(col, k), 1.0));
+                    }
                 }
             }
             // live notes rising away from the keyboard
@@ -627,6 +639,9 @@ impl Scene {
                 let seed = ((sp.start * 7.31).fract() as f32 + sp.pitch as f32 * 0.137).fract();
                 let sounding = if sp.end.is_none() { 1.0 } else { 0.0 };
                 self.push_note(out, s, lay, sp.pitch, d0, d1c, col, n.emissive * flash, a_near, a_far, [anchor, seed, sounding]);
+                if want_labels {
+                    note_labels.push((sp.pitch, d0, d1c, scale3(col, n.emissive), a_near.min(a_far.max(0.3))));
+                }
             }
         }
 
@@ -819,9 +834,36 @@ impl Scene {
             }
         }
 
+        // note names on the falling notes (sharp text: drawn after the bloom)
+        if !note_labels.is_empty() {
+            out.begin_overlay(Blend::Alpha);
+            let ww = lay.w / 52.0;
+            let gap = s.notes.gap.max(0.0);
+            for &(p, d0, d1, col, a) in &note_labels {
+                let bw = (lay.key_w[p as usize] - 2.0 * gap).max(1.0);
+                let name = note_name(p, &s.labels);
+                let mut size = (bw * 0.62).min(ww * 0.52) * s.labels.size.clamp(0.3, 3.0);
+                let tw = text_width(&name, size);
+                if tw > bw * 0.92 {
+                    size *= bw * 0.92 / tw;
+                }
+                if size < 6.0 || d1 - d0 < size * 1.5 {
+                    continue;
+                }
+                let y = lay.edge + lay.away() * (d0 + size * 0.95);
+                // white letters with a soft dark halo read on every note color, even under bloom
+                let _ = col;
+                push_text(out, &name, lay.center(p), y, size, [1.4, 1.4, 1.4], a, 0.55);
+            }
+        }
+
         // keyboard (drawn after the bloom source so bright keys don't haze the image)
         if lay.kb_h > 0.0 {
-            out.begin_overlay(Blend::Alpha);
+            if out.overlay_from.is_none() {
+                out.begin_overlay(Blend::Alpha);
+            } else {
+                out.begin(Blend::Alpha);
+            }
             let k = &s.keys;
             let (ky, flip) = if lay.bottom { (lay.edge, 0.0) } else { (0.0, 1.0) };
             let dir = if lay.bottom { 1.0 } else { -1.0 }; // +y = toward the player
@@ -835,7 +877,7 @@ impl Scene {
                     None => ([0.0; 3], 0.0, 0.0),
                 }
             };
-            let felt_h = if k.felt { (lay.kb_h * 0.065).max(4.0) } else { 0.0 };
+            let felt_h = if k.felt { (lay.kb_h * 0.045).max(4.0) } else { 0.0 };
             // keyboard bed (shows through the gaps between keys)
             out.push(Quad {
                 rect: [0.0, ky, lay.w, lay.kb_h],
@@ -859,14 +901,14 @@ impl Scene {
                     ..Default::default()
                 });
             }
-            let bh = lay.kb_h * 0.63;
+            let bh = lay.kb_h * 0.65;
             let by = if lay.bottom { ky } else { ky + lay.kb_h - bh };
             if k.shadows {
                 for p in 0..128u8 {
                     if !is_black(p) || lay.key_w[p as usize] <= 0.0 {
                         continue;
                     }
-                    let ext = lay.kb_h * 0.07;
+                    let ext = lay.kb_h * 0.05;
                     let (y, h) = if lay.bottom { (by, bh + ext) } else { (by - ext, bh + ext) };
                     out.push(Quad {
                         rect: [lay.key_x[p as usize] + 1.0, y, lay.key_w[p as usize] + 2.5, h],
@@ -896,7 +938,7 @@ impl Scene {
                 let y = if lay.bottom { ky } else { ky + lay.kb_h - felt_h };
                 if k.shadows {
                     // soft shadow the felt and the note area cast onto the keys
-                    let sh = lay.kb_h * 0.07;
+                    let sh = lay.kb_h * 0.05;
                     let (sy, at, ab) = if lay.bottom { (ky + felt_h, 0.5, 0.0) } else { (y - sh, 0.0, 0.5) };
                     out.push(Quad {
                         rect: [0.0, sy, lay.w, sh],
@@ -930,7 +972,7 @@ impl Scene {
                     out.begin(Blend::Add);
                     let g = k.edge_glow * (0.85 + 0.15 * self.activity.min(1.5));
                     let up = (lay.h * 0.045).max(14.0);
-                    let down = (lay.kb_h * 0.16).max(6.0);
+                    let down = (lay.kb_h * 0.1).max(6.0);
                     let hz = [c[0] * g * 0.55, c[1] * g * 0.55, c[2] * g * 0.55, 1.0];
                     let (ry, rat, rab) = if lay.bottom { (lay.edge - up, 0.0, 1.0) } else { (lay.edge, 1.0, 0.0) };
                     out.push(Quad {
@@ -1015,6 +1057,53 @@ impl Scene {
                         ..Default::default()
                     });
                 }
+            }
+        }
+
+        // note names on the keys
+        let mode = s.labels.on_keys.to_lowercase();
+        if lay.kb_h > 0.0 && mode != "off" && !mode.is_empty() {
+            out.begin(Blend::Alpha);
+            let ww = lay.w / 52.0;
+            let bh = lay.kb_h * 0.65;
+            let k = &s.keys;
+            for p in 0..128u8 {
+                if lay.key_w[p as usize] <= 0.0 {
+                    continue;
+                }
+                let held = self.live[p as usize].or(self.file[p as usize]);
+                let show = match mode.as_str() {
+                    "pressed" => held.is_some(),
+                    "c" => p % 12 == 0 || held.is_some(),
+                    "white" => !is_black(p) || held.is_some(),
+                    _ => true,
+                };
+                if !show {
+                    continue;
+                }
+                let black = is_black(p);
+                let name = note_name(p, &s.labels);
+                let fit = if black { lay.key_w[p as usize] * 0.9 } else { ww * 0.86 };
+                let mut size = ww * if black { 0.36 } else { 0.48 } * s.labels.size.clamp(0.3, 3.0);
+                let tw = text_width(&name, size);
+                if tw > fit {
+                    size *= fit / tw;
+                }
+                if size < 5.0 {
+                    continue;
+                }
+                // white keys: in the open part below the black keys; black keys: near their front
+                let from_edge = if black { bh - size * 1.1 } else { bh + (lay.kb_h - bh) * 0.46 };
+                let y = lay.edge - lay.away() * from_edge;
+                let lit = held.is_some() && k.light_up && k.light_intensity > 0.2;
+                let (tc, halo, a) = if lit {
+                    ([1.3, 1.3, 1.3], 0.35, 1.0)
+                } else if black {
+                    ([0.8, 0.8, 0.82], 0.0, 0.85)
+                } else {
+                    ([0.03, 0.03, 0.035], 0.0, 1.0)
+                };
+                push_text(out, &name, lay.center(p), y, size, tc, a, halo);
             }
         }
 
@@ -1175,4 +1264,61 @@ fn fire_color(lf: f32) -> [f32; 3] {
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+/// Note name for a label, e.g. "C", "C#", "Db4", "Sol".
+pub fn note_name(p: u8, l: &crate::settings::LabelsCfg) -> String {
+    const SHARP: [(u8, bool); 12] = [(0, false), (0, true), (1, false), (1, true), (2, false), (3, false), (3, true), (4, false), (4, true), (5, false), (5, true), (6, false)];
+    const FLAT: [(u8, bool); 12] = [(0, false), (1, true), (1, false), (2, true), (2, false), (3, false), (4, true), (4, false), (5, true), (5, false), (6, true), (6, false)];
+    let flats = l.accidentals.eq_ignore_ascii_case("flats");
+    let (deg, acc) = if flats { FLAT[(p % 12) as usize] } else { SHARP[(p % 12) as usize] };
+    let solfege = l.naming.eq_ignore_ascii_case("solfege");
+    let base = if solfege {
+        ["Do", "Re", "Mi", "Fa", "Sol", "La", "Si"][deg as usize]
+    } else {
+        ["C", "D", "E", "F", "G", "A", "B"][deg as usize]
+    };
+    let mut out = String::from(base);
+    if acc {
+        out.push(if flats { '\u{266d}' } else { '#' });
+    }
+    if l.octave {
+        let oct = p as i32 / 12 - 1;
+        out.push_str(&oct.to_string());
+    }
+    out
+}
+
+fn glyph(ch: char) -> Option<(usize, f32)> {
+    crate::gfx::glyphs::GLYPHS.iter().position(|g| g.0 == ch).map(|i| (i, crate::gfx::glyphs::GLYPHS[i].1))
+}
+
+/// Width in px of a label at this font size.
+fn text_width(text: &str, size: f32) -> f32 {
+    text.chars().map(|c| glyph(c).map_or(0.3, |g| g.1)).sum::<f32>() * size
+}
+
+/// Draw a label centered on (cx, cy). size = font size in px; halo darkens behind the letters.
+fn push_text(out: &mut DrawList, text: &str, cx: f32, cy: f32, size: f32, col: [f32; 3], alpha: f32, halo: f32) {
+    use crate::gfx::glyphs::{ATLAS_H, ATLAS_W, CELL, CELL_EM, COLS, ORIGIN_EM, SPREAD_EM};
+    let mut pen = cx - text_width(text, size) * 0.5;
+    let base = cy + size * 0.36; // cap height is about 0.72 em
+    let (cu, cv) = (CELL / ATLAS_W as f32, CELL / ATLAS_H as f32);
+    let cell = CELL_EM * size;
+    let aa = 0.32 / (SPREAD_EM * size).max(0.5);
+    for ch in text.chars() {
+        let Some((i, adv)) = glyph(ch) else {
+            pen += 0.3 * size;
+            continue;
+        };
+        let (col_i, row_i) = ((i as u32 % COLS) as f32, (i as u32 / COLS) as f32);
+        out.push(Quad {
+            rect: [pen - ORIGIN_EM[0] * size, base - ORIGIN_EM[1] * size, cell, cell],
+            color: [col[0], col[1], col[2], alpha],
+            params: [aa, 0.0, K_GLYPH, halo],
+            extra: [col_i * cu, row_i * cv, cu, cv],
+            ..Default::default()
+        });
+        pen += adv * size;
+    }
 }

@@ -19,6 +19,7 @@ pub struct Settings {
     pub notes: NotesCfg,
     pub colors: ColorsCfg,
     pub keys: KeysCfg,
+    pub labels: LabelsCfg,
     pub particles: ParticlesCfg,
     pub ripples: RipplesCfg,
     pub smoke: SmokeCfg,
@@ -179,8 +180,11 @@ impl Default for DisplayCfg {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct LayoutCfg {
-    /// Keyboard height as a fraction of window height.
+    /// Keyboard height as a fraction of window height (used when key_length is 0).
     pub keyboard_height: f32,
+    /// White key length as a multiple of its width (a real piano is about 6.4). Keeps the keys
+    /// in proportion at any window size. 0 = use keyboard_height instead.
+    pub key_length: f32,
     /// "bottom" or "top".
     pub keyboard_position: String,
     pub first_key: u8,
@@ -194,6 +198,7 @@ impl Default for LayoutCfg {
     fn default() -> Self {
         Self {
             keyboard_height: 0.14,
+            key_length: 5.8,
             keyboard_position: "bottom".into(),
             first_key: 21,
             last_key: 108,
@@ -201,6 +206,37 @@ impl Default for LayoutCfg {
             octave_lines: true,
             octave_line_color: "#ffffff".into(),
             octave_line_alpha: 0.05,
+        }
+    }
+}
+
+/// Note names for learning: on the falling notes and/or on the keys.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LabelsCfg {
+    /// Show the note name on each falling note.
+    pub on_notes: bool,
+    /// Names on the keyboard: "off", "pressed" (only keys being played), "c" (every C),
+    /// "white" (all white keys) or "all".
+    pub on_keys: String,
+    /// "letters" (C D E) or "solfege" (Do Re Mi).
+    pub naming: String,
+    /// Black keys as "sharps" (C#) or "flats" (Db).
+    pub accidentals: String,
+    /// Add the octave number (C4 is middle C).
+    pub octave: bool,
+    /// Text size multiplier.
+    pub size: f32,
+}
+impl Default for LabelsCfg {
+    fn default() -> Self {
+        Self {
+            on_notes: false,
+            on_keys: "off".into(),
+            naming: "letters".into(),
+            accidentals: "sharps".into(),
+            octave: false,
+            size: 1.0,
         }
     }
 }
@@ -697,7 +733,7 @@ impl Default for RecordingCfg {
 
 pub const CONFIG_VERSION: u32 = 8;
 /// Sections a preset never touches.
-const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "playback", "recording"];
+const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "playback", "recording"];
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
 pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("1-classic.toml", include_str!("../presets/1-classic.toml")),
