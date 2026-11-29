@@ -1,10 +1,13 @@
-# Builds the Windows download and publishes a GitHub release whenever a version tag (v1.2.3) is pushed.
+# Builds the Windows download and publishes a GitHub release for the version in Cargo.toml, when
+# that version has no release yet. So to ship an update: bump `version` in Cargo.toml and push.
 # The app's updater looks for the "-windows.zip" file on the latest release.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: ["Cargo.toml"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -14,14 +17,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check version
+        id: ver
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
       - name: Install tools
+        if: steps.ver.outputs.new == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y mingw-w64 zip
           rustup target add x86_64-pc-windows-gnu
       - name: Build
+        if: steps.ver.outputs.new == 'true'
         run: cargo build --release --target x86_64-pc-windows-gnu
       - name: Package
+        if: steps.ver.outputs.new == 'true'
         run: |
           mkdir -p dist/Keyfall/presets dist/Keyfall/soundfonts
           cp target/x86_64-pc-windows-gnu/release/Keyfall.exe README.md CREDITS.md LICENSE config.toml dist/Keyfall/
@@ -30,9 +44,11 @@ jobs:
           printf 'The piano sound is saved here when you click "Download piano sound".\r\nYou can also put your own .sf2 SoundFonts here; they show up in Menu > Sound.\r\n' > dist/Keyfall/soundfonts/README.txt
           cd dist && zip -qr Keyfall-windows.zip Keyfall
       - name: Publish
+        if: steps.ver.outputs.new == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/Keyfall-windows.zip \
-            --title "Keyfall ${GITHUB_REF_NAME#v}" \
+          tag="${{ steps.ver.outputs.tag }}"
+          gh release create "$tag" dist/Keyfall-windows.zip --target "$GITHUB_SHA" --latest \
+            --title "Keyfall ${tag#v}" \
             --notes-file docs/release-notes.md
