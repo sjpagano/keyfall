@@ -23,6 +23,8 @@ message arriving to the frame being handed to the GPU, which is typically well u
 Everything is adjustable live from the menu, and changes save automatically:
 
 - **Presets**: one-click looks; save your own.
+- **Learn**: play along with a score or wait mode, a scrolling sheet-music staff, practice loops,
+  and watching your take back with mistakes marked.
 - **Notes**: look (solid glow, neon tube with a white-hot core, glass, gem, hollow outline), speed,
   fade, sustain-pedal growth, roundness, gap, outline, brightness, glow, hit flash, rim light, gradient.
   Procedural textures that travel with each note (crystal facets, flowing plasma, marble veins,
@@ -45,7 +47,7 @@ Everything is adjustable live from the menu, and changes save automatically:
   contrast, tone mapping, exposure, vignette.
 - **Background**: animated nebula, aurora, retro grid with sun, paper, hyperspace warp or underwater
   light, all reacting to your playing; gradient, your own
-  picture, starfield, octave guide lines.
+  picture or a looping video (mp4, mov, webm, gif...; uses ffmpeg), starfield, octave guide lines.
 - **Sound**: SoundFont switcher (Browse, or drop an .sf2 on the window), volume, boost, limiter,
   bass/treble, reverb (decay, wet, dry, pre-delay, low cut, damping, width), polyphony.
 - **Devices**: MIDI input, MIDI output for playback, audio output, audio buffer size.

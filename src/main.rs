@@ -16,6 +16,7 @@ mod audio;
 mod gfx;
 mod learn;
 mod export;
+mod bgvideo;
 mod clips;
 mod chords;
 mod midi;
@@ -95,6 +96,7 @@ struct App {
     export: Option<export::ExportJob>,
     export_msg: String,
     ffmpeg: Option<PathBuf>,
+    bg_video: Option<bgvideo::VideoBg>,
     ffmpeg_rx: Option<Receiver<Option<PathBuf>>>,
     ffmpeg_dl: Option<Receiver<Result<PathBuf, String>>>,
     /// `--export`: export the file given on the command line, then quit
@@ -225,6 +227,7 @@ impl App {
             export: None,
             export_msg: String::new(),
             ffmpeg: None,
+            bg_video: None,
             ffmpeg_rx: None,
             ffmpeg_dl: None,
             auto_export: std::env::args().any(|a| a == "--export"),
@@ -271,7 +274,22 @@ impl App {
         if self.s.background.image != self.bg_requested && self.gfx.is_some() {
             self.bg_requested = self.s.background.image.clone();
             let path = self.bg_requested.clone();
-            if path.is_empty() {
+            self.bg_video = None;
+            if !path.is_empty() && bgvideo::is_video(&path) {
+                if let Some(g) = self.gfx.as_mut() {
+                    g.set_background(None);
+                }
+                match &self.ffmpeg {
+                    Some(ff) => match bgvideo::VideoBg::start(ff, &path) {
+                        Ok(v) => self.bg_video = Some(v),
+                        Err(e) => log!("Background video '{path}': {e}"),
+                    },
+                    None if self.ffmpeg_rx.is_none() => {
+                        self.flash("video backgrounds need ffmpeg: Play & Record tab > Get ffmpeg".into())
+                    }
+                    None => {}
+                }
+            } else if path.is_empty() {
                 if let Some(g) = self.gfx.as_mut() {
                     g.set_background(None);
                 }
@@ -290,6 +308,11 @@ impl App {
                     }
                     let _ = tx.send((path, img.ok()));
                 });
+            }
+        }
+        if let (Some(v), Some(g)) = (&self.bg_video, self.gfx.as_mut()) {
+            if let Some(frame) = v.latest() {
+                g.update_background(bgvideo::W, bgvideo::H, &frame);
             }
         }
         if let Some(rx) = &self.bg_rx {
@@ -603,6 +626,13 @@ impl App {
         }
     }
 
+    /// A video background asked for before ffmpeg was found: try again now.
+    fn retry_video_background(&mut self) {
+        if self.ffmpeg.is_some() && self.bg_video.is_none() && bgvideo::is_video(&self.s.background.image) {
+            self.bg_requested.clear();
+        }
+    }
+
     fn look_for_ffmpeg(&mut self) {
         let (tx, rx) = std::sync::mpsc::channel();
         let (cfg, base) = (self.s.export.ffmpeg.clone(), self.mgr.base_dir.clone());
@@ -646,6 +676,7 @@ impl App {
             if let Ok(p) = rx.try_recv() {
                 self.ffmpeg = p;
                 self.ffmpeg_rx = None;
+                self.retry_video_background();
             }
         }
         if let Some(rx) = &self.ffmpeg_dl {
@@ -655,6 +686,7 @@ impl App {
                     Ok(p) => {
                         self.export_msg = format!("ffmpeg ready ({})", p.display());
                         self.ffmpeg = Some(p);
+                        self.retry_video_background();
                     }
                     Err(e) => self.export_msg = format!("Couldn't get ffmpeg: {e}"),
                 }

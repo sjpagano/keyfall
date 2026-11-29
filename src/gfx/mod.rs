@@ -209,6 +209,8 @@ pub struct Gfx {
     p_image: wgpu::RenderPipeline,
     u_image: wgpu::Buffer,
     bg_image: Option<(wgpu::BindGroup, f32)>,
+    /// the background texture, kept so video frames can be written into it
+    bg_tex: Option<wgpu::Texture>,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -543,6 +545,7 @@ impl Gfx {
             p_image,
             u_image,
             bg_image: None,
+            bg_tex: None,
             surface,
             device,
             queue,
@@ -579,6 +582,7 @@ impl Gfx {
     pub fn set_background(&mut self, img: Option<(u32, u32, Vec<u8>)>) {
         let Some((w, h, data)) = img else {
             self.bg_image = None;
+            self.bg_tex = None;
             return;
         };
         let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
@@ -618,6 +622,27 @@ impl Gfx {
             ],
         });
         self.bg_image = Some((bg, w as f32 / h.max(1) as f32));
+        self.bg_tex = Some(tex);
+    }
+
+    /// Replace the background picture's pixels (a video frame). Same size: just an upload.
+    pub fn update_background(&mut self, w: u32, h: u32, data: &[u8]) {
+        match &self.bg_tex {
+            Some(tex) if tex.width() == w && tex.height() == h => {
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    data,
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) },
+                    wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                );
+            }
+            _ => self.set_background(Some((w, h, data.to_vec()))),
+        }
     }
 
     fn draw_batches(&self, pass: &mut wgpu::RenderPass<'_>, batches: &[(Blend, Range<u32>)]) {

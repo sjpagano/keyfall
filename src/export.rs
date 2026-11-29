@@ -282,12 +282,12 @@ impl Drop for ExportJob {
 }
 
 #[cfg(windows)]
-fn no_window(cmd: &mut Command) {
+pub fn no_window(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
 }
 #[cfg(not(windows))]
-fn no_window(_cmd: &mut Command) {}
+pub fn no_window(_cmd: &mut Command) {}
 
 fn works(p: &Path) -> bool {
     let mut c = Command::new(p);

@@ -177,7 +177,9 @@ impl SettingsPanel {
             let d = match what {
                 Pick::Soundfont => d.add_filter("SoundFont", &["sf2"]).set_title("Choose a SoundFont"),
                 Pick::Midi => d.add_filter("MIDI file", &["mid", "midi"]).set_title("Open a MIDI file"),
-                Pick::Image => d.add_filter("Image", &["png", "jpg", "jpeg", "webp", "bmp"]).set_title("Background image"),
+                Pick::Image => d
+                    .add_filter("Picture or video", &["png", "jpg", "jpeg", "webp", "bmp", "mp4", "mov", "m4v", "webm", "mkv", "avi", "gif", "wmv"])
+                    .set_title("Background picture or video"),
             };
             let _ = tx.send((what, d.pick_file()));
         });
@@ -381,9 +383,9 @@ impl SettingsPanel {
         section(ui, "Gradient");
         color(ui, "Top", &mut b.top);
         color(ui, "Bottom", &mut b.bottom);
-        section(ui, "Picture");
+        section(ui, "Picture or video");
         ui.horizontal(|ui| {
-            if ui.button("Choose picture...").clicked() {
+            if ui.button("Choose picture or video...").clicked() {
                 self.pick(Pick::Image);
             }
             if !b.image.is_empty() && ui.button("Remove").clicked() {
@@ -392,6 +394,9 @@ impl SettingsPanel {
         });
         if !b.image.is_empty() {
             ui.weak(file_name(&b.image));
+            if crate::bgvideo::is_video(&b.image) {
+                ui.weak("Videos loop silently behind the notes (needs ffmpeg, see Play & Record).");
+            }
             slider(ui, "Brightness", &mut b.image_brightness, 0.0..=1.5);
         }
         section(ui, "Starfield");
