@@ -25,6 +25,7 @@ interpolation = "cubic"
 retrigger_fade_ms = 60.0
 dynamics = 1.0
 stereo_width = 0.9
+mono_bass_hz = 0.0
 release_scale = 2.0
 
 [audio.reverb]

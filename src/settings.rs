@@ -79,6 +79,8 @@ pub struct AudioCfg {
     pub dynamics: f32,
     /// Stereo spread of the piano itself (before reverb). 1.0 = as recorded, 0 = mono.
     pub stereo_width: f32,
+    /// Below this frequency the piano is mono (centered bass, like most mixed piano videos). 0 = off.
+    pub mono_bass_hz: f32,
     /// Multiplies how long notes ring after you let go of a key. 1.0 = as the SoundFont says.
     pub release_scale: f32,
     pub reverb: ReverbCfg,
@@ -103,6 +105,7 @@ impl Default for AudioCfg {
             retrigger_fade_ms: 60.0,
             dynamics: 1.0,
             stereo_width: 0.9,
+            mono_bass_hz: 0.0,
             release_scale: 2.0,
             reverb: ReverbCfg::default(),
         }

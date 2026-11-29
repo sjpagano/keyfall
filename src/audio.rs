@@ -252,6 +252,7 @@ struct Dsp {
     cfg: AudioCfg,
     gain: f32,
     eq: [[Biquad; 2]; 2], // [low, high][channel]
+    side_hp: Biquad,      // high-pass on the side signal (mono bass)
     lim_gain: f32,
     lim_release: f32,
     lim_attack: f32,
@@ -269,6 +270,7 @@ impl Dsp {
             cfg: AudioCfg::default(),
             gain: 1.0,
             eq: [[Biquad::default(); 2]; 2],
+            side_hp: Biquad::default(),
             lim_gain: 1.0,
             lim_release: (-1.0 / (0.15 * sr)).exp(),
             lim_attack: (-1.0 / (0.0007 * sr)).exp(),
@@ -303,6 +305,10 @@ impl Dsp {
         for ch in 0..2 {
             self.eq[0][ch].set_coefs(&lo);
             self.eq[1][ch].set_coefs(&hi);
+        }
+        if c.mono_bass_hz > 0.0 {
+            let h = Biquad::high_pass(self.sr, c.mono_bass_hz);
+            self.side_hp.set_coefs(&h);
         }
         self.reverb.set(&c.reverb);
         self.cfg = c;
@@ -362,10 +368,15 @@ impl Dsp {
                 }
             }
             let w = self.cfg.stereo_width.clamp(0.0, 1.5);
-            if (w - 1.0).abs() > 0.01 {
-                // mid/side: keep the mid, scale the side
+            let mono_bass = self.cfg.mono_bass_hz > 0.0;
+            if (w - 1.0).abs() > 0.01 || mono_bass {
+                // mid/side: keep the mid, scale the side (and take the bass out of it)
                 for i in 0..n {
-                    let (m, sd) = ((l[i] + r[i]) * 0.5, (l[i] - r[i]) * 0.5 * w);
+                    let mut sd = (l[i] - r[i]) * 0.5;
+                    if mono_bass {
+                        sd = self.side_hp.run(sd + 1e-18);
+                    }
+                    let (m, sd) = ((l[i] + r[i]) * 0.5, sd * w);
                     l[i] = m + sd;
                     r[i] = m - sd;
                 }

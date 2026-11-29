@@ -101,7 +101,8 @@ treble, dynamics curve, stereo width, release length) were fitted against record
 our engine re-played the same notes offline and the settings were swept until note decay, release
 tails and the spectrum matched. Settings > Sound > "Reset sound to SeeMusic match" restores them. "Tutorial-video sound" gives the
 same piano mixed like popular YouTube piano videos (measured on 7 of them, 3M to 156M views): a narrower
-stereo image and about 5 dB louder. Their tone balance was already within the range of ours.
+stereo image with centered bass (mono below 250 Hz) and about 5 dB louder. Their tone, attack brightness
+and note decay were already within the range of ours.
 
 The synth is rustysynth, vendored in `vendor/rustysynth` with piano-specific changes:
 4-point cubic sample interpolation (cleaner pitch-shifted samples than linear), a short fade on the

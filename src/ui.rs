@@ -404,6 +404,7 @@ impl SettingsPanel {
             a.eq_high_db = d.eq_high_db;
             a.dynamics = d.dynamics;
             a.stereo_width = d.stereo_width;
+            a.mono_bass_hz = d.mono_bass_hz;
             a.interpolation = d.interpolation.clone();
             a.retrigger_fade_ms = d.retrigger_fade_ms;
             a.release_scale = d.release_scale;
@@ -422,7 +423,8 @@ impl SettingsPanel {
             a.eq_high_db = d.eq_high_db;
             a.dynamics = d.dynamics;
             a.release_scale = d.release_scale;
-            a.stereo_width = 0.65;
+            a.stereo_width = 0.75;
+            a.mono_bass_hz = 250.0;
             a.reverb = d.reverb;
             a.reverb.width = 0.7;
         }
@@ -433,6 +435,8 @@ impl SettingsPanel {
         slider(ui, "Treble (dB)", &mut a.eq_high_db, -12.0..=12.0);
         slider(ui, "Stereo width", &mut a.stereo_width, 0.0..=1.5)
             .on_hover_text("Spread of the piano itself. 1 = as recorded (very wide), 0 = mono");
+        slider(ui, "Mono bass below (Hz)", &mut a.mono_bass_hz, 0.0..=500.0)
+            .on_hover_text("Keeps the low notes centered, like most mixed piano videos. 0 = off");
 
         section(ui, "Touch");
         slider(ui, "Dynamics", &mut a.dynamics, 0.5..=2.0).on_hover_text(
