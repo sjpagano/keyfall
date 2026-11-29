@@ -22,6 +22,7 @@ white_core = 0.6
 color_mode = "palette"
 [keys]
 hit_flare = 0.4
+edge_line_color = "#ffc98a"
 [bloom]
 intensity = 0.8
 threshold = 0.9

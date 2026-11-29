@@ -1,7 +1,7 @@
 # Piano Visualizer settings. Easiest way to change them: press Tab in the app.
 # You can also edit this file; changes apply as soon as you save it.
 
-version = 7
+version = 8
 
 [midi]
 input_filter = ""
@@ -121,14 +121,15 @@ flare = true
 flare_intensity = 1.0
 flare_size = 1.0
 edge_line = true
-edge_line_color = "#8a1c2b"
+edge_line_color = "#7fa8ff"
+edge_glow = 0.6
 beams = false
 beam_intensity = 0.6
 beam_width = 2.5
 beam_length = 0.8
 press_depth = 2.0
 felt = true
-felt_color = "#5c0f1a"
+felt_color = "#24090f"
 shadows = true
 key_glow = 0.6
 led_strip = true

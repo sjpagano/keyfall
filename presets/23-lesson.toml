@@ -28,6 +28,7 @@ hit_flare = 0.0
 light_intensity = 0.95
 key_glow = 0.0
 edge_line_color = "#5a1a22"
+edge_glow = 0.0
 [background]
 top = "#1b1d22"
 bottom = "#24272e"

@@ -27,7 +27,7 @@ white_core = 0.8
 led_strip = true
 light_spill = 0.3
 hit_flare = 0.4
-edge_line_color = "#202a50"
+edge_line_color = "#5a6cff"
 [background]
 top = "#000003"
 bottom = "#02030a"

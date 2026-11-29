@@ -839,7 +839,7 @@ impl Scene {
             // keyboard bed (shows through the gaps between keys)
             out.push(Quad {
                 rect: [0.0, ky, lay.w, lay.kb_h],
-                color: [0.004, 0.004, 0.005, 1.0],
+                color: [0.04, 0.037, 0.035, 1.0],
                 params: [0.0, 0.0, K_RECT, 0.0],
                 extra: [1.0, 1.0, 0.0, 0.0],
                 ..Default::default()
@@ -852,7 +852,7 @@ impl Scene {
                 let dep = pr * k.press_depth * dir;
                 out.push(Quad {
                     rect: [lay.key_x[p as usize] + 0.5, ky + dep, lay.key_w[p as usize] - 1.0, lay.kb_h],
-                    color: [white[0] * 1.25, white[1] * 1.25, white[2] * 1.25, 1.0],
+                    color: [white[0] * 1.05, white[1] * 1.05, white[2] * 1.05, 1.0],
                     params: [3.0, if la > 0.0 { 10.0 } else { 0.0 }, K_WHITE, k.key_glow * 0.5],
                     extra: [flip, pr, 0.0, 0.0],
                     extra2: [lc[0], lc[1], lc[2], la],
@@ -866,12 +866,12 @@ impl Scene {
                     if !is_black(p) || lay.key_w[p as usize] <= 0.0 {
                         continue;
                     }
-                    let ext = lay.kb_h * 0.05;
+                    let ext = lay.kb_h * 0.07;
                     let (y, h) = if lay.bottom { (by, bh + ext) } else { (by - ext, bh + ext) };
                     out.push(Quad {
-                        rect: [lay.key_x[p as usize] + 1.5, y, lay.key_w[p as usize] + 1.0, h],
-                        color: [0.0, 0.0, 0.0, 0.42],
-                        params: [3.0, 5.0, K_SHADOW, 0.0],
+                        rect: [lay.key_x[p as usize] + 1.0, y, lay.key_w[p as usize] + 2.5, h],
+                        color: [0.0, 0.0, 0.0, 0.5],
+                        params: [3.0, 7.0, K_SHADOW, 0.0],
                         ..Default::default()
                     });
                 }
@@ -919,11 +919,48 @@ impl Scene {
                 let y = if lay.bottom { lay.edge - 2.0 } else { lay.edge };
                 out.push(Quad {
                     rect: [0.0, y, lay.w, 2.0],
-                    color: [c[0] * 1.6, c[1] * 1.6, c[2] * 1.6, 1.0],
-                    params: [0.0, 8.0, K_RECT, 0.6],
+                    color: [c[0] * 1.2, c[1] * 1.2, c[2] * 1.2, 1.0],
+                    params: [0.0, 6.0, K_RECT, 0.4],
                     extra: [1.0, 1.0, 0.0, 0.0],
                     ..Default::default()
                 });
+                if k.edge_glow > 0.0 {
+                    // the line is a light: a hot thin core, a haze rising into the note area
+                    // and a little light falling onto the backs of the keys
+                    out.begin(Blend::Add);
+                    let g = k.edge_glow * (0.85 + 0.15 * self.activity.min(1.5));
+                    let up = (lay.h * 0.045).max(14.0);
+                    let down = (lay.kb_h * 0.16).max(6.0);
+                    let hz = [c[0] * g * 0.55, c[1] * g * 0.55, c[2] * g * 0.55, 1.0];
+                    let (ry, rat, rab) = if lay.bottom { (lay.edge - up, 0.0, 1.0) } else { (lay.edge, 1.0, 0.0) };
+                    out.push(Quad {
+                        rect: [0.0, ry, lay.w, up],
+                        color: hz,
+                        params: [0.0, 0.0, K_BEAM, 0.0],
+                        extra: [rat, rab, 0.0, 0.0],
+                        extra2: [1.0, 0.0, 0.0, 0.0],
+                        ..Default::default()
+                    });
+                    let (dy, dat, dab) = if lay.bottom { (lay.edge, 1.0, 0.0) } else { (lay.edge - down, 0.0, 1.0) };
+                    out.push(Quad {
+                        rect: [0.0, dy, lay.w, down],
+                        color: [hz[0] * 0.7, hz[1] * 0.7, hz[2] * 0.7, 1.0],
+                        params: [0.0, 0.0, K_BEAM, 0.0],
+                        extra: [dat, dab, 0.0, 0.0],
+                        extra2: [1.0, 0.0, 0.0, 0.0],
+                        ..Default::default()
+                    });
+                    let core = [c[0] * g * 1.6 + g * 0.25, c[1] * g * 1.6 + g * 0.25, c[2] * g * 1.6 + g * 0.25, 1.0];
+                    out.push(Quad {
+                        rect: [0.0, lay.edge - 1.0, lay.w, 2.0],
+                        color: core,
+                        params: [0.0, 0.0, K_BEAM, 0.0],
+                        extra: [1.0, 1.0, 0.0, 0.0],
+                        extra2: [1.0, 0.0, 0.0, 0.0],
+                        ..Default::default()
+                    });
+                    out.begin(Blend::Alpha);
+                }
             }
             // light spilling from each pressed key into the keys around it
             if s.keys.light_spill > 0.0 {

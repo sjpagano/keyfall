@@ -352,6 +352,8 @@ pub struct KeysCfg {
     /// Colored line along the top of the keyboard.
     pub edge_line: bool,
     pub edge_line_color: String,
+    /// Makes the edge line a glowing light strip, 0 = a plain line.
+    pub edge_glow: f32,
     /// Light beams shining from pressed keys.
     pub beams: bool,
     pub beam_intensity: f32,
@@ -393,14 +395,15 @@ impl Default for KeysCfg {
             flare_intensity: 1.0,
             flare_size: 1.0,
             edge_line: true,
-            edge_line_color: "#8a1c2b".into(),
+            edge_line_color: "#7fa8ff".into(),
+            edge_glow: 0.6,
             beams: false,
             beam_intensity: 0.6,
             beam_width: 2.5,
             beam_length: 0.8,
             press_depth: 2.0,
             felt: true,
-            felt_color: "#5c0f1a".into(),
+            felt_color: "#24090f".into(),
             shadows: true,
             key_glow: 0.6,
             led_strip: true,
@@ -692,7 +695,7 @@ impl Default for RecordingCfg {
 // ---------------------------------------------------------------------------------------------
 // Loading, presets, hot reload
 
-pub const CONFIG_VERSION: u32 = 7;
+pub const CONFIG_VERSION: u32 = 8;
 /// Sections a preset never touches.
 const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "playback", "recording"];
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
@@ -769,6 +772,34 @@ const OLD_PRESET_HASHES: &[u64] = &[
     0xaa417fe9aa5e265f, // 25-particle-storm @e0c828e
     0x24359c70b32b2099, // 26-black-midi @e0c828e
     0xa85ef9d69da07704, // 27-led-rig @e0c828e
+    0x49b22f709f52b22d, // 1-classic @d2a22cb
+    0x8c01789f1be50aed, // 10-gem-galaxy @d2a22cb
+    0x32f21062c33ec120, // 11-crystal-cathedral @d2a22cb
+    0xf7f957f52d57da8f, // 12-molten-core @d2a22cb
+    0x287324551fb42e54, // 13-frozen @d2a22cb
+    0xd922223ce3a49e9d, // 14-stardust @d2a22cb
+    0x48812246bcb2bac0, // 15-synthwave @d2a22cb
+    0x9ee9fa5de1ba9e59, // 16-sumi-ink @d2a22cb
+    0x3b9dc01c4bdeeeb8, // 17-arcade @d2a22cb
+    0xc6fa6007af821313, // 18-hyperspace @d2a22cb
+    0x0bbaed5e3c0797ef, // 19-deep-sea @d2a22cb
+    0xac3fb5c329fc9132, // 2-neon @d2a22cb
+    0xe60ce5b27b37622a, // 20-noir @d2a22cb
+    0x2669b3f58ac9643d, // 21-confetti-day @d2a22cb
+    0x4d1331ce8560a338, // 22-glitch @d2a22cb
+    0xe868943ab61b62fe, // 23-lesson @d2a22cb
+    0xfde78af08222a085, // 24-midnight-cover @d2a22cb
+    0x002a3598d4e5fd7b, // 25-particle-storm @d2a22cb
+    0x6b68a3dd5d07ab52, // 26-black-midi @d2a22cb
+    0x01a2fda0bdc65951, // 27-led-rig @d2a22cb
+    0xfb10766352863f9f, // 28-lofi-dusk @d2a22cb
+    0xa5c3ca277125607a, // 3-fireworks @d2a22cb
+    0x5242795d4403148f, // 4-ripples @d2a22cb
+    0x2beb33af8c887475, // 5-rainbow-galaxy @d2a22cb
+    0x37bb73cf8cd6bb56, // 6-minimal @d2a22cb
+    0x19d8bcb6db442213, // 7-cinematic-smoke @d2a22cb
+    0x81e51b35f3b75f92, // 8-aurora-glass @d2a22cb
+    0xf6b59a0b93271a2d, // 9-fire @d2a22cb
 ];
 
 pub fn preset_hash(text: &str) -> u64 {
@@ -915,6 +946,16 @@ impl SettingsManager {
             s.audio.stereo_width = d.stereo_width;
             s.audio.release_scale = d.release_scale;
             s.audio.reverb = d.reverb;
+        }
+        if s.version < 8 {
+            // v8: the keyboard's flat red strip became a thin glowing light line over dark felt
+            let d = KeysCfg::default();
+            if s.keys.edge_line_color.eq_ignore_ascii_case("#8a1c2b") {
+                s.keys.edge_line_color = d.edge_line_color;
+            }
+            if s.keys.felt_color.eq_ignore_ascii_case("#5c0f1a") {
+                s.keys.felt_color = d.felt_color;
+            }
         }
         s.version = CONFIG_VERSION;
         Ok(s)

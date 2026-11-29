@@ -471,39 +471,74 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
     // extra.x = 1 when the note edge is at the bottom of the key, extra.y = pressed (0..1)
     // extra2.rgb = light color (linear), extra2.w = light amount
     if (kind == 1 || kind == 2) {
+        // t: 0 at the back of the key (under the felt) .. 1 at the front edge
         var t = uv.y;
         if (v.extra.x > 0.5) { t = 1.0 - uv.y; }
         let pressed = v.extra.y;
         let light = v.extra2.rgb;
-        let la = v.extra2.w;
+        // blending happens in linear light, where even a little ivory left in reads as a pastel
+        // wash, so the light amount is eased toward a full fill
+        let la = 1.0 - pow(1.0 - clamp(v.extra2.w, 0.0, 1.0), 2.5);
+        let lmax = max(max(light.r, light.g), max(light.b, 1e-4));
+        let ln = light / lmax; // hue of the note light at full brightness
         let sx = v.local.x / hs.x;
-        var col = mix(c.rgb, light, la);
+        let ex = hs.x - abs(v.local.x); // px to the nearest side edge
+        var col = vec3<f32>(0.0);
+        // lit color: the note's own hue at a rich, even brightness (not washed out by the ivory)
+        let lit = ln * clamp(lmax, 0.55, 1.0) * 0.82;
         if (kind == 1) {
-            // ivory top surface, darker front lip that shrinks when pressed
-            let lip = mix(0.075, 0.035, pressed);
+            // ivory: warm base with very faint lengthwise grain
+            let grain = (hash2(vec2<f32>(floor(v.pos.x * 0.5), floor(v.pos.y * 0.06))) - 0.5) * 0.010;
+            let base = c.rgb * (1.0 + grain);
+            // front lip (the vertical face you see at the front), shrinks when pressed
+            let lip = mix(0.065, 0.03, pressed);
             let lip_start = 1.0 - lip;
-            let front = smoothstep(lip_start - 0.004, lip_start + 0.004, t);
-            let top_shade = mix(0.55, 1.0, smoothstep(0.0, 0.12, t)) * mix(0.95, 1.03, t);
-            let fshade = 0.70 - 0.18 * clamp((t - lip_start) / max(lip, 0.001), 0.0, 1.0);
-            var shade = mix(top_shade, fshade, front);
-            shade += 0.10 * smoothstep(lip_start - 0.014, lip_start, t) * (1.0 - front);
-            shade *= 1.0 - 0.08 * smoothstep(0.7, 1.0, abs(sx));
-            shade *= 1.0 - 0.45 * smoothstep(hs.x - 1.3, hs.x, abs(v.local.x));
-            shade *= mix(1.0, 0.93, pressed);
-            col = col * shade + light * la * 0.45 * (1.0 - t) * (1.0 - front);
+            let front = smoothstep(lip_start - 0.003, lip_start + 0.003, t);
+            // top surface: a long soft falloff of light from the back (the keys sit under the
+            // fallboard, so the back is in shade), even light over the middle, slightly cooler
+            // toward the front. A pressed key tilts away from the light.
+            var top = mix(0.52, 1.0, smoothstep(0.0, 0.42, t)) * (1.0 - 0.05 * smoothstep(0.5, 1.0, t));
+            top *= 1.0 - 0.14 * pressed * smoothstep(0.1, 1.0, t);
+            // satin sheen near the front
+            let sheen = 0.03 * exp(-pow((t - 0.82) / 0.08, 2.0)) * (1.0 - pressed * 0.6);
+            // rounded long edges: darker right at the gap, a hairline highlight just inside
+            let edge = 1.0 - 0.25 * (1.0 - smoothstep(0.0, 2.0, ex));
+            let rim = 0.04 * smoothstep(0.7, 1.5, ex) * (1.0 - smoothstep(1.5, 2.8, ex));
+            // lip: rounded top edge catches the light, then the face darkens downward
+            let lip_t = clamp((t - lip_start) / max(lip, 0.001), 0.0, 1.0);
+            let lip_shade = mix(0.8, 0.5, lip_t) + 0.14 * exp(-lip_t * 9.0);
+            let shade = mix(top * edge, lip_shade * edge, front);
+            // lit key: the whole key fills with the note color, brightest where the note lands
+            // and settling toward the front, keeping the key's shape and shading
+            let lit_shade = mix(1.15, 0.78, smoothstep(0.0, 0.9, t)) * mix(1.0, edge, 0.8)
+                          * mix(1.0, lip_shade / 0.8, front);
+            let un = base * shade + vec3<f32>(sheen + rim) * (1.0 - front);
+            let on = lit * lit_shade + (vec3<f32>(sheen * 1.5 + rim) + ln * 0.05) * (1.0 - front);
+            col = mix(un, on, la);
+            // a hot core at the back where the note meets the key
+            col += mix(ln, vec3<f32>(1.0), 0.35) * la * 0.35 * exp(-t * 9.0) * (1.0 - front);
         } else {
-            // glossy black key: top face, side bevels, lighter front bevel, specular streak
-            let bevel = mix(0.14, 0.06, pressed);
-            let b0 = 1.0 - bevel;
-            let fb = smoothstep(b0 - 0.008, b0 + 0.008, t);
-            let side = smoothstep(0.6, 0.85, abs(sx)) * (1.0 - fb);
-            let k = mix(0.5, 1.0, smoothstep(0.0, 0.8, t));
-            var add = 0.010 * exp(-pow((sx + 0.3) / 0.14, 2.0)) * smoothstep(0.04, 0.35, t) * (1.0 - fb);
-            add += 0.006 * side;
-            add += fb * (0.010 + 0.022 * clamp((t - b0) / bevel, 0.0, 1.0));
-            add += 0.030 * smoothstep(b0 - 0.02, b0, t) * (1.0 - fb);
-            let tint = mix(vec3<f32>(1.0), light * 3.0 + vec3<f32>(0.2), la);
-            col = col * k + vec3<f32>(add) * tint + light * la * 0.35 * (1.0 - t);
+            // ebony lacquer: top face, sloped side bevels, a sloped front, mirror-like highlights
+            let bevel_f = mix(0.11, 0.06, pressed);
+            let b0 = 1.0 - bevel_f;
+            let fb = smoothstep(b0 - 0.02, b0 + 0.01, t);
+            let side_w = clamp(hs.x * 0.2, 1.2, 3.5);
+            let side = (1.0 - smoothstep(side_w - 0.6, side_w + 0.6, ex)) * (1.0 - fb);
+            var k = mix(0.5, 1.0, smoothstep(0.0, 0.75, t)) * (1.0 - 0.15 * pressed * t);
+            // lacquer body: lit keys glow in the note color like colored glass
+            let body = mix(c.rgb * k, lit * 0.82 * mix(1.15, 0.7, smoothstep(0.0, 0.95, t)), la);
+            // reflections: a soft window streak on the top face, a thin ridge where the top
+            // meets the bevels, and a soft sheen on the sloped front
+            let streak = exp(-pow((sx + 0.22) / 0.18, 2.0)) * smoothstep(0.05, 0.55, t) * (1.0 - smoothstep(0.7, b0, t));
+            let ridge = exp(-pow((ex - side_w) / 0.6, 2.0)) * smoothstep(0.1, 0.5, t) * (1.0 - fb);
+            let ft = clamp((t - b0) / bevel_f, 0.0, 1.0);
+            let front_hi = fb * (0.4 + 0.6 * ft) * (1.0 - 0.6 * smoothstep(0.5, 1.0, abs(sx)));
+            let front_edge = exp(-pow((t - b0) / 0.012, 2.0)) * (1.0 - smoothstep(0.6, 1.0, abs(sx)));
+            var add = 0.028 * streak + 0.012 * side * (0.4 + 0.6 * t) + 0.022 * ridge + 0.014 * front_hi + 0.02 * front_edge;
+            add *= 1.0 - 0.3 * pressed;
+            let hl = mix(vec3<f32>(1.0), ln * 0.6 + vec3<f32>(0.4), la) * (1.0 + la * 2.0);
+            col = body * (1.0 - 0.3 * side) + vec3<f32>(add) * hl;
+            col += mix(ln, vec3<f32>(1.0), 0.35) * la * 0.3 * exp(-t * 9.0) * (1.0 - fb);
         }
         let glow = glow_of(d, margin, v.params.w);
         return vec4<f32>(col * fill * c.a + light * la * glow, fill * c.a);

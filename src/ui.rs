@@ -794,6 +794,7 @@ fn tab_keyboard(ui: &mut Ui, s: &mut Settings) {
     ui.checkbox(&mut k.edge_line, "Colored line on top of keys");
     if k.edge_line {
         color(ui, "Line color", &mut k.edge_line_color);
+        slider(ui, "Line glow", &mut k.edge_glow, 0.0..=2.0);
     }
     section(ui, "LED strip");
     ui.checkbox(&mut k.led_strip, "Colored light pools along the keyboard edge");

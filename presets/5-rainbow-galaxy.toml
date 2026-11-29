@@ -30,3 +30,5 @@ twinkle = 0.5
 [bloom]
 intensity = 0.75
 threshold = 0.9
+[keys]
+edge_line_color = "#a88cff"

@@ -30,8 +30,9 @@ white_core = 0.7
 led_strip = true
 led_intensity = 0.8
 light_spill = 0.3
-edge_line_color = "#5a3060"
+edge_line_color = "#9a5a90"
 felt_color = "#3a1a40"
+edge_glow = 0.4
 [background]
 top = "#1a1038"
 bottom = "#6a3a6a"

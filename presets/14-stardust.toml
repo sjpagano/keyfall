@@ -29,6 +29,7 @@ white_core = 0.6
 [keys]
 led_strip = true
 light_spill = 0.3
+edge_line_color = "#c9b6ff"
 [background]
 top = "#0a0418"
 bottom = "#1c0a24"

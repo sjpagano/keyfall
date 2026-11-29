@@ -34,7 +34,7 @@ white_core = 0.0
 enabled = false
 [keys]
 led_strip = true
-edge_line_color = "#3050ff"
+edge_line_color = "#ff8a5a"
 white_color = "#f6f3ec"
 black_color = "#101012"
 [background]

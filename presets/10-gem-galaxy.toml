@@ -24,6 +24,7 @@ twinkle = 0.4
 led_strip = true
 light_spill = 0.3
 hit_flare = 0.6
+edge_line_color = "#8f7cff"
 [background]
 style = "nebula"
 accent = "#2a1670"

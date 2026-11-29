@@ -27,7 +27,8 @@ size = 1.6
 [keys]
 led_strip = true
 light_spill = 0.4
-edge_line_color = "#3a2010"
+edge_line_color = "#c8743a"
+edge_glow = 0.4
 [background]
 top = "#020205"
 bottom = "#07080f"
