@@ -170,6 +170,19 @@ struct Targets {
     bg_composite: wgpu::BindGroup,
 }
 
+/// An off-screen render target for video export.
+pub struct Offscreen {
+    pub w: u32,
+    pub h: u32,
+    tex: wgpu::Texture,
+    view: wgpu::TextureView,
+    buf: wgpu::Buffer,
+    row: u32,
+    targets: Option<Targets>,
+    fluid: Option<fluid::Fluid>,
+    pub bgra: bool,
+}
+
 /// egui output for one frame.
 pub struct UiPaint {
     pub prims: Vec<egui::ClippedPrimitive>,
@@ -697,7 +710,92 @@ impl Gfx {
     }
 
     pub fn render(&mut self, frame: wgpu::SurfaceTexture, list: &DrawList, s: &Settings, time: f32, ui: Option<UiPaint>) {
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let (w, h) = (self.config.width, self.config.height);
+        self.render_view(&view, w, h, list, s, time, ui);
+        self.queue.present(frame);
+    }
+
+    /// Start rendering off screen at w x h (video export). Uses its own bloom targets and smoke.
+    pub fn offscreen(&self, w: u32, h: u32) -> Offscreen {
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("export"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let row = (w * 4).div_ceil(256) * 256;
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("export-readback"),
+            size: row as u64 * h as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let targets = make_targets(
+            &self.device,
+            &self.post_layout,
+            &self.sampler,
+            &self.u_bright,
+            &self.u_down,
+            &self.u_up,
+            &self.u_streak,
+            &self.u_composite,
+            &self.u_shafts,
+            &self.dirt,
+            w,
+            h,
+        );
+        let bgra = matches!(self.config.format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
+        Offscreen { w, h, tex, view, buf, row, targets: Some(targets), fluid: None, bgra }
+    }
+
+    /// Render one frame off screen and read it back as tightly packed 4-byte pixels
+    /// (BGRA if `off.bgra`, else RGBA).
+    pub fn render_offscreen(&mut self, off: &mut Offscreen, list: &DrawList, s: &Settings, time: f32, out: &mut Vec<u8>) {
+        let Some(mut t) = off.targets.take() else { return };
+        std::mem::swap(&mut self.targets, &mut t);
+        std::mem::swap(&mut self.fluid, &mut off.fluid);
+        let view = off.view.clone();
+        self.render_view(&view, off.w, off.h, list, s, time, None);
+        std::mem::swap(&mut self.fluid, &mut off.fluid);
+        std::mem::swap(&mut self.targets, &mut t);
+        off.targets = Some(t);
+        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("export-copy") });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { texture: &off.tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &off.buf,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(off.row), rows_per_image: Some(off.h) },
+            },
+            wgpu::Extent3d { width: off.w, height: off.h, depth_or_array_layers: 1 },
+        );
+        self.queue.submit([enc.finish()]);
+        let slice = off.buf.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        {
+            let Ok(data) = slice.get_mapped_range() else {
+                off.buf.unmap();
+                return;
+            };
+            out.clear();
+            out.reserve((off.w * off.h * 4) as usize);
+            for y in 0..off.h as usize {
+                let r = y * off.row as usize;
+                out.extend_from_slice(&data[r..r + off.w as usize * 4]);
+            }
+        }
+        off.buf.unmap();
+    }
+
+    /// Render one frame of the scene (and the menu, if given) into `view` at w x h.
+    #[allow(clippy::too_many_arguments)]
+    fn render_view(&mut self, view: &wgpu::TextureView, w: u32, h: u32, list: &DrawList, s: &Settings, time: f32, ui: Option<UiPaint>) {
         self.queue.write_buffer(
             &self.globals_buf,
             0,
@@ -804,7 +902,6 @@ impl Gfx {
             self.fluid = None;
         }
 
-        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         let smoke_bg = if let Some(f) = self.fluid.as_mut() {
             let prm = fluid::Params {
@@ -888,7 +985,7 @@ impl Gfx {
             });
             self.draw_batches(&mut pass, &list.batches[split..]);
         }
-        fullscreen(&mut enc, &view, &self.p_composite, &self.targets.bg_composite, "composite");
+        fullscreen(&mut enc, view, &self.p_composite, &self.targets.bg_composite, "composite");
         let mut extra_cmds = Vec::new();
         if let Some(ui) = &ui {
             if !ui.prims.is_empty() {
@@ -898,7 +995,7 @@ impl Gfx {
                     .begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some("ui"),
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &view,
+                            view,
                             depth_slice: None,
                             resolve_target: None,
                             ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
@@ -917,7 +1014,6 @@ impl Gfx {
         if let Some(mut ui) = ui {
             self.ui_free(&mut ui.textures);
         }
-        self.queue.present(frame);
     }
 }
 

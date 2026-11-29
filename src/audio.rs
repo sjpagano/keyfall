@@ -139,6 +139,11 @@ impl AudioEngine {
         let _ = self.tx.send(AudioCmd::Params(Box::new(cfg.clone())));
     }
 
+    /// The loaded piano, if any (for rendering audio off line).
+    pub fn font(&self) -> Option<Arc<SoundFont>> {
+        self.font.clone()
+    }
+
     /// Call once per frame; picks up a finished soundfont load.
     pub fn poll(&mut self) {
         if self.need_synth.swap(false, std::sync::atomic::Ordering::Relaxed) {
@@ -707,6 +712,65 @@ pub fn synth_settings(sample_rate: u32, cfg: &AudioCfg) -> SynthesizerSettings {
     s.velocity_db = cfg.dynamics.clamp(0.25, 3.0);
     s.release_scale = cfg.release_scale.clamp(0.1, 8.0);
     s
+}
+
+/// Render MIDI events (time in seconds, already scaled for playback speed) to 48 kHz stereo,
+/// through the same synth and effects as live playback. `progress` gets 0..1.
+pub fn render_offline(
+    font: &Arc<SoundFont>,
+    cfg: &AudioCfg,
+    events: &[(f64, [u8; 3])],
+    seconds: f64,
+    progress: &dyn Fn(f32),
+) -> Result<Vec<i16>, String> {
+    let sr = 48000.0f32;
+    let st = synth_settings(sr as u32, cfg);
+    let synth = Synthesizer::new(font, &st).map_err(|e| format!("{e:?}"))?;
+    let (tx, rx) = channel();
+    let rx = Mutex::new(rx);
+    let _ = tx.send(AudioCmd::Synth(Box::new(synth)));
+    let _ = tx.send(AudioCmd::Params(Box::new(cfg.clone())));
+    let mut dsp = Dsp::new(sr);
+    let blk = 32usize;
+    let mut buf = vec![0f32; blk * 2];
+    let total = (seconds.max(0.0) * sr as f64) as usize;
+    let mut out: Vec<i16> = Vec::with_capacity(total * 2 + blk * 2);
+    let (mut k, mut t) = (0usize, 0usize);
+    while t < total {
+        while k < events.len() && events[k].0 * sr as f64 <= t as f64 {
+            let _ = tx.send(AudioCmd::Midi(events[k].1));
+            k += 1;
+        }
+        dsp.callback(&rx, &mut buf, 2);
+        out.extend(buf.iter().map(|x| (x.clamp(-1.0, 1.0) * 32767.0) as i16));
+        t += blk;
+        if t % (sr as usize * 2) < blk {
+            progress(t as f32 / total.max(1) as f32);
+        }
+    }
+    Ok(out)
+}
+
+/// 48 kHz 16-bit stereo WAV.
+pub fn write_wav(path: &std::path::Path, out: &[i16]) -> std::io::Result<()> {
+    let mut f = Vec::with_capacity(44 + out.len() * 2);
+    let data = (out.len() * 2) as u32;
+    f.extend_from_slice(b"RIFF");
+    f.extend_from_slice(&(36 + data).to_le_bytes());
+    f.extend_from_slice(b"WAVEfmt ");
+    f.extend_from_slice(&16u32.to_le_bytes());
+    f.extend_from_slice(&1u16.to_le_bytes());
+    f.extend_from_slice(&2u16.to_le_bytes());
+    f.extend_from_slice(&48000u32.to_le_bytes());
+    f.extend_from_slice(&(48000u32 * 4).to_le_bytes());
+    f.extend_from_slice(&4u16.to_le_bytes());
+    f.extend_from_slice(&16u16.to_le_bytes());
+    f.extend_from_slice(b"data");
+    f.extend_from_slice(&data.to_le_bytes());
+    for s in out {
+        f.extend_from_slice(&s.to_le_bytes());
+    }
+    std::fs::write(path, f)
 }
 
 #[cfg(test)]

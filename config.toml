@@ -169,6 +169,21 @@ auto_speed = false
 auto_speed_target = 0.9
 auto_speed_step = 0.05
 
+[export]
+width = 1920
+height = 1080
+fps = 60
+quality = 18
+folder = "videos"
+ffmpeg = ""
+lead_in = 2.0
+tail = 3.0
+
+[clips]
+enabled = true
+keep_minutes = 10.0
+folder = "clips"
+
 [particles]
 enabled = true
 burst = 26

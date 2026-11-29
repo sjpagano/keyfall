@@ -22,10 +22,11 @@ enum Tab {
     Video,
     Playback,
     Learn,
+    Clips,
     About,
 }
 
-const TABS: [(Tab, &str); 12] = [
+const TABS: [(Tab, &str); 13] = [
     (Tab::Presets, "Presets"),
     (Tab::Notes, "Notes"),
     (Tab::Colors, "Colors"),
@@ -37,6 +38,7 @@ const TABS: [(Tab, &str); 12] = [
     (Tab::Video, "Video"),
     (Tab::Playback, "Play & Record"),
     (Tab::Learn, "Learn"),
+    (Tab::Clips, "Clips"),
     (Tab::About, "About"),
 ];
 
@@ -60,6 +62,25 @@ pub enum UiAction {
     OpenFolder(PathBuf),
     /// Practice loop from A to B seconds (B <= A clears it).
     SetLoop(f64, f64),
+    StartExport,
+    CancelExport,
+    FindFfmpeg,
+    DownloadFfmpeg,
+    TakeClip,
+    ClipSelect(f64, f64),
+    ClipSave,
+    ClipPlay,
+    ClipLearn,
+    ClipExport,
+    ClipDiscard,
+}
+
+/// What the Clips tab needs to draw a clip's timeline.
+pub struct ClipView {
+    /// (start, end, pitch, velocity) in seconds from the clip's start
+    pub notes: std::sync::Arc<Vec<(f64, f64, u8, u8)>>,
+    pub length: f64,
+    pub sel: (f64, f64),
 }
 
 pub struct UiInfo {
@@ -74,12 +95,22 @@ pub struct UiInfo {
     pub fps: f64,
     pub latency_ms: f64,
     pub song: Option<(String, f64, f64, bool)>,
+    /// name of the last MIDI file opened, even after it finished
+    pub last_song: Option<String>,
+    pub clip: Option<ClipView>,
+    pub clip_msg: String,
     pub recording: bool,
     pub base_dir: PathBuf,
+    /// video export in progress: (0..1, status)
+    pub export: Option<(f32, String)>,
+    pub export_msg: String,
+    pub ffmpeg: Option<String>,
+    pub ffmpeg_busy: bool,
 }
 
 pub struct SettingsPanel {
     pub open: bool,
+    clip_drag: Option<f64>,
     tab: Tab,
     midi_inputs: Vec<String>,
     midi_outputs: Vec<String>,
@@ -99,6 +130,7 @@ impl SettingsPanel {
         Self {
             open: false,
             tab: Tab::Presets,
+            clip_drag: None,
             midi_inputs: vec![],
             midi_outputs: vec![],
             audio_outputs: vec![],
@@ -215,6 +247,18 @@ impl SettingsPanel {
         }
 
         let ctx = root.ctx().clone();
+        if let Some((p, msg)) = &info.export {
+            if !self.open {
+                egui::Area::new(egui::Id::unique("export-progress")).anchor(egui::Align2::CENTER_TOP, [0.0, 14.0]).show(&ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_width(360.0);
+                        ui.label(RichText::new("Exporting video").strong());
+                        ui.add(egui::ProgressBar::new(*p).show_percentage());
+                        ui.weak(msg);
+                    });
+                });
+            }
+        }
         if !self.open {
             let recent = self.last_mouse_move.elapsed().as_secs_f32() < 2.5 || self.started.elapsed().as_secs_f32() < 6.0;
             if recent {
@@ -266,6 +310,7 @@ impl SettingsPanel {
                         Tab::Video => tab_video(ui, s, info),
                         Tab::Playback => self.tab_playback(ui, s, info, &mut acts),
                         Tab::Learn => self.tab_learn(ui, s, info, &mut acts),
+                        Tab::Clips => self.tab_clips(ui, s, info, &mut acts),
                         Tab::About => tab_about(ui, info),
                     }
                     ui.add_space(20.0);
@@ -536,6 +581,191 @@ impl SettingsPanel {
         }
     }
 
+    fn export_section(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
+        section(ui, "Export video (MP4)");
+        if let Some((p, msg)) = &info.export {
+            ui.add(egui::ProgressBar::new(*p).show_percentage());
+            ui.label(msg);
+            if ui.button("Cancel export").clicked() {
+                acts.push(UiAction::CancelExport);
+            }
+            return;
+        }
+        let e = &mut s.export;
+        match &info.ffmpeg {
+            None if info.ffmpeg_busy => {
+                ui.weak("Getting ffmpeg ready...");
+            }
+            None => {
+                ui.label("Video export uses ffmpeg (free). It isn't on this PC yet.");
+                ui.horizontal(|ui| {
+                    if ui.button("Download ffmpeg (about 90 MB)").clicked() {
+                        acts.push(UiAction::DownloadFfmpeg);
+                    }
+                    if ui.button("Look again").clicked() {
+                        acts.push(UiAction::FindFfmpeg);
+                    }
+                });
+                ui.weak("Or put ffmpeg.exe next to piano-viz.exe.");
+            }
+            Some(_) => {}
+        }
+        let res = [(1280, 720, "720p"), (1920, 1080, "1080p"), (2560, 1440, "1440p"), (3840, 2160, "4K"), (1080, 1920, "Vertical 1080x1920 (Shorts)")];
+        let cur = res.iter().find(|r| r.0 == e.width && r.1 == e.height).map_or(format!("{}x{}", e.width, e.height), |r| r.2.to_string());
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("exres").width(200.0).selected_text(cur).show_ui(ui, |ui| {
+                for (w, h, n) in res {
+                    if ui.selectable_label(e.width == w && e.height == h, n).clicked() {
+                        e.width = w;
+                        e.height = h;
+                    }
+                }
+            });
+            ui.label("Size");
+        });
+        ui.horizontal(|ui| {
+            for f in [30, 60] {
+                ui.radio_value(&mut e.fps, f, format!("{f} fps"));
+            }
+        });
+        ui.add(egui::Slider::new(&mut e.quality, 12..=30).text("Quality (lower = sharper, bigger file)"));
+        ui.add(egui::Slider::new(&mut e.lead_in, 0.0..=8.0).text("Seconds before the first note"));
+        ui.add(egui::Slider::new(&mut e.tail, 0.0..=10.0).text("Seconds after the last note"));
+        ui.weak(format!(
+            "Uses the current look, sound and speed ({:.0}%). Your screen keeps working while it renders.",
+            s.playback.speed * 100.0
+        ));
+        let can = info.last_song.is_some() && info.ffmpeg.is_some();
+        ui.horizontal(|ui| {
+            let label = match &info.last_song {
+                Some(n) => format!("Export {n} to MP4"),
+                None => "Export song to MP4".into(),
+            };
+            if ui.add_enabled(can, egui::Button::new(RichText::new(label).strong())).clicked() {
+                acts.push(UiAction::StartExport);
+            }
+            if ui.button("Open videos folder").clicked() {
+                let f = std::path::Path::new(&s.export.folder);
+                acts.push(UiAction::OpenFolder(if f.is_absolute() { f.to_path_buf() } else { info.base_dir.join(f) }));
+            }
+        });
+        if info.last_song.is_none() {
+            ui.weak("Open a MIDI file first.");
+        }
+        if !info.export_msg.is_empty() {
+            ui.label(&info.export_msg);
+        }
+    }
+
+    fn tab_clips(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
+        section(ui, "Instant replay");
+        let c = &mut s.clips;
+        ui.checkbox(&mut c.enabled, "Always keep what I play, so I can clip it afterwards");
+        if c.enabled {
+            ui.add(egui::Slider::new(&mut c.keep_minutes, 1.0..=30.0).text("Minutes to keep").fixed_decimals(0));
+        }
+        let label = format!("Clip the last {:.0} minutes  (F8)", c.keep_minutes);
+        if ui.add_enabled(c.enabled, egui::Button::new(RichText::new(label).strong())).clicked() {
+            acts.push(UiAction::TakeClip);
+        }
+        let Some(clip) = &info.clip else {
+            ui.weak("Play something, then press F8. Nothing is saved until you choose to.");
+            return;
+        };
+        section(ui, "Trim");
+        ui.weak("Drag across the timeline to choose the part to keep.");
+        let (len, (mut a, mut b)) = (clip.length.max(0.1), clip.sel);
+        let w = ui.available_width().max(200.0);
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 110.0), egui::Sense::click_and_drag());
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 6.0, Color32::from_rgb(10, 12, 20));
+        let x_of = |t: f64| rect.left() + (t / len) as f32 * rect.width();
+        let t_of = |x: f32| ((x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64 * len;
+        for &(s0, s1, pitch, _) in clip.notes.iter() {
+            let y = rect.bottom() - 6.0 - (pitch.clamp(21, 108) - 21) as f32 / 87.0 * (rect.height() - 12.0);
+            let inside = s1 >= a && s0 <= b;
+            let col = if inside { Color32::from_rgb(110, 170, 255) } else { Color32::from_rgb(60, 70, 90) };
+            let x0 = x_of(s0);
+            p.rect_filled(egui::Rect::from_min_max(egui::pos2(x0, y - 1.5), egui::pos2(x_of(s1).max(x0 + 1.5), y + 1.5)), 1.0, col);
+        }
+        let shade = Color32::from_black_alpha(140);
+        p.rect_filled(egui::Rect::from_min_max(rect.min, egui::pos2(x_of(a), rect.bottom())), 0.0, shade);
+        p.rect_filled(egui::Rect::from_min_max(egui::pos2(x_of(b), rect.top()), rect.max), 0.0, shade);
+        for t in [a, b] {
+            p.line_segment([egui::pos2(x_of(t), rect.top()), egui::pos2(x_of(t), rect.bottom())], egui::Stroke::new(2.0, Color32::from_rgb(255, 210, 120)));
+        }
+        if resp.drag_started() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                self.clip_drag = Some(t_of(pos.x));
+            }
+        }
+        if let (Some(t0), Some(pos)) = (self.clip_drag, resp.interact_pointer_pos()) {
+            if resp.dragged() {
+                let t1 = t_of(pos.x);
+                (a, b) = (t0.min(t1), t0.max(t1));
+                if b - a > 0.2 {
+                    acts.push(UiAction::ClipSelect(a, b));
+                }
+            }
+        }
+        if resp.drag_stopped() {
+            self.clip_drag = None;
+        }
+        ui.horizontal(|ui| {
+            ui.label(format!("Keeping {} to {} ({:.0} s)", mmss(a), mmss(b), b - a));
+        });
+        ui.horizontal(|ui| {
+            let last_note = clip.notes.iter().map(|n| n.1).fold(0.0, f64::max);
+            for (secs, name) in [(30.0, "Last 30 s"), (60.0, "Last minute"), (120.0, "Last 2 min")] {
+                if ui.small_button(name).clicked() {
+                    let end = (last_note + 0.5).min(len);
+                    acts.push(UiAction::ClipSelect((end - secs).max(0.0), end));
+                }
+            }
+            if ui.small_button("Everything").clicked() {
+                let first = clip.notes.first().map_or(0.0, |n| n.0);
+                acts.push(UiAction::ClipSelect((first - 0.25).max(0.0), (last_note + 0.5).min(len)));
+            }
+        });
+        ui.horizontal(|ui| {
+            let mut aa = a;
+            let mut bb = b;
+            let r1 = ui.add(egui::DragValue::new(&mut aa).range(0.0..=len).speed(0.05).prefix("start ").suffix(" s").fixed_decimals(1));
+            let r2 = ui.add(egui::DragValue::new(&mut bb).range(0.0..=len).speed(0.05).prefix("end ").suffix(" s").fixed_decimals(1));
+            if (r1.changed() || r2.changed()) && bb > aa {
+                acts.push(UiAction::ClipSelect(aa, bb));
+            }
+        });
+        section(ui, "Use it");
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Play it").clicked() {
+                acts.push(UiAction::ClipPlay);
+            }
+            if ui.button("Save as MIDI").clicked() {
+                acts.push(UiAction::ClipSave);
+            }
+            if ui.button("Learn it").clicked() {
+                acts.push(UiAction::ClipLearn);
+            }
+            if ui.add_enabled(info.ffmpeg.is_some() && info.export.is_none(), egui::Button::new("Export to MP4")).clicked() {
+                acts.push(UiAction::ClipExport);
+            }
+            if ui.button("Discard").clicked() {
+                acts.push(UiAction::ClipDiscard);
+            }
+        });
+        if info.ffmpeg.is_none() {
+            ui.weak("MP4 export needs ffmpeg (see Play & Record).");
+        }
+        if !info.clip_msg.is_empty() {
+            ui.label(&info.clip_msg);
+        }
+        if ui.button("Open clips folder").clicked() {
+            let f = std::path::Path::new(&s.clips.folder);
+            acts.push(UiAction::OpenFolder(if f.is_absolute() { f.to_path_buf() } else { info.base_dir.join(f) }));
+        }
+    }
+
     fn tab_learn(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
         section(ui, "Song");
         ui.horizontal(|ui| {
@@ -674,6 +904,8 @@ impl SettingsPanel {
         ui.add(egui::Slider::new(&mut s.playback.lead_in, 0.0..=10.0).text("Lead-in (s)"));
         ui.checkbox(&mut s.playback.loop_playback, "Loop");
         ui.checkbox(&mut s.playback.rising_notes_from_file, "Also show rising notes for file playback");
+
+        self.export_section(ui, s, info, acts);
 
         section(ui, "Recording");
         let label = if info.recording { "Stop and save recording" } else { "Start recording" };

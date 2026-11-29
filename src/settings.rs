@@ -21,6 +21,8 @@ pub struct Settings {
     pub keys: KeysCfg,
     pub labels: LabelsCfg,
     pub learn: LearnCfg,
+    pub export: ExportCfg,
+    pub clips: ClipsCfg,
     pub particles: ParticlesCfg,
     pub ripples: RipplesCfg,
     pub smoke: SmokeCfg,
@@ -207,6 +209,55 @@ impl Default for LayoutCfg {
             octave_lines: true,
             octave_line_color: "#ffffff".into(),
             octave_line_alpha: 0.05,
+        }
+    }
+}
+
+/// Instant replay of your own playing.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ClipsCfg {
+    /// Keep what you play in memory so you can clip it afterwards.
+    pub enabled: bool,
+    /// How far back to keep, in minutes.
+    pub keep_minutes: f64,
+    /// Where saved clips go (relative to the app folder unless absolute).
+    pub folder: String,
+}
+impl Default for ClipsCfg {
+    fn default() -> Self {
+        Self { enabled: true, keep_minutes: 10.0, folder: "clips".into() }
+    }
+}
+
+/// Video export of a MIDI file.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ExportCfg {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    /// x264 quality: lower is better and bigger (18 looks like the original, 23 is smaller).
+    pub quality: u32,
+    /// Where videos go (relative to the app folder unless absolute).
+    pub folder: String,
+    /// Path to ffmpeg; empty = next to the app, then on PATH.
+    pub ffmpeg: String,
+    /// Seconds of empty lead-in before the first note, and after the last one.
+    pub lead_in: f64,
+    pub tail: f64,
+}
+impl Default for ExportCfg {
+    fn default() -> Self {
+        Self {
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            quality: 18,
+            folder: "videos".into(),
+            ffmpeg: String::new(),
+            lead_in: 2.0,
+            tail: 3.0,
         }
     }
 }
@@ -791,7 +842,7 @@ impl Default for RecordingCfg {
 
 pub const CONFIG_VERSION: u32 = 8;
 /// Sections a preset never touches.
-const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "learn", "playback", "recording"];
+const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "learn", "export", "clips", "playback", "recording"];
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
 pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("1-classic.toml", include_str!("../presets/1-classic.toml")),

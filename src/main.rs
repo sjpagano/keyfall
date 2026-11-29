@@ -15,6 +15,8 @@ mod log;
 mod audio;
 mod gfx;
 mod learn;
+mod export;
+mod clips;
 mod midi;
 mod scene;
 mod settings;
@@ -87,6 +89,18 @@ struct App {
     title_extra: String,
     pending_file: Option<PathBuf>,
     demo: Option<Demo>,
+    export: Option<export::ExportJob>,
+    export_msg: String,
+    ffmpeg: Option<PathBuf>,
+    ffmpeg_rx: Option<Receiver<Option<PathBuf>>>,
+    ffmpeg_dl: Option<Receiver<Result<PathBuf, String>>>,
+    /// `--export`: export the file given on the command line, then quit
+    auto_export: bool,
+    /// the last MIDI file opened (kept after it finishes, for export)
+    last_song: Option<Song>,
+    clip_buf: clips::ClipBuffer,
+    clip: Option<clips::Clip>,
+    clip_msg: String,
 }
 
 /// `--demo`: plays a looping chord pattern as if from a keyboard, to preview effects without one.
@@ -201,6 +215,16 @@ impl App {
             title_extra: String::new(),
             pending_file,
             demo: None,
+            export: None,
+            export_msg: String::new(),
+            ffmpeg: None,
+            ffmpeg_rx: None,
+            ffmpeg_dl: None,
+            auto_export: std::env::args().any(|a| a == "--export"),
+            last_song: None,
+            clip_buf: clips::ClipBuffer::default(),
+            clip: None,
+            clip_msg: String::new(),
         }
     }
 
@@ -354,7 +378,14 @@ impl App {
 
     fn load_song(&mut self, path: PathBuf) {
         match Song::load(&path) {
-            Ok(song) => {
+            Ok(song) => self.set_song(song),
+            Err(e) => self.flash(format!("can't load {}: {e}", path.display())),
+        }
+    }
+
+    fn set_song(&mut self, song: Song) {
+        {
+            {
                 self.stop_song_sound();
                 let mut chans: Vec<u8> = song.notes.iter().map(|n| n.ch + 1).collect();
                 chans.sort();
@@ -370,10 +401,26 @@ impl App {
                 );
                 self.flash(format!("playing {}", song.name));
                 self.learn = Some(learn::Learn::new(&song, &self.s.learn));
+                self.last_song = Some(song.clone());
                 self.player = Some(Player::new(song, self.s.playback.lead_in));
             }
-            Err(e) => self.flash(format!("can't load {}: {e}", path.display())),
         }
+    }
+
+    fn take_clip(&mut self) {
+        if !self.s.clips.enabled {
+            self.flash("instant replay is off (Clips tab)".into());
+            return;
+        }
+        if self.clip_buf.is_empty() {
+            self.clip = None;
+            self.flash("nothing played to clip yet".into());
+        } else {
+            self.clip = self.clip_buf.snapshot(Instant::now());
+            self.flash("clip taken - trim it in the Clips tab".into());
+        }
+        self.panel.open = true;
+        self.panel.set_tab("clips");
     }
 
     fn stop_song_sound(&mut self) {
@@ -447,6 +494,97 @@ impl App {
         } else {
             self.recorder = Some(Recorder::start());
             self.flash("recording...".into());
+        }
+    }
+
+    fn look_for_ffmpeg(&mut self) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (cfg, base) = (self.s.export.ffmpeg.clone(), self.mgr.base_dir.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(export::find_ffmpeg(&cfg, &base));
+        });
+        self.ffmpeg_rx = Some(rx);
+    }
+
+    fn start_export(&mut self) {
+        if self.export.is_some() {
+            return;
+        }
+        let Some(song) = self.player.as_ref().map(|p| p.song.clone()).or_else(|| self.last_song.clone()) else {
+            self.export_msg = "Open a MIDI file first".into();
+            return;
+        };
+        let Some(ff) = self.ffmpeg.clone() else {
+            self.export_msg = "ffmpeg is needed for video export".into();
+            return;
+        };
+        let font = self.audio.font();
+        if font.is_none() && self.audio.is_loading() {
+            self.export_msg = "The piano sound is still loading, try again in a moment".into();
+            return;
+        }
+        let Some(gfx) = self.gfx.as_ref() else { return };
+        match export::ExportJob::start(gfx, &self.s, song, font, &self.mgr.base_dir, ff) {
+            Ok(j) => {
+                log!("Exporting to {}", j.out.display());
+                self.export_msg.clear();
+                self.export = Some(j);
+            }
+            Err(e) => self.export_msg = format!("Export failed: {e}"),
+        }
+    }
+
+    /// Background work for export and the ffmpeg search/download.
+    fn poll_export(&mut self) {
+        if let Some(rx) = &self.ffmpeg_rx {
+            if let Ok(p) = rx.try_recv() {
+                self.ffmpeg = p;
+                self.ffmpeg_rx = None;
+            }
+        }
+        if let Some(rx) = &self.ffmpeg_dl {
+            if let Ok(r) = rx.try_recv() {
+                self.ffmpeg_dl = None;
+                match r {
+                    Ok(p) => {
+                        self.export_msg = format!("ffmpeg ready ({})", p.display());
+                        self.ffmpeg = Some(p);
+                    }
+                    Err(e) => self.export_msg = format!("Couldn't get ffmpeg: {e}"),
+                }
+            }
+        }
+        if self.auto_export && self.export.is_none() && self.ffmpeg_rx.is_none() {
+            if self.last_song.is_some() && self.ffmpeg.is_some() && !self.audio.is_loading() {
+                self.start_export();
+                if self.export.is_none() {
+                    log!("{}", self.export_msg);
+                    std::process::exit(1);
+                }
+            } else if self.ffmpeg.is_none() {
+                log!("--export: ffmpeg not found");
+                std::process::exit(1);
+            }
+        }
+        let (Some(job), Some(gfx)) = (self.export.as_mut(), self.gfx.as_mut()) else { return };
+        match job.step(gfx, &self.s, 40.0) {
+            export::Step::Working => {}
+            export::Step::Done(p) => {
+                log!("Export finished: {}", p.display());
+                self.export_msg = format!("Saved {}", p.display());
+                self.export = None;
+                if self.auto_export {
+                    std::process::exit(0);
+                }
+            }
+            export::Step::Failed(e) => {
+                log!("Export failed: {e}");
+                self.export_msg = format!("Export failed: {e}");
+                self.export = None;
+                if self.auto_export {
+                    std::process::exit(1);
+                }
+            }
         }
     }
 
@@ -524,6 +662,58 @@ impl App {
                 self.player = None;
                 self.learn = None;
             }
+            UiAction::TakeClip => self.take_clip(),
+            UiAction::ClipSelect(a, b) => {
+                if let Some(c) = self.clip.as_mut() {
+                    c.sel = (a.clamp(0.0, c.length), b.clamp(0.0, c.length));
+                }
+            }
+            UiAction::ClipDiscard => self.clip = None,
+            UiAction::ClipSave => {
+                if let Some(c) = &self.clip {
+                    let f = Path::new(&self.s.clips.folder);
+                    let folder = if f.is_absolute() { f.to_path_buf() } else { self.mgr.base_dir.join(f) };
+                    match c.save(&folder) {
+                        Ok(p) => {
+                            self.clip_msg = format!("Saved {}", p.display());
+                            self.flash(self.clip_msg.clone());
+                        }
+                        Err(e) => self.clip_msg = format!("Couldn't save: {e}"),
+                    }
+                }
+            }
+            UiAction::ClipPlay | UiAction::ClipLearn | UiAction::ClipExport => {
+                if let Some(song) = self.clip.as_ref().map(|c| c.to_song()) {
+                    self.set_song(song);
+                    match a {
+                        UiAction::ClipLearn => {
+                            if self.s.learn.mode == "off" {
+                                self.s.learn.mode = "wait".into();
+                            }
+                            self.panel.set_tab("learn");
+                        }
+                        UiAction::ClipExport => {
+                            self.start_export();
+                            self.panel.set_tab("play");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            UiAction::StartExport => self.start_export(),
+            UiAction::CancelExport => {
+                if let Some(mut e) = self.export.take() {
+                    e.cancel();
+                    self.export_msg = "Export cancelled".into();
+                }
+            }
+            UiAction::FindFfmpeg => self.look_for_ffmpeg(),
+            UiAction::DownloadFfmpeg => {
+                if self.ffmpeg_dl.is_none() {
+                    self.export_msg = "Downloading ffmpeg...".into();
+                    self.ffmpeg_dl = Some(export::download_ffmpeg(self.mgr.base_dir.clone()));
+                }
+            }
             UiAction::SetLoop(a, b) => {
                 self.s.learn.loop_a = a;
                 self.s.learn.loop_b = b;
@@ -557,6 +747,7 @@ impl App {
             Key::Named(NamedKey::F11) => self.s.display.fullscreen = !self.s.display.fullscreen,
             Key::Named(NamedKey::Enter) if self.mods.alt_key() => self.s.display.fullscreen = !self.s.display.fullscreen,
             Key::Named(NamedKey::Space) => self.play_pause(),
+            Key::Named(NamedKey::F8) => self.take_clip(),
             Key::Named(NamedKey::ArrowLeft) => self.seek(-5.0),
             Key::Named(NamedKey::ArrowRight) => self.seek(5.0),
             Key::Named(NamedKey::Home) => self.seek_to(-self.s.playback.lead_in),
@@ -636,8 +827,15 @@ impl App {
             fps: self.fps_last,
             latency_ms: self.lat_last,
             song: self.player.as_ref().map(|p| (p.song.name.clone(), p.pos, p.song.duration, p.playing)),
+            last_song: self.last_song.as_ref().map(|s| s.name.clone()),
+            clip: self.clip.as_ref().map(|c| ui::ClipView { notes: c.notes.clone(), length: c.length, sel: c.sel }),
+            clip_msg: self.clip_msg.clone(),
             recording: self.recorder.is_some(),
             base_dir: self.mgr.base_dir.clone(),
+            export: self.export.as_ref().map(|e| e.progress()),
+            export_msg: self.export_msg.clone(),
+            ffmpeg: self.ffmpeg.as_ref().map(|p| p.display().to_string()),
+            ffmpeg_busy: self.ffmpeg_rx.is_some() || self.ffmpeg_dl.is_some(),
         };
         let mut acts = Vec::new();
         let panel = &mut self.panel;
@@ -723,6 +921,9 @@ impl App {
             if let Some(r) = self.recorder.as_mut() {
                 r.push(ev.t, ev.bytes, ev.len);
             }
+            if self.s.clips.enabled {
+                self.clip_buf.push(ev.t, ev.bytes, ev.len, self.s.clips.keep_minutes.clamp(0.5, 60.0) * 60.0);
+            }
             if (ev.bytes[0] & 0xF0) == 0x90 {
                 oldest = Some(oldest.map_or(ev.t, |o: Instant| o.min(ev.t)));
             }
@@ -732,12 +933,21 @@ impl App {
             d.tick(now, &mut evs);
             for b in evs {
                 self.scene.midi(b, now, false, &self.s);
+                if self.s.clips.enabled {
+                    self.clip_buf.push(Instant::now(), b, 3, self.s.clips.keep_minutes.clamp(0.5, 60.0) * 60.0);
+                }
                 if self.play_live.load(Ordering::Relaxed) {
                     self.audio_tx.midi(b);
                 }
             }
         }
 
+        // test hook: PV_TEST_CLIP=seconds takes a clip that long after start
+        if let Some(secs) = std::env::var("PV_TEST_CLIP").ok().and_then(|v| v.parse::<f64>().ok()) {
+            if self.clip.is_none() && now > secs {
+                self.take_clip();
+            }
+        }
         // file playback
         let mut due = Vec::new();
         let mut finished = false;
@@ -823,6 +1033,7 @@ impl App {
         let gfx = self.gfx.as_mut().unwrap();
         self.list.dt = dt;
         gfx.render(frame, &self.list, &self.s, now as f32, ui_paint);
+        self.poll_export();
 
         if let Some(o) = oldest {
             let l = o.elapsed().as_secs_f64() * 1000.0;
@@ -989,6 +1200,7 @@ fn main() {
     let event_loop = EventLoop::new().expect("event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App::new(file);
+    app.look_for_ffmpeg();
     if let Some(i) = args.iter().position(|a| a == "--preset") {
         if let Some(n) = args.get(i + 1).and_then(|v| v.parse::<usize>().ok()) {
             app.apply_preset(Some(n.saturating_sub(1)));

@@ -21,6 +21,7 @@ pub struct SongNote {
     pub end: f64,
 }
 
+#[derive(Clone)]
 pub struct Song {
     pub name: String,
     pub events: Vec<SongEvent>,
@@ -71,6 +72,13 @@ impl Song {
                 _ => {}
             }
         }
+        let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok(Song::from_events(name, events, t))
+    }
+
+    /// Build a song from time-sorted events (e.g. a clip of live playing).
+    pub fn from_events(name: String, events: Vec<SongEvent>, duration: f64) -> Song {
+        let t = duration;
         // Pair note on/off into notes.
         let mut open: Vec<Vec<(f64, u8, u8)>> = vec![Vec::new(); 16 * 128];
         let mut notes = Vec::new();
@@ -95,8 +103,7 @@ impl Song {
             }
         }
         notes.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap());
-        let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        Ok(Song { name, events, notes, duration: t })
+        Song { name, events, notes, duration: t }
     }
 }
 
@@ -168,13 +175,25 @@ impl Recorder {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let path = folder.join(format!("recording-{stamp}.mid"));
+        save_midi(&path, &self.events)?;
+        Ok(path)
+    }
+
+    pub fn len(&self) -> usize {
+        self.events.len()
+    }
+}
+
+/// Write (seconds, bytes, length) events as a type 0 MIDI file at 120 BPM.
+pub fn save_midi(path: &Path, events: &[(f64, [u8; 3], u8)]) -> Result<(), String> {
+    {
         // 120 BPM, 480 PPQ => 960 ticks per second.
         let mut track: Vec<TrackEvent> = vec![TrackEvent {
             delta: 0.into(),
             kind: TrackEventKind::Meta(MetaMessage::Tempo(500_000.into())),
         }];
         let mut last_tick = 0u64;
-        for (t, b, len) in &self.events {
+        for (t, b, len) in events {
             let Ok(LiveEvent::Midi { channel, message }) = LiveEvent::parse(&b[..*len as usize]) else { continue };
             let tick = (t * 960.0).round() as u64;
             let delta = (tick.saturating_sub(last_tick)).min(0x0FFF_FFFF) as u32;
@@ -184,11 +203,7 @@ impl Recorder {
         }
         track.push(TrackEvent { delta: 0.into(), kind: TrackEventKind::Meta(MetaMessage::EndOfTrack) });
         let smf = Smf { header: Header::new(Format::SingleTrack, Timing::Metrical(480.into())), tracks: vec![track] };
-        smf.save(&path).map_err(|e| e.to_string())?;
-        Ok(path)
-    }
-
-    pub fn len(&self) -> usize {
-        self.events.len()
+        smf.save(path).map_err(|e| e.to_string())?;
+        Ok(())
     }
 }
