@@ -753,6 +753,19 @@ const OLD_PRESET_HASHES: &[u64] = &[
     0x0d1ab0adf189c0c4, // 20-noir
     0x2f992d6c19aabfdd, // 21-confetti-day
     0xea9cb25d639deba7, // 22-glitch
+    // clean-look rework, first versions
+    0x7cc345d9d6c4195c, // 10-gem-galaxy @8a9975f
+    0x932a88f95f92f5f9, // 14-stardust @8a9975f
+    0x200a8ad0a517ec70, // 17-arcade @8a9975f
+    0xad65ff6bc7dc6219, // 21-confetti-day @8a9975f
+    0x274dddf1e4554397, // 22-glitch @8a9975f
+    0xf8bf891f158727b4, // 3-fireworks @8a9975f
+    0x88cb9a34118b4c30, // 4-ripples @8a9975f
+    0xc99045369144d760, // 5-rainbow-galaxy @8a9975f
+    0x9819607347178bf4, // 7-cinematic-smoke @8a9975f
+    0xaa417fe9aa5e265f, // 25-particle-storm @e0c828e
+    0x24359c70b32b2099, // 26-black-midi @e0c828e
+    0xa85ef9d69da07704, // 27-led-rig @e0c828e
 ];
 
 pub fn preset_hash(text: &str) -> u64 {
