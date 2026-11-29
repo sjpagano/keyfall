@@ -1,60 +1,47 @@
-# Hollow golden notes, fire-colored embers and warm smoke over an orange horizon.
+# Hollow golden outlines, lots of fire embers floating up and warm smoke over a low orange glow.
 [colors]
 scheme = "single"
-single = "#ffae3d"
+single = "#ffa83d"
 velocity_brightness = 0.3
 [notes]
-texture = "plasma"
-texture_amount = 0.5
-texture_speed = 1.4
-approach_glow = 0.7
-contact_flash = 1.2
+emissive = 1.6
+glow_size = 12.0
+glow_strength = 0.45
+corner_radius = 4.0
+approach_glow = 0.4
+contact_flash = 0.9
+gradient = 0.3
 style = "hollow"
 outline = 2.0
-emissive = 2.2
-glow_size = 14.0
-glow_strength = 0.5
-corner_radius = 4.0
 [smoke]
-shading = 0.8
 enabled = true
-intensity = 0.7
-amount = 0.8
-speed = 520.0
-swirl = 26.0
-linger = 1.8
+intensity = 0.4
+amount = 0.6
+speed = 420.0
+linger = 1.6
+shading = 0.8
 [particles]
 style = "embers"
 color_mode = "fire"
-burst = 40
-emit_rate = 60.0
-speed = 300.0
-gravity = -90.0
+burst = 22
+emit_rate = 32.0
+speed = 220.0
+gravity = -80.0
 drag = 0.9
-turbulence = 160.0
-lifetime = 2.2
-size = 2.6
+turbulence = 120.0
+lifetime = 1.6
+size = 2.0
 white_core = 0.2
 [keys]
 led_strip = true
-led_intensity = 1.4
-light_spill = 1.0
-horizon_glow = 1.0
+light_spill = 0.4
+horizon_glow = 0.3
 horizon_color = "#ff6a1f"
 edge_line_color = "#ff7a2a"
 felt_color = "#2a0f06"
 [background]
 top = "#030101"
-bottom = "#0d0402"
+bottom = "#0b0402"
 [bloom]
-intensity = 1.1
-radius = 7
-scatter = 0.75
-threshold = 0.75
-[post]
-light_shafts = 0.5
-shaft_length = 0.6
-streaks = 0.25
-streak_tint = "#ffb070"
-grain = 0.2
-contrast = 1.08
+intensity = 0.75
+threshold = 0.9

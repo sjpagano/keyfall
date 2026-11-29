@@ -1,19 +1,36 @@
-# Saturated neon bars with heavy bloom.
+# Neon tubes in magenta and cyan on deep violet, with light beams shining up from pressed keys.
 [colors]
 scheme = "hands"
 left_hand = "#ff2bd6"
-right_hand = "#00f0ff"
+right_hand = "#00e5ff"
 [notes]
-emissive = 2.4
-glow_size = 18.0
-glow_strength = 0.75
-corner_radius = 8.0
-[bloom]
-intensity = 1.1
-threshold = 0.8
-radius = 5
+style = "neon"
+style_amount = 0.8
+emissive = 1.8
+glow_size = 12.0
+glow_strength = 0.5
+corner_radius = 6.0
+contact_flash = 0.8
+[particles]
+style = "sparks"
+burst = 12
+emit_rate = 18.0
+speed = 320.0
+gravity = 800.0
+lifetime = 0.7
+size = 1.6
+color_mode = "white"
 [keys]
 edge_line_color = "#ff2bd6"
+led_intensity = 1.2
+beams = true
+beam_intensity = 0.8
+beam_width = 3.5
+beam_length = 0.75
 [background]
-top = "#020005"
-bottom = "#120020"
+top = "#06001a"
+bottom = "#1a0033"
+[bloom]
+intensity = 0.8
+threshold = 0.9
+radius = 6

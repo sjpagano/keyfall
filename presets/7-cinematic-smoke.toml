@@ -1,48 +1,41 @@
-# Neon tubes over colored smoke that rises from the keys, with lens streaks and film grain.
+# Movie-poster look: amber and teal notes with thick colored smoke rolling up from the keys.
 [colors]
 scheme = "hands"
-left_hand = "#ff3d7f"
-right_hand = "#2fc9ff"
+left_hand = "#ff9a3c"
+right_hand = "#2fd0d8"
 [notes]
-bevel = 0.5
-contact_flash = 1.0
-style = "neon"
-emissive = 2.0
-glow_size = 16.0
-glow_strength = 0.6
-corner_radius = 6.0
+emissive = 1.6
+glow_size = 12.0
+glow_strength = 0.45
+bevel = 0.3
+contact_flash = 0.8
 [smoke]
-shading = 0.9
 enabled = true
-intensity = 0.8
-amount = 0.9
+intensity = 0.7
+amount = 0.85
+speed = 380.0
+linger = 2.0
+shading = 0.8
 [particles]
 style = "sparks"
-burst = 18
-emit_rate = 20.0
-speed = 420.0
+burst = 12
+emit_rate = 16.0
+speed = 320.0
 gravity = 700.0
-size = 2.2
+lifetime = 0.8
+size = 1.6
 [keys]
-hit_flare = 0.8
 led_strip = true
-led_intensity = 1.2
-light_spill = 0.8
-edge_line_color = "#30121c"
+light_spill = 0.4
+edge_line_color = "#3a2010"
 [background]
 top = "#020205"
-bottom = "#06070f"
-style = "nebula"
-accent = "#1a1240"
-accent2 = "#0a2a3a"
-intensity = 0.35
+bottom = "#07080f"
 [bloom]
-intensity = 1.0
-radius = 7
-scatter = 0.7
+intensity = 0.75
+threshold = 0.9
+radius = 6
 [post]
-lens_dirt = 0.5
-streaks = 0.35
-grain = 0.25
-chromatic = 0.25
-vignette = 0.5
+vignette = 0.55
+streaks = 0.15
+streak_tint = "#ffd0a0"

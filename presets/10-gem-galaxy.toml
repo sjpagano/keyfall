@@ -1,43 +1,35 @@
-# Rainbow gem notes with sparkling streaks over a drifting nebula and stars.
+# Rainbow gem notes that flash a star glint when they land, over a blue nebula.
 [colors]
 scheme = "rainbow"
-saturation = 0.85
+saturation = 0.8
 [notes]
-texture = "facets"
-texture_amount = 0.55
-contact_flash = 0.9
 style = "gem"
-emissive = 1.7
-glow_size = 14.0
-glow_strength = 0.55
+style_amount = 1.0
+emissive = 1.5
+glow_size = 10.0
+glow_strength = 0.4
 corner_radius = 5.0
+contact_flash = 0.8
 [particles]
 style = "sparks"
-burst = 26
-emit_rate = 30.0
-speed = 520.0
-gravity = 600.0
-size = 2.0
-twinkle = 0.5
-stretch = 0.05
-[ripples]
-enabled = false
+burst = 14
+emit_rate = 18.0
+speed = 360.0
+gravity = 700.0
+lifetime = 0.8
+size = 1.6
+twinkle = 0.4
 [keys]
-hit_flare = 0.9
 led_strip = true
-light_spill = 0.6
+light_spill = 0.3
+hit_flare = 0.6
 [background]
 style = "nebula"
-accent = "#3a1c8c"
-accent2 = "#0c6f8f"
-intensity = 0.55
-stars = 350
-star_brightness = 0.8
+accent = "#2a1670"
+accent2 = "#0a5a74"
+intensity = 0.18
+stars = 200
+star_brightness = 0.5
 [bloom]
-intensity = 1.0
-radius = 7
-[post]
-lens_dirt = 0.6
-streaks = 0.5
-chromatic = 0.3
-grain = 0.1
+intensity = 0.7
+threshold = 0.9

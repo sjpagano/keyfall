@@ -1,12 +1,16 @@
-# Flat look, no effects. Lightest on the GPU.
+# Flat pastel notes on charcoal, no glow or particles. Elegant and the lightest on the GPU.
 [colors]
-scheme = "single"
+scheme = "hands"
 single = "#e8e8e8"
+left_hand = "#f2a6bd"
+right_hand = "#a6d6f2"
 [notes]
 glow_strength = 0.0
 emissive = 1.0
 attack_flash = 0.0
-corner_radius = 2.0
+corner_radius = 4.0
+gradient = 0.3
+edge_highlight = 0.35
 [particles]
 enabled = false
 [ripples]
@@ -19,3 +23,6 @@ edge_line = false
 [post]
 vignette = 0.0
 tonemap = "none"
+[background]
+top = "#0c0d12"
+bottom = "#16181f"

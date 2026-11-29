@@ -125,14 +125,36 @@ notes are: 1.0 matches SeeMusic, so soft and medium playing stays full and uses 
   28-tap march at quarter resolution, and lens dirt is one texture read, so the newest effects add a
   fraction of a millisecond of GPU time and nothing to input latency.
 
-Presets 7 to 14 (Cinematic smoke, Aurora glass, Fire, Gem galaxy, Crystal cathedral, Molten core,
-Frozen, Stardust) show off the newer effects. Presets 15 to 22 are deliberately different worlds:
-Synthwave (retro grid and sunset, CRT), Sumi ink (ink blooming on paper), Arcade (8-bit pixels and
-dithered palette), Hyperspace (comet notes in a star warp), Deep sea (bubble notes, underwater light),
-Noir (black and white film), Confetti day (bright daytime party) and Glitch (the picture tears on loud
-hits). Press the number keys 7, 8 and 9, or pick one in the
-Presets tab. Built-in presets you haven't edited are updated automatically when you install a new
-version.
+Every preset has one signature effect and keeps the rest calm, in the style of the clean, glowing
+piano videos on YouTube: soft glow, fine particles, quiet backgrounds, no film grain or lens clutter.
+
+| # | Preset | Look |
+|---|---|---|
+| 1 | Classic | Clean two-hand bars with a soft glow and small sparks at the keys. |
+| 2 | Neon | Neon tubes in magenta and cyan on deep violet, with light beams shining up from pressed keys. |
+| 3 | Fireworks | Warm white notes that set off rainbow spark fireworks on every hit, under a few stars. |
+| 4 | Ripples | Pitch-colored notes on deep teal. Each key sends out a thin ring of light across the water-like dark. |
+| 5 | Rainbow galaxy | Rainbow notes in a purple-pink galaxy full of stars, with glowing motes drifting up from the keys. |
+| 6 | Minimal | Flat pastel notes on charcoal, no glow or particles. Elegant and the lightest on the GPU. |
+| 7 | Cinematic smoke | Movie-poster look: amber and teal notes with thick colored smoke rolling up from the keys. |
+| 8 | Aurora glass | Clear glass notes in violet and mint under a faint aurora. |
+| 9 | Fire | Hollow golden outlines, lots of fire embers floating up and warm smoke over a low orange glow. |
+| 10 | Gem galaxy | Rainbow gem notes that flash a star glint when they land, over a blue nebula. |
+| 11 | Crystal cathedral | Bevelled crystal notes with god rays streaming up from every key that plays. |
+| 12 | Molten core | Notes of flowing molten lava, red in the left hand and gold in the right, with embers. |
+| 13 | Frozen | Frosted ice-glass notes, icy keys, a pale shimmer overhead and twinkling frost glints. |
+| 14 | Stardust | Soft pastel rainbow pills filled with twinkling stardust, on a plum night sky. |
+| 15 | Synthwave | Retro synthwave: a dim neon grid and sunset behind clean pink and cyan bars. |
+| 16 | Sumi ink | Ink on paper: dark rounded notes on warm paper, with ink clouds blooming from the keys. No glow. |
+| 17 | Arcade | Arcade: chunky retro pixels, square notes in bold primary colors with bright outlines, pixel bits and a starfield. |
+| 18 | Hyperspace | Hyperspace: glowing comet notes racing through a calm starfield that streaks faintly when you play hard. |
+| 19 | Deep sea | Deep sea: soft bubble notes in teal and blue, gentle underwater light and a few rising bubbles. |
+| 20 | Noir | Black and warm white only, soft smoke and a gentle vignette. |
+| 21 | Confetti day | Daytime: a bright pastel sky, glossy candy notes and a little confetti on each hit. |
+| 22 | Glitch | Cyber: hollow pink and acid-green notes with pixel bursts; the picture flickers on loud hits. |
+
+Press 1 to 9 or pick one in the Presets tab. Built-in presets you haven't edited are updated
+automatically when you install a new version.
 
 ## Build from source
 

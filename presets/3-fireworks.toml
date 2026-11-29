@@ -1,17 +1,31 @@
-# Big particle bursts, velocity colors.
+# Warm white notes that set off rainbow spark fireworks on every hit, under a few stars.
 [colors]
-scheme = "velocity"
-[particles]
-enabled = true
-burst = 70
-emit_rate = 80.0
-speed = 520.0
-spread_deg = 55.0
-gravity = 600.0
-lifetime = 1.6
-size = 3.5
-brightness = 2.5
+scheme = "single"
+single = "#ffe2b0"
 [notes]
-emissive = 1.8
+emissive = 1.6
+glow_strength = 0.45
+glow_size = 12.0
+[particles]
+style = "sparks"
+burst = 50
+emit_rate = 25.0
+speed = 520.0
+spread_deg = 40.0
+gravity = 900.0
+drag = 0.8
+lifetime = 1.2
+size = 2.0
+brightness = 2.2
+white_core = 0.6
+color_mode = "rainbow"
+[keys]
+hit_flare = 0.4
 [bloom]
-intensity = 1.2
+intensity = 0.8
+threshold = 0.9
+[background]
+stars = 150
+star_brightness = 0.45
+top = "#000000"
+bottom = "#05040a"

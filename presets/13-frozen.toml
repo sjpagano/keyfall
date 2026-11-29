@@ -1,4 +1,4 @@
-# Frosted-ice glass notes under a pale aurora, with twinkling star glints and cold light shafts.
+# Frosted ice-glass notes, icy keys, a pale shimmer overhead and twinkling frost glints.
 [colors]
 scheme = "hands"
 left_hand = "#8fd8ff"
@@ -6,52 +6,45 @@ right_hand = "#d6f4ff"
 saturation = 0.6
 [notes]
 style = "glass"
-style_amount = 1.1
+style_amount = 1.0
 texture = "frost"
-texture_amount = 1.0
-texture_scale = 0.9
-bevel = 0.5
-inner_glow = 0.6
-approach_glow = 0.5
-contact_flash = 1.0
-emissive = 1.6
-glow_size = 12.0
-glow_strength = 0.45
+texture_amount = 0.45
+bevel = 0.3
+contact_flash = 0.8
+emissive = 1.5
+glow_size = 10.0
+glow_strength = 0.4
 corner_radius = 6.0
 [particles]
 style = "stars"
-burst = 18
-emit_rate = 18.0
-speed = 140.0
-gravity = -40.0
+burst = 8
+emit_rate = 8.0
+speed = 120.0
+gravity = -30.0
 drag = 0.8
-turbulence = 90.0
-lifetime = 2.6
-size = 2.2
-twinkle = 0.9
+turbulence = 60.0
+lifetime = 1.8
+size = 1.8
+twinkle = 0.8
 color_mode = "white"
 white_core = 0.8
 [keys]
 led_strip = true
 led_intensity = 0.8
-hit_flare = 0.8
 edge_line_color = "#1a3040"
-horizon_glow = 0.4
+horizon_glow = 0.3
 horizon_color = "#7fd4ff"
+white_color = "#e8f4ff"
+felt_color = "#1a3a50"
 [background]
 top = "#01040a"
-bottom = "#061424"
+bottom = "#051220"
+stars = 150
+star_brightness = 0.45
 style = "aurora"
-accent = "#3fc8ff"
-accent2 = "#b0f0ff"
-intensity = 0.3
-stars = 250
-star_brightness = 0.7
+accent = "#9fe0ff"
+accent2 = "#e0f6ff"
+intensity = 0.1
 [bloom]
-intensity = 0.9
-radius = 7
-[post]
-light_shafts = 0.5
-shaft_length = 0.5
-lens_dirt = 0.4
-saturation = 0.95
+intensity = 0.7
+threshold = 0.9

@@ -717,6 +717,28 @@ const OLD_PRESET_HASHES: &[u64] = &[
     0x20c5347ca974c4dd, // 7-cinematic-smoke v1
     0x69f1e422ad3d1024, // 8-aurora-glass v1
     0x55963387b5dded4d, // 9-fire v1
+    // v2/v3 (before the clean-look rework)
+    0x1ea6edf50367cecb, // 1-classic
+    0x207160c61c5b6616, // 2-neon
+    0x804e66eeae68885c, // 3-fireworks
+    0x0523992481f03f04, // 4-ripples
+    0x8d7b2e16debdf2d6, // 5-rainbow-galaxy
+    0xbfb68c9a14fb4b77, // 7-cinematic-smoke
+    0xd6fb731a2c7c6514, // 8-aurora-glass
+    0x25bebde73fbdafa0, // 9-fire
+    0x78fe3d659275b8e7, // 10-gem-galaxy
+    0xd54dffee451f400f, // 11-crystal-cathedral
+    0x88c14b6b0b01d123, // 12-molten-core
+    0x1cb8e2eba32368ea, // 13-frozen
+    0xfb72742e0d336a80, // 14-stardust
+    0x92cf0821ddbcf81b, // 15-synthwave
+    0x38ca80fe2abb558f, // 16-sumi-ink
+    0x1886aa6f1405d2fa, // 17-arcade
+    0xd71bc9bdd4d025fa, // 18-hyperspace
+    0xf1427813a3a12301, // 19-deep-sea
+    0x0d1ab0adf189c0c4, // 20-noir
+    0x2f992d6c19aabfdd, // 21-confetti-day
+    0xea9cb25d639deba7, // 22-glitch
 ];
 
 pub fn preset_hash(text: &str) -> u64 {
@@ -974,7 +996,7 @@ mod tests {
         let mut polluted = Settings::default();
         polluted.background.style = "aurora".into();
         polluted.smoke.enabled = true;
-        polluted.notes.style = "glass".into();
+        polluted.notes.texture = "frost".into();
         polluted.layout.first_key = 36;
         std::fs::write(dir.join("config.toml"), toml::to_string(&polluted).unwrap()).unwrap();
         let mut m = SettingsManager {
@@ -992,7 +1014,7 @@ mod tests {
         let s = m.load().unwrap();
         assert_eq!(s.background.style, "gradient");
         assert!(!s.smoke.enabled);
-        assert_eq!(s.notes.style, "solid");
+        assert_eq!(s.notes.texture, "none");
         assert_eq!(s.layout.first_key, 36, "keyboard range is kept");
         assert_eq!(s.colors.left_hand, "#ff2bd6", "preset applied");
         // natural order: 10 comes after 9, 22 is last

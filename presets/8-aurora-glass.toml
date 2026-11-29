@@ -1,49 +1,41 @@
-# Glass notes under moving aurora curtains, with drifting sparkles.
+# Clear glass notes in violet and mint under a faint aurora.
 [colors]
 scheme = "hands"
 left_hand = "#a06bff"
 right_hand = "#3dffc2"
 [notes]
-texture = "frost"
-texture_amount = 0.6
-approach_glow = 0.6
-contact_flash = 0.9
 style = "glass"
-style_amount = 1.2
-emissive = 1.8
-glow_size = 12.0
-glow_strength = 0.45
+style_amount = 1.0
+emissive = 1.6
+glow_size = 10.0
+glow_strength = 0.4
 corner_radius = 7.0
+contact_flash = 0.8
 [particles]
 style = "dots"
-burst = 30
-emit_rate = 40.0
-speed = 160.0
-gravity = -60.0
+burst = 10
+emit_rate = 14.0
+speed = 140.0
+gravity = -50.0
 drag = 0.8
-turbulence = 120.0
-lifetime = 2.4
-size = 2.0
-twinkle = 0.8
-white_core = 0.7
+turbulence = 80.0
+lifetime = 1.8
+size = 1.8
+twinkle = 0.6
+white_core = 0.6
 [keys]
 led_strip = true
 edge_line_color = "#1d3a40"
-horizon_glow = 0.6
+horizon_glow = 0.3
 horizon_color = "#2fd6a0"
 [background]
 top = "#010307"
-bottom = "#04101a"
+bottom = "#030c14"
 style = "aurora"
 accent = "#1fd69a"
 accent2 = "#6a3cff"
-intensity = 0.45
-motion = 1.0
+intensity = 0.2
+motion = 0.7
 [bloom]
-intensity = 0.9
-radius = 7
-[post]
-light_shafts = 0.45
-shaft_length = 0.5
-grain = 0.12
-saturation = 1.1
+intensity = 0.7
+threshold = 0.9

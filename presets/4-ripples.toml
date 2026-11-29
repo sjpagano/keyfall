@@ -1,11 +1,24 @@
-# Expanding rings from each key, chromatic colors.
+# Pitch-colored notes on deep teal. Each key sends out a thin ring of light across the water-like dark.
 [colors]
 scheme = "chromatic"
+saturation = 0.75
+[notes]
+glow_size = 10.0
+glow_strength = 0.4
 [ripples]
 enabled = true
-max_radius = 280.0
-duration = 1.2
+max_radius = 180.0
+duration = 1.0
+thickness = 2.0
+intensity = 1.0
 [particles]
 enabled = false
-[notes]
-glow_strength = 0.7
+[bloom]
+intensity = 0.7
+threshold = 0.9
+[background]
+top = "#00070c"
+bottom = "#03202a"
+[keys]
+edge_line_color = "#1f6c7a"
+felt_color = "#06303a"

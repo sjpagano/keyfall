@@ -1,53 +1,43 @@
-# Faceted crystal notes with a 3D bevel, god rays streaming from the keys, star glints and lens bokeh.
+# Bevelled crystal notes with god rays streaming up from every key that plays.
 [colors]
 scheme = "hands"
 left_hand = "#b78bff"
 right_hand = "#5fd0ff"
 [notes]
-style = "solid"
 texture = "facets"
-texture_amount = 0.9
-texture_scale = 1.1
-bevel = 0.8
-inner_glow = 0.3
-approach_glow = 0.6
-contact_flash = 1.2
-emissive = 1.7
-glow_size = 14.0
-glow_strength = 0.5
+texture_amount = 0.3
+bevel = 0.5
+inner_glow = 0.2
+contact_flash = 0.9
+emissive = 1.5
+glow_size = 10.0
+glow_strength = 0.4
 corner_radius = 4.0
-edge_highlight = 0.2
+edge_highlight = 0.3
 [particles]
 style = "stars"
-burst = 14
-emit_rate = 12.0
-speed = 220.0
+burst = 6
+emit_rate = 6.0
+speed = 180.0
 gravity = 120.0
 drag = 1.0
-turbulence = 60.0
-lifetime = 1.6
-size = 2.6
-twinkle = 0.6
+lifetime = 1.2
+size = 2.0
+twinkle = 0.5
 white_core = 0.6
 [keys]
 led_strip = true
-light_spill = 0.6
-hit_flare = 1.0
+light_spill = 0.3
+hit_flare = 0.4
 edge_line_color = "#241a3a"
 [background]
 top = "#020108"
-bottom = "#080614"
-style = "nebula"
-accent = "#2a1a6a"
-accent2 = "#0a3a5a"
-intensity = 0.3
-stars = 200
-star_brightness = 0.6
+bottom = "#070512"
+stars = 120
+star_brightness = 0.4
 [bloom]
-intensity = 0.95
-radius = 7
+intensity = 0.7
+threshold = 0.9
 [post]
-light_shafts = 0.8
-shaft_length = 0.6
-lens_dirt = 0.6
-vignette = 0.45
+light_shafts = 0.45
+shaft_length = 0.55

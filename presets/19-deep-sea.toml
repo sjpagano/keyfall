@@ -1,4 +1,4 @@
-# Deep sea: bubble notes drifting through shimmering underwater light, with rising bubbles.
+# Deep sea: soft bubble notes in teal and blue, gentle underwater light and a few rising bubbles.
 [colors]
 scheme = "hands"
 left_hand = "#3fe0c8"
@@ -6,45 +6,43 @@ right_hand = "#7fc4ff"
 saturation = 0.7
 [notes]
 style = "bubble"
-style_amount = 1.0
-emissive = 1.5
+style_amount = 0.9
+emissive = 1.4
 glow_size = 10.0
 glow_strength = 0.35
 contact_flash = 0.6
-approach_glow = 0.3
 [particles]
 style = "bubbles"
 color_mode = "white"
-burst = 12
+burst = 10
 emit_rate = 10.0
-speed = 120.0
-spread_deg = 30.0
-gravity = -160.0
+speed = 100.0
+spread_deg = 25.0
+gravity = -140.0
 drag = 0.6
-turbulence = 140.0
-lifetime = 3.0
-size = 2.6
-size_jitter = 0.8
-brightness = 1.0
+turbulence = 100.0
+lifetime = 2.4
+size = 2.2
+size_jitter = 0.7
+brightness = 0.8
 [keys]
 led_strip = true
 led_intensity = 0.9
 edge_line_color = "#0a3040"
 felt_color = "#041a24"
-horizon_glow = 0.3
+horizon_glow = 0.25
 horizon_color = "#1fb0c0"
 [background]
-top = "#021a2a"
-bottom = "#000609"
+top = "#01121e"
+bottom = "#000508"
 style = "caustics"
-accent = "#4fe8ff"
-accent2 = "#2a8cb0"
-intensity = 0.55
-motion = 1.0
+accent = "#3fc8e0"
+accent2 = "#1f6c8c"
+intensity = 0.3
+motion = 0.8
 stars = 0
 [bloom]
-intensity = 0.8
-radius = 6
+intensity = 0.65
+threshold = 0.9
 [post]
-vignette = 0.5
-saturation = 1.05
+vignette = 0.45

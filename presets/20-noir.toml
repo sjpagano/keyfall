@@ -1,23 +1,23 @@
-# Film noir: black and warm-white only, heavy film grain, smoky light, a hard vignette.
+# Black and warm white only, soft smoke and a gentle vignette.
 [colors]
 scheme = "single"
 single = "#f0e8d8"
-velocity_brightness = 0.6
+velocity_brightness = 0.5
 [notes]
 style = "glass"
-style_amount = 1.3
-emissive = 1.6
-glow_size = 12.0
-glow_strength = 0.4
+style_amount = 1.0
+emissive = 1.4
+glow_size = 10.0
+glow_strength = 0.35
 corner_radius = 3.0
-bevel = 0.5
-contact_flash = 1.0
+bevel = 0.3
+contact_flash = 0.8
 [smoke]
 enabled = true
-intensity = 0.55
-amount = 0.7
+intensity = 0.35
+amount = 0.6
 speed = 300.0
-linger = 3.0
+linger = 2.5
 swirl = 14.0
 shading = 1.0
 [particles]
@@ -29,17 +29,16 @@ edge_line_color = "#2a2a2a"
 felt_color = "#1a1a1a"
 [background]
 top = "#000000"
-bottom = "#0a0a0a"
+bottom = "#090909"
 stars = 0
 [bloom]
-intensity = 0.9
-radius = 7
+intensity = 0.7
+threshold = 0.9
 [post]
-light_shafts = 0.6
-shaft_length = 0.7
+light_shafts = 0.2
+shaft_length = 0.5
 duotone = 1.0
 duotone_dark = "#050505"
 duotone_light = "#f4ead6"
-grain = 0.7
-vignette = 0.75
-contrast = 1.15
+vignette = 0.45
+contrast = 1.05

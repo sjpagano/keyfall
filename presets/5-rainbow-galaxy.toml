@@ -1,20 +1,31 @@
-# Rainbow pitch colors, starfield, floating particles.
+# Rainbow notes in a purple-pink galaxy full of stars, with glowing motes drifting up from the keys.
 [colors]
 scheme = "rainbow"
-saturation = 0.85
+saturation = 0.8
+[notes]
+glow_size = 12.0
+glow_strength = 0.45
 [background]
 top = "#000003"
-bottom = "#06031a"
+bottom = "#05031a"
 stars = 400
-star_brightness = 0.8
+star_brightness = 0.55
+style = "nebula"
+accent = "#4a1a7a"
+accent2 = "#7a1a4a"
+intensity = 0.22
 [particles]
-enabled = true
-gravity = -60.0
+style = "dots"
+burst = 18
+emit_rate = 26.0
 speed = 120.0
-spread_deg = 70.0
-turbulence = 120.0
-lifetime = 2.5
-emit_rate = 60.0
-burst = 30
+spread_deg = 50.0
+gravity = -60.0
+drag = 0.8
+turbulence = 80.0
+lifetime = 2.0
+size = 2.0
+twinkle = 0.5
 [bloom]
-intensity = 1.1
+intensity = 0.75
+threshold = 0.9

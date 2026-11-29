@@ -1,4 +1,4 @@
-# Cyber glitch: hollow acid-green notes, the picture tears and splits on every loud hit, CRT scanlines.
+# Cyber: hollow pink and acid-green notes with pixel bursts; the picture flickers on loud hits.
 [colors]
 scheme = "hands"
 left_hand = "#ff2a6a"
@@ -6,39 +6,41 @@ right_hand = "#7aff2a"
 [notes]
 style = "hollow"
 outline = 2.0
-emissive = 2.2
-glow_size = 10.0
-glow_strength = 0.6
+emissive = 1.8
+glow_size = 8.0
+glow_strength = 0.45
 corner_radius = 0.0
 gap = 2.5
-inner_glow = 0.5
-contact_flash = 1.4
+inner_glow = 0.3
+contact_flash = 1.0
 [particles]
 style = "pixels"
-burst = 30
-emit_rate = 20.0
-speed = 520.0
-spread_deg = 80.0
+burst = 22
+emit_rate = 12.0
+speed = 380.0
+spread_deg = 70.0
 gravity = 0.0
 drag = 3.0
-turbulence = 300.0
-lifetime = 0.7
-size = 2.2
-brightness = 2.4
+turbulence = 200.0
+lifetime = 0.5
+size = 1.8
+brightness = 2.0
 [keys]
 led_strip = true
-led_intensity = 1.5
+led_intensity = 1.2
 edge_line_color = "#7aff2a"
-hit_flare = 0.5
+white_color = "#f6f3ec"
+black_color = "#101012"
+light_intensity = 0.85
+hit_flare = 0.4
 [background]
 top = "#000000"
-bottom = "#03140a"
+bottom = "#041a0c"
 stars = 0
 [bloom]
-intensity = 1.0
+intensity = 0.75
+threshold = 0.9
 radius = 5
 [post]
-glitch = 1.4
-scanlines = 0.8
-chromatic = 0.7
-grain = 0.25
+glitch = 0.25
+chromatic = 0.08

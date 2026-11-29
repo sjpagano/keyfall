@@ -1,9 +1,25 @@
-# Clean two-hand bars, soft glow.
+# Clean two-hand bars with a soft glow and small sparks at the keys.
 [colors]
 scheme = "hands"
+[notes]
+glow_size = 12.0
+glow_strength = 0.45
 [particles]
-enabled = false
+style = "sparks"
+burst = 18
+emit_rate = 22.0
+speed = 300.0
+gravity = 700.0
+lifetime = 0.8
+size = 1.8
 [ripples]
 enabled = false
 [bloom]
-intensity = 0.6
+intensity = 0.7
+threshold = 0.9
+[keys]
+hit_flare = 0.35
+light_spill = 0.4
+[background]
+top = "#03040a"
+bottom = "#0b1024"

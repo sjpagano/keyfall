@@ -1,51 +1,51 @@
-# 8-bit arcade: chunky pixels, a limited color palette with dithering, square pixel particles.
+# Arcade: chunky retro pixels, square notes in bold primary colors with bright outlines, pixel bits and a starfield.
 [colors]
 scheme = "chromatic"
-saturation = 1.0
+saturation = 0.95
 [notes]
 style = "solid"
 corner_radius = 0.0
-gap = 2.0
-emissive = 1.6
+gap = 3.0
+emissive = 1.5
 glow_size = 6.0
-glow_strength = 0.4
+glow_strength = 0.35
 edge_highlight = 0.0
 gradient = 0.0
 outline = 2.0
-outline_brightness = 2.2
-contact_flash = 1.0
+outline_brightness = 2.0
+contact_flash = 0.8
 [particles]
 style = "pixels"
 color_mode = "note"
-burst = 24
-emit_rate = 25.0
-speed = 380.0
-spread_deg = 50.0
+burst = 20
+emit_rate = 14.0
+speed = 320.0
+spread_deg = 45.0
 gravity = 900.0
 drag = 0.6
 turbulence = 0.0
-lifetime = 0.9
-size = 3.0
+lifetime = 0.7
+size = 2.5
 size_jitter = 0.3
-brightness = 2.0
+brightness = 1.8
 white_core = 0.0
 [ripples]
 enabled = false
 [keys]
 led_strip = true
-led_intensity = 1.0
 edge_line_color = "#3050ff"
+white_color = "#f6f3ec"
+black_color = "#101012"
 [background]
 top = "#000000"
-bottom = "#060418"
-stars = 90
-star_brightness = 1.0
-star_twinkle = 3.0
+bottom = "#04030f"
+stars = 120
+star_brightness = 0.8
+star_twinkle = 2.0
 [bloom]
-intensity = 0.6
+intensity = 0.7
+threshold = 0.9
 radius = 4
 [post]
-pixelate = 5.0
-posterize = 5
-scanlines = 0.3
-vignette = 0.2
+vignette = 0.25
+pixelate = 3.0
