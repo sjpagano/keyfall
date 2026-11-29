@@ -62,6 +62,8 @@ pub struct DrawList {
     pub light_dir: f32,
     /// 0..~1.5: how hard the glitch effect is hitting this frame
     pub glitch: f32,
+    /// A band (y from..to, px) kept free of glow, under an opaque overlay panel.
+    pub glow_mask: Option<(f32, f32)>,
 }
 
 impl DrawList {
@@ -70,6 +72,7 @@ impl DrawList {
         self.batches.clear();
         self.overlay_from = None;
         self.smoke_at = None;
+        self.glow_mask = None;
         self.vel_splats.clear();
         self.dye_splats.clear();
     }
@@ -859,7 +862,10 @@ impl Gfx {
             if s.post.posterize >= 2 { s.post.posterize.min(64) as f32 + 1.0 } else { 0.0 },
             list.glitch,
         ];
-        comp.fx2 = [s.post.duotone.clamp(0.0, 1.0), 0.0, 0.0, 0.0];
+        comp.fx2 = match list.glow_mask {
+            Some((a, b)) => [s.post.duotone.clamp(0.0, 1.0), a / h as f32, b / h as f32, 3.0 / h as f32],
+            None => [s.post.duotone.clamp(0.0, 1.0), 3.0, 3.0, 0.5],
+        };
         comp.duo_lo = [dlo[0], dlo[1], dlo[2], 1.0];
         comp.duo_hi = [dhi[0], dhi[1], dhi[2], 1.0];
         comp.pad2 = [if shafts_on { s.post.light_shafts * 1.5 } else { 0.0 }, if bloom_on { s.post.lens_dirt.max(0.0) } else { 0.0 }];

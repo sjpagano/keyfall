@@ -1,6 +1,7 @@
 """Builds the note-label glyph atlas (signed distance field) used by the visualizer.
 
-Letters come from Inter SemiBold, the sharp/flat signs from DejaVu Sans Bold. Run from the repo root:
+Letters come from Inter SemiBold, the sharp/flat signs from DejaVu Sans Bold, the clefs from
+FreeSerif (scaled to fill the cell; their table entry holds their height as a fraction of the cell). Run from the repo root:
     python3 tools/gen_glyphs.py
 Writes src/gfx/glyphs.r8 (raw 8-bit atlas) and src/gfx/glyphs.rs (glyph table).
 """
@@ -8,7 +9,9 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import distance_transform_edt
 
-CHARS = "".join(chr(c) for c in range(33, 127)) + "\u266d\u00b7"
+CHARS = "".join(chr(c) for c in range(33, 127)) + "\u266d\u00b7\u266f\U0001D11E\U0001D122"
+CLEF_FONT = "/usr/share/fonts/truetype/freefont/FreeSerif.ttf"  # GPL with font exception
+CLEFS = "\U0001D11E\U0001D122"
 LETTER_FONT = "/usr/share/fonts/opentype/inter/Inter-SemiBold.otf"
 SIGN_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 HI, CELL, SIZE = 256, 64, 160          # hi-res cell, atlas cell, font px at hi-res
@@ -19,8 +22,27 @@ rows = (len(CHARS) + COLS - 1) // COLS
 atlas = np.zeros((rows * CELL, COLS * CELL), np.uint8)
 lf, sf = ImageFont.truetype(LETTER_FONT, SIZE), ImageFont.truetype(SIGN_FONT, int(SIZE * 1.3))
 table = []
+cf = ImageFont.truetype(CLEF_FONT, 400)
 for i, ch in enumerate(CHARS):
-    f = sf if ch == '\u266d' else lf
+    f = sf if ch in '\u266d\u266f' else lf
+    if ch in CLEFS:
+        big = Image.new("L", (900, 900), 0)
+        ImageDraw.Draw(big).text((250, 600), ch, font=cf, fill=255, anchor="ls")
+        big = big.crop(big.getbbox())
+        k = min(200 / big.height, 200 / big.width)
+        big = big.resize((max(1, round(big.width * k)), max(1, round(big.height * k))), Image.LANCZOS)
+        im = Image.new("L", (HI, HI), 0)
+        im.paste(big, ((HI - big.width) // 2, (HI - big.height) // 2))
+        m = np.asarray(im) > 127
+        from scipy.ndimage import binary_dilation
+        m = binary_dilation(m, iterations=3)  # thin hairlines survive the downsampling
+        d = distance_transform_edt(~m) - distance_transform_edt(m)
+        v = np.clip(0.5 - d / (2 * SPREAD), 0, 1)
+        v = v.reshape(CELL, HI // CELL, CELL, HI // CELL).mean(axis=(1, 3))
+        r, c = divmod(i, COLS)
+        atlas[r * CELL:(r + 1) * CELL, c * CELL:(c + 1) * CELL] = (v * 255 + 0.5).astype(np.uint8)
+        table.append((ch, big.height / HI))
+        continue
     im = Image.new("L", (HI, HI), 0)
     ImageDraw.Draw(im).text((ORIGIN_X, BASELINE), ch, font=f, fill=255, anchor="ls")
     m = np.asarray(im) > 127
@@ -45,7 +67,8 @@ with open("src/gfx/glyphs.rs", "w") as o:
     o.write(f"/// Distance range of the field, in em.\npub const SPREAD_EM: f32 = {SPREAD / SIZE};\n")
     o.write("/// (char, advance in em). The index is the cell.\npub const GLYPHS: &[(char, f32)] = &[\n")
     for ch, adv in table:
-        lit = {"'": "'\\''", "\\": "'\\\\'", "\u266d": "'\\u{266d}'", "\u00b7": "'\\u{b7}'"}.get(ch, "'" + ch + "'")
+        lit = {"'": "'\\''", "\\": "'\\\\'", "\u266d": "'\\u{266d}'", "\u00b7": "'\\u{b7}'", "\u266f": "'\\u{266f}'",
+               "\U0001D11E": "'\\u{1d11e}'", "\U0001D122": "'\\u{1d122}'"}.get(ch, "'" + ch + "'")
         o.write(f"    ({lit}, {adv:.4f}),\n")
     o.write("];\n")
 Image.fromarray(atlas).save("/tmp/glyphs.png")

@@ -176,11 +176,14 @@ fn fs_composite(v: V) -> @location(0) vec4<f32> {
         let dirt = textureSampleLevel(te, s, v.uv, 0.0).rgb;
         bloom *= vec3<f32>(1.0) + dirt * p.pad2.y * 3.0;
     }
+    // no glow over an opaque overlay panel (the sheet-music strip)
+    let unmask = 1.0 - smoothstep(p.fx2.y - p.fx2.w, p.fx2.y, v.uv.y) * (1.0 - smoothstep(p.fx2.z, p.fx2.z + p.fx2.w, v.uv.y));
+    bloom *= unmask;
     c += bloom;
-    if (p.streaks > 0.0) {
+    if (p.streaks > 0.0 && unmask > 0.0) {
         let st = textureSampleLevel(tc, s, v.uv, 0.0).rgb;
         let lum = dot(st, vec3<f32>(0.3, 0.5, 0.2));
-        c += mix(st, p.tint.rgb * lum, 0.6) * p.streaks;
+        c += mix(st, p.tint.rgb * lum, 0.6) * p.streaks * unmask;
     }
     c *= p.exposure;
     if (p.tonemap > 1.5) {

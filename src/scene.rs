@@ -1227,7 +1227,12 @@ impl Scene {
                 let u = (lay.h / 800.0).clamp(0.6, 2.5);
                 let pop = 1.0 + 0.08 * (-age_in * 12.0).exp();
                 let size = 40.0 * u * s.labels.size.clamp(0.5, 2.0) * pop;
-                let y = lay.edge + lay.away() * lay.area * 0.82;
+                let sheet = sheet_height(s, lay, player);
+                let y = if sheet > 0.0 {
+                    lay.edge + lay.away() * (lay.area - sheet - 46.0 * u)
+                } else {
+                    lay.edge + lay.away() * lay.area * 0.82
+                };
                 push_text(out, name, lay.w * 0.5, y, size, [1.25, 1.25, 1.3], fade * (age_in * 10.0).min(1.0), 0.55);
             }
         }
@@ -1245,7 +1250,7 @@ impl Scene {
                 let k = (1.0 - age / 0.3).powi(2) * if down { 1.4 } else { 0.8 };
                 let c = if down { [1.0, 0.75, 0.35] } else { [0.5, 0.75, 1.0] };
                 let r = 16.0 * u;
-                let top = if lay.bottom { 0.0 } else { lay.kb_h };
+                let top = if lay.bottom { sheet_height(s, lay, player) } else { lay.kb_h };
                 out.push(Quad {
                     rect: [28.0 * u - r, top + 28.0 * u - r, r * 2.0, r * 2.0],
                     color: [c[0] * k, c[1] * k, c[2] * k, 1.0],
@@ -1280,6 +1285,11 @@ impl Scene {
             let tc = lerp3([0.75, 0.75, 0.8], [0.08, 0.05, 0.02], k);
             push_text(out, "Ped", x + w * 0.5, y + h * 0.5, 14.0 * u, tc, 0.95, 0.0);
         }
+        if let Some(pl) = player {
+            if sheet_height(s, lay, player) > 0.0 {
+                draw_sheet(s, lay, pl, learn, out);
+            }
+        }
         if let (Some(l), Some(pl)) = (learn, player) {
             self.draw_learn(now, s, lay, l, pl, out);
         }
@@ -1311,7 +1321,7 @@ impl Scene {
         let pct = |v: f32| format!("{:.0}%", (v * 100.0).clamp(0.0, 100.0));
         let speed = s.playback.speed;
         let wait = l.mode == crate::learn::Mode::Wait;
-        let top = if lay.bottom { 0.0 } else { lay.kb_h };
+        let top = if lay.bottom { 0.0 } else { lay.kb_h } + sheet_height(s, lay, Some(pl)) * if lay.bottom { 1.0 } else { 0.0 };
         if s.learn.show_score && !l.results {
             // top-right corner, small and quiet
             let x = lay.w - 150.0 * u;
@@ -1532,6 +1542,167 @@ pub fn note_name(p: u8, l: &crate::settings::LabelsCfg) -> String {
         out.push_str(&oct.to_string());
     }
     out
+}
+
+/// Height of the sheet-music strip (0 when off or no song is loaded).
+pub fn sheet_height(s: &Settings, lay: &Layout, player: Option<&Player>) -> f32 {
+    if !s.learn.sheet_music || player.is_none() {
+        return 0.0;
+    }
+    sheet_space(lay) * 18.5
+}
+
+/// Distance between two staff lines.
+fn sheet_space(lay: &Layout) -> f32 {
+    (lay.h / 800.0).clamp(0.6, 2.5) * 10.0
+}
+
+/// A scrolling grand staff: upcoming notes slide toward a playhead, placed in time like a piano
+/// roll (no rhythm spelling), right hand on the treble staff, left hand on the bass staff.
+fn draw_sheet(s: &Settings, lay: &Layout, pl: &Player, learn: Option<&Learn>, out: &mut DrawList) {
+    let sp = sheet_space(lay);
+    let h = sp * 18.5;
+    let y0 = if lay.bottom { 0.0 } else { lay.h - h };
+    if out.overlay_from.is_none() {
+        out.begin_overlay(Blend::Alpha);
+    } else {
+        out.begin(Blend::Alpha);
+    }
+    let rect = |out: &mut DrawList, x: f32, y: f32, w: f32, hh: f32, c: [f32; 3], a: f32, r: f32| {
+        out.push(Quad {
+            rect: [x, y, w, hh],
+            color: [c[0], c[1], c[2], a],
+            params: [r, 0.0, K_RECT, 0.0],
+            extra: [1.0, 1.0, 0.0, 0.0],
+            ..Default::default()
+        });
+    };
+    // panel
+    out.glow_mask = Some((y0, y0 + h));
+    rect(out, 0.0, y0, lay.w, h, [0.012, 0.012, 0.02], 1.0, 0.0);
+    rect(out, 0.0, if lay.bottom { y0 + h - 1.0 } else { y0 }, lay.w, 1.0, [0.25, 0.25, 0.32], 0.8, 0.0);
+    // staff geometry: treble bottom line E4 (diatonic 30), bass bottom line G2 (diatonic 18)
+    let treble_bottom = y0 + sp * 7.0;
+    let bass_bottom = y0 + sp * 15.0;
+    let ink = [0.55, 0.56, 0.62];
+    let x_left = sp * 1.2;
+    let clef_w = sp * 5.0;
+    for i in 0..5 {
+        let yt = treble_bottom - i as f32 * sp;
+        let yb = bass_bottom - i as f32 * sp;
+        rect(out, x_left, yt - 0.6, lay.w - x_left, 1.2, ink, 0.7, 0.0);
+        rect(out, x_left, yb - 0.6, lay.w - x_left, 1.2, ink, 0.7, 0.0);
+    }
+    // system bar on the left and the clefs
+    rect(out, x_left, treble_bottom - 4.0 * sp, 1.6, bass_bottom - treble_bottom + 4.0 * sp, ink, 0.9, 0.0);
+    push_clef(out, '\u{1d11e}', x_left + sp * 2.2, treble_bottom - 1.9 * sp, sp * 7.6, [0.85, 0.85, 0.9]);
+    push_clef(out, '\u{1d122}', x_left + sp * 2.2, bass_bottom - 2.6 * sp, sp * 3.6, [0.85, 0.85, 0.9]);
+    // time axis
+    let play_x = x_left + clef_w + sp * 6.0;
+    let ahead = s.learn.sheet_seconds.clamp(1.0, 30.0) as f64;
+    let px_s = ((lay.w - play_x) as f64 / ahead) as f32;
+    let behind = ((play_x - x_left - clef_w) / px_s) as f64;
+    let pos = pl.pos;
+    let xt = |t: f64| play_x + ((t - pos) as f32) * px_s;
+    let fade_in = |x: f32| ((x - (x_left + clef_w)) / (sp * 2.0)).clamp(0.0, 1.0);
+    // bar lines from the song's beat grid
+    for &(t, down) in &pl.song.beats {
+        if !down || t < pos - behind || t > pos + ahead {
+            continue;
+        }
+        let x = xt(t);
+        let a = fade_in(x) * 0.6;
+        if a > 0.0 {
+            rect(out, x - 0.6, treble_bottom - 4.0 * sp, 1.2, 4.0 * sp, ink, a, 0.0);
+            rect(out, x - 0.6, bass_bottom - 4.0 * sp, 1.2, 4.0 * sp, ink, a, 0.0);
+        }
+    }
+    // playhead
+    rect(out, play_x - 1.0, y0 + sp * 1.0, 2.0, h - sp * 2.0, [1.0, 0.85, 0.5], 0.75, 1.0);
+    let flats = s.labels.accidentals.eq_ignore_ascii_case("flats");
+    const SHARP: [(i32, i32); 12] = [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (3, 0), (3, 1), (4, 0), (4, 1), (5, 0), (5, 1), (6, 0)];
+    const FLAT: [(i32, i32); 12] = [(0, 0), (1, -1), (1, 0), (2, -1), (2, 0), (3, 0), (4, -1), (4, 0), (5, -1), (5, 0), (6, -1), (6, 0)];
+    let first = pl.song.notes.partition_point(|n| n.end < pos - behind);
+    for (i, n) in pl.song.notes.iter().enumerate().skip(first) {
+        if n.start > pos + ahead {
+            break;
+        }
+        if n.end < pos - behind {
+            continue;
+        }
+        let (deg, acc) = if flats { FLAT[(n.pitch % 12) as usize] } else { SHARP[(n.pitch % 12) as usize] };
+        let dia = (n.pitch as i32 / 12 - 1) * 7 + deg;
+        let right = match learn {
+            Some(l) => l.hand_of(n.track, n.ch, n.pitch) == 1,
+            None => n.pitch >= 60,
+        };
+        let (bottom_line, staff_bottom) = if right { (30, treble_bottom) } else { (18, bass_bottom) };
+        let y = staff_bottom - (dia - bottom_line) as f32 * sp * 0.5;
+        let x = xt(n.start);
+        let x1 = xt(n.end);
+        let a = fade_in(x);
+        if a <= 0.0 && x1 < x_left + clef_w {
+            continue;
+        }
+        let x = x.max(x_left + clef_w);
+        let played = n.start <= pos;
+        let col = note_color(s, n.pitch, n.vel.max(90), n.ch);
+        let mut head = if played { lerp3(col, [1.0, 1.0, 1.0], 0.25) } else { lerp3(col, [1.0, 1.0, 1.0], 0.55) };
+        let mut ha = a;
+        if let Some(l) = learn {
+            if l.active() && !l.target.get(i).copied().unwrap_or(true) {
+                ha *= 0.4; // the part you aren't playing
+            }
+            if l.grade.get(i).is_some_and(|g| *g == crate::learn::Grade::Missed) {
+                head = [0.35, 0.35, 0.38];
+            }
+        }
+        // ledger lines
+        let top_line = bottom_line + 8;
+        let mut lines = Vec::new();
+        let mut d = bottom_line - 2;
+        while d >= dia {
+            lines.push(d);
+            d -= 2;
+        }
+        let mut d = top_line + 2;
+        while d <= dia {
+            lines.push(d);
+            d += 2;
+        }
+        for d in lines {
+            let ly = staff_bottom - (d - bottom_line) as f32 * sp * 0.5;
+            rect(out, x - sp * 0.95, ly - 0.6, sp * 1.9, 1.2, ink, ha * 0.9, 0.0);
+        }
+        // how long it sounds
+        if x1 > x + sp * 0.8 {
+            rect(out, x, y - sp * 0.16, x1 - x, sp * 0.32, col, ha * 0.45, sp * 0.16);
+        }
+        // note head and accidental
+        rect(out, x - sp * 0.62, y - sp * 0.45, sp * 1.24, sp * 0.9, head, ha, sp * 0.45);
+        if acc != 0 {
+            let g = if acc > 0 { "\u{266f}" } else { "\u{266d}" };
+            push_text(out, g, x - sp * 1.35, y - sp * 0.25, sp * 1.9, lerp3(head, [1.0; 3], 0.2), ha, 0.0);
+        }
+    }
+}
+
+/// A clef from the glyph atlas, `height` px tall, centered on (cx, cy).
+fn push_clef(out: &mut DrawList, ch: char, cx: f32, cy: f32, height: f32, col: [f32; 3]) {
+    use crate::gfx::glyphs::{ATLAS_H, ATLAS_W, CELL, COLS, SPREAD_EM, CELL_EM};
+    let Some((i, frac)) = glyph(ch) else { return };
+    let cell = height / frac.max(0.05);
+    let (cu, cv) = (CELL / ATLAS_W as f32, CELL / ATLAS_H as f32);
+    let (col_i, row_i) = ((i as u32 % COLS) as f32, (i as u32 / COLS) as f32);
+    // the field's spread scales with the cell like a glyph of size cell / CELL_EM
+    let aa = 0.32 / (SPREAD_EM * cell / CELL_EM).max(0.5);
+    out.push(Quad {
+        rect: [cx - cell * 0.5, cy - cell * 0.5, cell, cell],
+        color: [col[0], col[1], col[2], 0.95],
+        params: [aa, 0.0, K_GLYPH, 0.0],
+        extra: [col_i * cu, row_i * cv, cu, cv],
+        ..Default::default()
+    });
 }
 
 fn glyph(ch: char) -> Option<(usize, f32)> {

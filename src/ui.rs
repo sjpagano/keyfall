@@ -799,6 +799,12 @@ impl SettingsPanel {
         ui.radio_value(&mut l.mode, "off".to_string(), "Off (just watch)");
         ui.radio_value(&mut l.mode, "play".to_string(), "Play along: notes keep falling, every note is scored on timing");
         ui.radio_value(&mut l.mode, "wait".to_string(), "Wait for me: the song stops until you press the right keys");
+        section(ui, "Sheet music");
+        ui.checkbox(&mut l.sheet_music, "Scrolling grand staff at the top")
+            .on_hover_text("The song's notes on a treble and bass staff, sliding toward a playhead. Right hand on top.");
+        if l.sheet_music {
+            slider(ui, "Seconds shown ahead", &mut l.sheet_seconds, 1.0..=15.0);
+        }
         section(ui, "Your part");
         ui.horizontal(|ui| {
             ui.radio_value(&mut l.hands, "both".to_string(), "Both hands");

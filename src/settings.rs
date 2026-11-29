@@ -329,6 +329,10 @@ pub struct LearnCfg {
     pub auto_speed: bool,
     pub auto_speed_target: f32,
     pub auto_speed_step: f64,
+    /// Scrolling grand staff at the top of the screen showing the song's upcoming notes.
+    pub sheet_music: bool,
+    /// How many seconds ahead the staff shows.
+    pub sheet_seconds: f32,
 }
 impl Default for LearnCfg {
     fn default() -> Self {
@@ -350,6 +354,8 @@ impl Default for LearnCfg {
             auto_speed: false,
             auto_speed_target: 0.9,
             auto_speed_step: 0.05,
+            sheet_music: false,
+            sheet_seconds: 5.0,
         }
     }
 }

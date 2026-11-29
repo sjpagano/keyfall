@@ -175,6 +175,8 @@ loop_b = 0.0
 auto_speed = false
 auto_speed_target = 0.9
 auto_speed_step = 0.05
+sheet_music = false
+sheet_seconds = 5.0
 
 [export]
 width = 1920
