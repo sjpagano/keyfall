@@ -67,6 +67,7 @@ pub enum UiAction {
     FindFfmpeg,
     DownloadFfmpeg,
     TakeClip,
+    ReviewTake,
     ClipSelect(f64, f64),
     ClipSave,
     ClipPlay,
@@ -853,6 +854,9 @@ impl SettingsPanel {
         ui.add(egui::Slider::new(&mut l.good_ms, 60.0..=400.0).text("Good within (ms)"));
         ui.add(egui::Slider::new(&mut l.offset_ms, -150.0..=150.0).text("Latency offset (ms)"))
             .on_hover_text("If you're always graded late even when on time, move this up by about that much.");
+        if ui.button("Watch my last take").on_hover_text("Replays what you played over the song, with misses and wrong keys marked (Enter on the results card)").clicked() {
+            acts.push(UiAction::ReviewTake);
+        }
         ui.weak("Tip: turn on note names under Keyboard to see the letters while you learn.");
     }
 

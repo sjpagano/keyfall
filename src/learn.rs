@@ -103,6 +103,11 @@ pub struct Learn {
     pub results: bool,
     /// a short message shown over the notes (text, time shown)
     pub banner: Option<(String, f64)>,
+    /// your playing during the current run: (song time, MIDI bytes, was it a wrong key)
+    pub take: Vec<(f64, [u8; 3], bool)>,
+    /// watching the last take back (nothing is graded)
+    pub review: bool,
+    review_cursor: usize,
     cfg_key: String,
 }
 
@@ -129,6 +134,9 @@ impl Learn {
             popups: Vec::new(),
             results: false,
             banner: None,
+            take: Vec::new(),
+            review: false,
+            review_cursor: 0,
             cfg_key: String::new(),
         };
         l.configure(song, cfg, -1e9);
@@ -192,6 +200,8 @@ impl Learn {
         self.best_streak = 0;
         self.results = false;
         self.popups.clear();
+        self.take.clear();
+        self.review = false;
         self.after_seek(song, pos);
     }
 
@@ -206,6 +216,13 @@ impl Learn {
 
     /// The position jumped: notes from there on are un-graded so they can be played again.
     pub fn on_seek(&mut self, song: &Song, pos: f64) {
+        if self.review {
+            self.review_cursor = self.take.partition_point(|e| e.0 < pos - 1e-6);
+            self.miss_cursor = song.notes.partition_point(|n| n.start < pos - 1e-6);
+            self.results = false;
+            self.popups.clear();
+            return;
+        }
         let first = song.notes.iter().zip(&self.target).find(|(_, t)| **t).map_or(0.0, |(n, _)| n.start);
         if pos <= first + 0.01 {
             self.reset_all(song, pos);
@@ -260,9 +277,22 @@ impl Learn {
 
     /// You pressed a key. `t` is the song position at that moment.
     pub fn on_press(&mut self, song: &Song, cfg: &LearnCfg, pitch: u8, t: f64, speed: f64, now: f64) {
-        if self.results {
+        if self.results || self.review {
             return;
         }
+        let wrong_before = self.tally.wrong;
+        self.on_press_inner(song, cfg, pitch, t, speed, now);
+        self.take.push((t, [0x90, pitch, 90], self.tally.wrong > wrong_before));
+    }
+
+    /// Key released during a run (kept so the take can be replayed).
+    pub fn on_release(&mut self, pitch: u8, t: f64) {
+        if !self.results && !self.review && self.active() {
+            self.take.push((t, [0x80, pitch, 0], false));
+        }
+    }
+
+    fn on_press_inner(&mut self, song: &Song, cfg: &LearnCfg, pitch: u8, t: f64, speed: f64, now: f64) {
         match self.mode {
             Mode::Off => {}
             Mode::Play => {
@@ -307,7 +337,7 @@ impl Learn {
     /// Wait mode: how far the song may run right now (the next chord of yours). Call each frame
     /// before advancing; also moves on once the current chord is complete.
     pub fn limit(&mut self, song: &Song, pos: f64, now: f64) -> f64 {
-        if self.mode != Mode::Wait || self.results {
+        if self.mode != Mode::Wait || self.results || self.review {
             self.waiting = false;
             return f64::INFINITY;
         }
@@ -345,6 +375,31 @@ impl Learn {
         s0
     }
 
+    /// Watch the last run back: your own playing replays over the song, misses marked.
+    pub fn start_review(&mut self) -> bool {
+        if self.take.is_empty() {
+            return false;
+        }
+        self.review = true;
+        self.results = false;
+        self.review_cursor = 0;
+        self.miss_cursor = 0;
+        self.banner = None;
+        true
+    }
+
+    /// Review: your recorded events that are due by `pos` (bytes, was it a wrong key).
+    pub fn review_due(&mut self, pos: f64, now: f64, out: &mut Vec<[u8; 3]>) {
+        while self.review_cursor < self.take.len() && self.take[self.review_cursor].0 <= pos {
+            let (_, b, wrong) = self.take[self.review_cursor];
+            out.push(b);
+            if wrong {
+                self.push_popup(b[1], "\u{b7}", MISS_COLOR, now);
+            }
+            self.review_cursor += 1;
+        }
+    }
+
     /// Keys to light up as a hint (wait mode): the ones of the current chord not pressed yet.
     pub fn hint(&self, p: u8) -> bool {
         self.mode == Mode::Wait && self.group.iter().any(|e| e.1 == p && !e.2)
@@ -353,6 +408,17 @@ impl Learn {
     /// Play mode: grade notes that went by without being played. Also ages the popups.
     pub fn update(&mut self, song: &Song, cfg: &LearnCfg, pos: f64, speed: f64, now: f64) {
         self.popups.retain(|p| now - p.t0 < 0.9);
+        if self.review {
+            // show where notes were missed as they go by
+            while self.miss_cursor < song.notes.len() && song.notes[self.miss_cursor].start < pos {
+                let i = self.miss_cursor;
+                if self.target[i] && self.grade[i] == Grade::Missed {
+                    self.push_popup(song.notes[i].pitch, "Miss", MISS_COLOR, now);
+                }
+                self.miss_cursor += 1;
+            }
+            return;
+        }
         if self.mode != Mode::Play || self.results {
             return;
         }

@@ -416,6 +416,19 @@ impl App {
         }
     }
 
+    /// Watch the last learning run back.
+    fn review_take(&mut self) {
+        let ok = self.learn.as_mut().is_some_and(|l| l.start_review());
+        if !ok {
+            self.flash("no take to watch yet".into());
+            return;
+        }
+        self.seek_to(-self.s.playback.lead_in);
+        if let Some(p) = self.player.as_mut() {
+            p.playing = true;
+        }
+    }
+
     fn take_clip(&mut self) {
         if !self.s.clips.enabled {
             self.flash("instant replay is off (Clips tab)".into());
@@ -477,6 +490,9 @@ impl App {
 
     fn play_pause(&mut self) {
         if self.learn.as_ref().is_some_and(|l| l.results) {
+            if let Some(l) = self.learn.as_mut() {
+                l.review = false;
+            }
             self.seek_to(-self.s.playback.lead_in);
             if let Some(p) = self.player.as_mut() {
                 p.playing = true;
@@ -678,7 +694,7 @@ impl App {
     /// `--learn-sim`: stands in for a player at a keyboard (for testing and screenshots).
     fn simulate_player(&mut self, now: f64) {
         let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) else { return };
-        if !l.active() || !p.playing || l.results {
+        if !l.active() || !p.playing || l.results || l.review {
             return;
         }
         let hash = |i: usize| ((i as u64).wrapping_mul(0x9E3779B97F4A7C15) >> 40) as f64 / (1u64 << 24) as f64;
@@ -720,6 +736,9 @@ impl App {
         let offs: Vec<u8> = self.sim_offs.iter().filter(|o| o.0 <= now).map(|o| o.1).collect();
         self.sim_offs.retain(|o| o.0 > now);
         for k in offs {
+            if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
+                l.on_release(k, p.pos);
+            }
             self.scene.midi([0x80, k, 0], now, false, &self.s);
             if self.play_live.load(Ordering::Relaxed) {
                 self.audio_tx.midi([0x80, k, 0]);
@@ -749,6 +768,7 @@ impl App {
                 self.player = None;
                 self.learn = None;
             }
+            UiAction::ReviewTake => self.review_take(),
             UiAction::TakeClip => self.take_clip(),
             UiAction::ClipSelect(a, b) => {
                 if let Some(c) = self.clip.as_mut() {
@@ -835,6 +855,7 @@ impl App {
             Key::Named(NamedKey::Enter) if self.mods.alt_key() => self.s.display.fullscreen = !self.s.display.fullscreen,
             Key::Named(NamedKey::Space) => self.play_pause(),
             Key::Named(NamedKey::F8) => self.take_clip(),
+            Key::Named(NamedKey::Enter) if self.learn.as_ref().is_some_and(|l| l.results) => self.review_take(),
             Key::Named(NamedKey::ArrowLeft) => self.seek(-5.0),
             Key::Named(NamedKey::ArrowRight) => self.seek(5.0),
             Key::Named(NamedKey::Home) => self.seek_to(-self.s.playback.lead_in),
@@ -995,6 +1016,15 @@ impl App {
         while let Ok(ev) = self.hub.rx.try_recv() {
             let t = ev.t.saturating_duration_since(self.t0).as_secs_f64();
             self.scene.midi(ev.bytes, t, false, &self.s);
+            let st = ev.bytes[0] & 0xF0;
+            if st == 0x80 || (st == 0x90 && ev.bytes[2] == 0) {
+                if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
+                    if p.playing {
+                        let since = ev.t.saturating_duration_since(prev_start).as_secs_f64();
+                        l.on_release(ev.bytes[1] & 0x7F, p.pos + since * self.s.playback.speed);
+                    }
+                }
+            }
             if (ev.bytes[0] & 0xF0) == 0x90 && ev.bytes[2] > 0 {
                 if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
                     if l.active() && p.playing {
@@ -1035,6 +1065,10 @@ impl App {
                 self.take_clip();
             }
         }
+        // test hook: PV_TEST_REVIEW watches the take back as soon as the results card shows
+        if std::env::var("PV_TEST_REVIEW").is_ok() && self.learn.as_ref().is_some_and(|l| l.results && !l.review) {
+            self.review_take();
+        }
         // file playback
         let mut due = Vec::new();
         let mut finished = false;
@@ -1050,6 +1084,19 @@ impl App {
             finished = p.finished();
             if let Some(l) = self.learn.as_mut() {
                 l.update(&p.song, &self.s.learn, p.pos, self.s.playback.speed, now);
+            }
+        }
+        // watching a take back: your recorded keys play as if live
+        let mut take_due = Vec::new();
+        if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
+            if l.review && p.playing {
+                l.review_due(p.pos, now, &mut take_due);
+            }
+        }
+        for b in take_due {
+            self.scene.midi(b, now, false, &self.s);
+            if self.play_live.load(Ordering::Relaxed) {
+                self.audio_tx.midi(b);
             }
         }
         self.metronome(now);

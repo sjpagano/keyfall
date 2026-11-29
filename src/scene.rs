@@ -1286,6 +1286,10 @@ impl Scene {
             y += 20.0 * u;
             let line = format!("streak {}   speed {:.0}%", l.streak, speed * 100.0);
             push_text(out, &line, x, y, 12.5 * u, dim, 0.9, 0.5);
+            if l.review {
+                y += 22.0 * u;
+                push_text(out, "replaying your take", x, y, 12.5 * u, PERFECT_TEXT, 0.85, 0.5);
+            }
             if wait && l.waiting {
                 y += 22.0 * u;
                 push_text(out, "waiting for you", x, y, 12.5 * u, PERFECT_TEXT, 0.6 + 0.3 * (now as f32 * 4.0).sin().abs(), 0.5);
@@ -1326,7 +1330,8 @@ impl Scene {
             y += 28.0 * u;
             push_text(out, &format!("best streak {}   speed {:.0}%", l.best_streak, speed * 100.0), cx, y, 14.0 * u, dim, 1.0, 0.0);
             y += 40.0 * u;
-            push_text(out, "press Space to play again", cx, y, 13.0 * u, PERFECT_TEXT, 0.9, 0.0);
+            let hint = if l.take.is_empty() { "Space: play again" } else { "Space: play again   \u{b7}   Enter: watch your take" };
+            push_text(out, hint, cx, y, 13.0 * u, PERFECT_TEXT, 0.9, 0.0);
         }
     }
 
