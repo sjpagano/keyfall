@@ -427,6 +427,10 @@ pub struct NotesCfg {
     pub approach_range: f32,
     /// White-hot band where a sounding note touches the keys, 0..2.
     pub contact_flash: f32,
+    /// Color of the glow around notes ("" = the note's own color).
+    pub glow_color: String,
+    /// Color of the outline ("" = a brighter version of the note color).
+    pub outline_color: String,
 }
 impl Default for NotesCfg {
     fn default() -> Self {
@@ -456,6 +460,8 @@ impl Default for NotesCfg {
             approach_glow: 0.0,
             approach_range: 0.2,
             contact_flash: 0.6,
+            glow_color: String::new(),
+            outline_color: String::new(),
         }
     }
 }
@@ -483,6 +489,10 @@ pub struct ColorsCfg {
     pub velocity_brightness: f32,
     /// Notes on black keys are multiplied by this, so they read apart from neighbors.
     pub black_key_shade: f32,
+    /// scheme = "screen": notes take their color from their height on screen, shifting from
+    /// `screen_top` (far from the keys) to `screen_bottom` (at the keys) as they fall.
+    pub screen_top: String,
+    pub screen_bottom: String,
 }
 impl Default for ColorsCfg {
     fn default() -> Self {
@@ -503,6 +513,8 @@ impl Default for ColorsCfg {
             ],
             velocity_brightness: 0.45,
             black_key_shade: 0.78,
+            screen_top: "#5d64f3".into(),
+            screen_bottom: "#d2b2ff".into(),
         }
     }
 }
@@ -553,6 +565,11 @@ pub struct KeysCfg {
     /// Star-shaped lens flare that flashes where each note is struck, 0..2.
     pub hit_flare: f32,
     pub hit_flare_size: f32,
+    /// "realistic" (lit from above, glossy black keys) or "flat" (even light, matte black keys).
+    pub look: String,
+    /// Pressed keys fill with this gradient from the back to the front instead of the note color
+    /// (empty = note color). Up to 4 colors.
+    pub press_colors: Vec<String>,
 }
 impl Default for KeysCfg {
     fn default() -> Self {
@@ -584,6 +601,8 @@ impl Default for KeysCfg {
             light_spill: 0.0,
             hit_flare: 0.0,
             hit_flare_size: 1.0,
+            look: "realistic".into(),
+            press_colors: Vec::new(),
         }
     }
 }
@@ -621,6 +640,11 @@ pub struct ParticlesCfg {
     pub stretch: f32,
     /// Random twinkle (0 = steady, 1 = sparkly).
     pub twinkle: f32,
+    /// Particles rise in curling twin streams, like flame tongues, 0..2.
+    pub curl: f32,
+    /// color_mode = "fade": color when a particle is born and when it dies.
+    pub start_color: String,
+    pub end_color: String,
 }
 impl Default for ParticlesCfg {
     fn default() -> Self {
@@ -644,6 +668,9 @@ impl Default for ParticlesCfg {
             color_mode: "note".into(),
             stretch: 0.045,
             twinkle: 0.0,
+            curl: 0.0,
+            start_color: "#ffe9ff".into(),
+            end_color: "#3a0f80".into(),
         }
     }
 }
@@ -898,6 +925,7 @@ pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("26-black-midi.toml", include_str!("../presets/26-black-midi.toml")),
     ("27-led-rig.toml", include_str!("../presets/27-led-rig.toml")),
     ("28-lofi-dusk.toml", include_str!("../presets/28-lofi-dusk.toml")),
+    ("29-violet-embers.toml", include_str!("../presets/29-violet-embers.toml")),
 ];
 
 /// FNV-1a hashes of earlier versions of the built-in presets. A preset file that still matches one of
@@ -1269,10 +1297,10 @@ mod tests {
         assert_eq!(s.notes.texture, "none");
         assert_eq!(s.layout.first_key, 36, "keyboard range is kept");
         assert_eq!(s.colors.left_hand, "#ff2bd6", "preset applied");
-        // natural order: 10 comes after 9, 28 is last
+        // natural order: 10 comes after 9, 29 is last
         let names: Vec<String> = m.preset_files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names[9], "10-gem-galaxy.toml");
-        assert_eq!(names.last().unwrap(), "28-lofi-dusk.toml");
+        assert_eq!(names.last().unwrap(), "29-violet-embers.toml");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

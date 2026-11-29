@@ -26,17 +26,20 @@ Everything is adjustable live from the menu, and changes save automatically:
 - **Notes**: look (solid glow, neon tube with a white-hot core, glass, gem, hollow outline), speed,
   fade, sustain-pedal growth, roundness, gap, outline, brightness, glow, hit flash, rim light, gradient.
   Procedural textures that travel with each note (crystal facets, flowing plasma, marble veins,
-  frost, silk sheen, stardust), a rounded 3D bevel with a specular glint, inner glow, notes that
+  frost, silk sheen, stardust, water caustics), a rounded 3D bevel with a specular glint, inner glow, notes that
   heat up as they near the keys, and a white-hot band where a sounding note touches the keys.
+  Optional own glow color and outline color.
 - **Colors**: per hand (with split point), single, velocity, rainbow, by note name, circle of fifths,
-  per MIDI channel; saturation/hue; soft-note dimming.
-- **Keyboard**: position, height, key range (88/76/61/49), key colors, key lighting, press depth,
+  per MIDI channel, or by height on screen (notes shift color as they fall); saturation/hue;
+  soft-note dimming.
+- **Keyboard**: position, key length, key range (88/76/61/49), key colors, realistic or flat look,
+  key lighting (note color or your own back-to-front gradient), press depth,
   hit line, LED strip, horizon glow, light spilling into the keys, flares, star flares on each hit,
   light beams.
 - **Effects**: smoke (a GPU fluid simulation: colored smoke rises from the keys, swirls, and is
   stirred by rising notes, with volumetric lighting and self-shadowing), particles (dots, sparks that
   streak with speed, flickering embers, four-point star glints; note,
-  fire or white colors; twinkle, burst, stream, speed, spread, gravity, drag, turbulence, lifetime,
+  fire, white or a two-color fade; curling flame streams; twinkle, burst, stream, speed, spread, gravity, drag, turbulence, lifetime,
   size), ripples, multi-scale bloom, light shafts (god rays from the keyboard), lens dirt (bokeh that
   lights up in the glow), lens streaks, chromatic aberration, film grain, saturation,
   contrast, tone mapping, exposure, vignette.

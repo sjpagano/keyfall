@@ -117,6 +117,17 @@ struct Globals {
     shade: [f32; 4],
     /// approach range px, unused
     shade2: [f32; 4],
+    /// screen-height note colors: top rgb + on, bottom rgb + note area px
+    vgrad0: [f32; 4],
+    vgrad1: [f32; 4],
+    /// note glow color override (w = on)
+    glowc: [f32; 4],
+    /// note outline color override (w = on)
+    rimc: [f32; 4],
+    /// pressed-key gradient stops back to front (w of the first = number of stops)
+    kp: [[f32; 4]; 4],
+    /// key look: flat, unused...
+    keys: [f32; 4],
 }
 
 #[repr(C)]
@@ -1160,6 +1171,8 @@ fn make_targets(
     }
 }
 
+use crate::scene::hex;
+
 fn note_globals(s: &Settings, screen: [f32; 2], time: f32) -> Globals {
     let n = &s.notes;
     let tex = match n.texture.to_lowercase().as_str() {
@@ -1169,9 +1182,10 @@ fn note_globals(s: &Settings, screen: [f32; 2], time: f32) -> Globals {
         "frost" | "ice" => 4.0,
         "silk" => 5.0,
         "stardust" => 6.0,
+        "caustics" | "ripples" | "water" => 7.0,
         _ => 0.0,
     };
-    let area = screen[1] * (1.0 - s.layout.keyboard_height.clamp(0.0, 0.9));
+    let area = crate::scene::Layout::new(s, screen[0], screen[1]).area;
     Globals {
         screen,
         time,
@@ -1179,6 +1193,36 @@ fn note_globals(s: &Settings, screen: [f32; 2], time: f32) -> Globals {
         tex: [tex, n.texture_amount.max(0.0), 22.0 * n.texture_scale.clamp(0.1, 10.0), n.texture_speed],
         shade: [n.bevel.max(0.0), n.inner_glow.max(0.0), n.approach_glow.max(0.0), n.contact_flash.max(0.0)],
         shade2: [(area * n.approach_range.clamp(0.01, 1.0)).max(4.0), 0.0, 0.0, 0.0],
+        vgrad0: {
+            let c = hex(&s.colors.screen_top);
+            [c[0], c[1], c[2], if s.colors.scheme.eq_ignore_ascii_case("screen") { 1.0 } else { 0.0 }]
+        },
+        vgrad1: {
+            let c = hex(&s.colors.screen_bottom);
+            [c[0], c[1], c[2], area.max(1.0)]
+        },
+        glowc: opt_color(&n.glow_color),
+        rimc: opt_color(&n.outline_color),
+        kp: {
+            let mut kp = [[0.0f32; 4]; 4];
+            let stops: Vec<&String> = s.keys.press_colors.iter().filter(|c| !c.trim().is_empty()).take(4).collect();
+            for (i, c) in stops.iter().enumerate() {
+                let c = hex(c);
+                kp[i] = [c[0], c[1], c[2], 0.0];
+            }
+            kp[0][3] = stops.len() as f32;
+            kp
+        },
+        keys: [if s.keys.look.eq_ignore_ascii_case("flat") { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+    }
+}
+
+fn opt_color(s: &str) -> [f32; 4] {
+    if s.trim().is_empty() {
+        [0.0; 4]
+    } else {
+        let c = hex(s);
+        [c[0], c[1], c[2], 1.0]
     }
 }
 

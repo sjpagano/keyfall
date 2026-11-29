@@ -980,6 +980,7 @@ fn tab_notes(ui: &mut Ui, s: &mut Settings) {
             ("frost", "Frost and ice"),
             ("silk", "Silk sheen"),
             ("stardust", "Stardust"),
+            ("caustics", "Water caustics"),
         ],
     );
     if n.texture != "none" {
@@ -1001,14 +1002,27 @@ fn tab_notes(ui: &mut Ui, s: &mut Settings) {
     slider(ui, "Outline width", &mut n.outline, 0.0..=6.0);
     if n.outline > 0.0 {
         slider(ui, "Outline brightness", &mut n.outline_brightness, 0.0..=4.0);
+        opt_color(ui, "Own outline color", &mut n.outline_color, "#fff0ff");
     }
     section(ui, "Light");
     slider(ui, "Brightness", &mut n.emissive, 0.2..=5.0);
     slider(ui, "Glow size", &mut n.glow_size, 0.0..=60.0);
     slider(ui, "Glow strength", &mut n.glow_strength, 0.0..=2.0);
+    opt_color(ui, "Own glow color", &mut n.glow_color, "#4a10e0");
     slider(ui, "Flash on hit", &mut n.attack_flash, 0.0..=4.0);
     slider(ui, "Rim highlight", &mut n.edge_highlight, 0.0..=1.5);
     slider(ui, "Gradient", &mut n.gradient, 0.0..=1.0);
+}
+
+/// A color that can be left as "" (= follow the note color).
+fn opt_color(ui: &mut Ui, label: &str, c: &mut String, default: &str) {
+    let mut on = !c.trim().is_empty();
+    if ui.checkbox(&mut on, label).changed() {
+        *c = if on { default.to_string() } else { String::new() };
+    }
+    if on {
+        color(ui, "Color", c);
+    }
 }
 
 fn tab_colors(ui: &mut Ui, s: &mut Settings) {
@@ -1022,11 +1036,17 @@ fn tab_colors(ui: &mut Ui, s: &mut Settings) {
         ("chromatic", "By note name"),
         ("fifths", "Circle of fifths"),
         ("channel", "By MIDI channel"),
+        ("screen", "By height on screen"),
     ];
     combo_str(ui, "scheme", "Color scheme", &mut c.scheme, &schemes);
     ui.add_space(6.0);
     match c.scheme.as_str() {
         "single" => color(ui, "Color", &mut c.single),
+        "screen" => {
+            ui.weak("Notes change color as they fall");
+            color(ui, "Top of the screen", &mut c.screen_top);
+            color(ui, "At the keys", &mut c.screen_bottom);
+        }
         "velocity" => {
             color(ui, "Soft notes", &mut c.velocity_low);
             color(ui, "Loud notes", &mut c.velocity_high);
@@ -1133,9 +1153,32 @@ fn tab_keyboard(ui: &mut Ui, s: &mut Settings) {
     section(ui, "Keys");
     color(ui, "White keys", &mut k.white_color);
     color(ui, "Black keys", &mut k.black_color);
+    combo_str(ui, "keylook", "Look", &mut k.look, &[("realistic", "Realistic (glossy)"), ("flat", "Flat (studio light, matte)")]);
     ui.checkbox(&mut k.light_up, "Light up pressed keys");
     if k.light_up {
         slider(ui, "Light amount", &mut k.light_intensity, 0.0..=1.0);
+        let mut own = !k.press_colors.is_empty();
+        if ui.checkbox(&mut own, "Pressed keys use their own gradient").changed() {
+            k.press_colors = if own {
+                vec!["#fdc0ff".into(), "#d669f0".into(), "#8b55f4".into(), "#4540ec".into()]
+            } else {
+                Vec::new()
+            };
+        }
+        if own {
+            ui.weak("From the back of the key to the front");
+            for (i, col) in k.press_colors.iter_mut().enumerate() {
+                color(ui, &format!("Color {}", i + 1), col);
+            }
+            ui.horizontal(|ui| {
+                if k.press_colors.len() < 4 && ui.small_button("+ color").clicked() {
+                    k.press_colors.push(k.press_colors.last().cloned().unwrap_or_else(|| "#ffffff".into()));
+                }
+                if k.press_colors.len() > 1 && ui.small_button("- color").clicked() {
+                    k.press_colors.pop();
+                }
+            });
+        }
     }
     slider(ui, "Press depth (px)", &mut k.press_depth, 0.0..=12.0);
     slider(ui, "Pressed key glow", &mut k.key_glow, 0.0..=3.0);
@@ -1227,8 +1270,20 @@ fn tab_effects(ui: &mut Ui, s: &mut Settings) {
             "pcolor",
             "Color",
             &mut p.color_mode,
-            &[("note", "Note color"), ("fire", "Fire (white, orange, red)"), ("white", "White"), ("rainbow", "Random rainbow"), ("palette", "Random from palette")],
+            &[
+                ("note", "Note color"),
+                ("fire", "Fire (white, orange, red)"),
+                ("fade", "Fade between two colors"),
+                ("white", "White"),
+                ("rainbow", "Random rainbow"),
+                ("palette", "Random from palette"),
+            ],
         );
+        if p.color_mode == "fade" {
+            color(ui, "When born", &mut p.start_color);
+            color(ui, "When fading out", &mut p.end_color);
+        }
+        slider(ui, "Curling flames", &mut p.curl, 0.0..=2.0).on_hover_text("Particles rise in twin streams that curl out and back in.");
         if p.style == "sparks" {
             slider(ui, "Streak length", &mut p.stretch, 0.0..=0.2);
         }

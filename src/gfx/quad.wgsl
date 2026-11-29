@@ -8,7 +8,26 @@ struct Globals {
     tex: vec4<f32>,    // note texture: kind, amount, scale px, speed
     shade: vec4<f32>,  // note shading: bevel, inner glow, approach glow, contact flash
     shade2: vec4<f32>, // approach range px
+    vgrad0: vec4<f32>, // screen-height note color: top rgb, on
+    vgrad1: vec4<f32>, // bottom rgb (at the keys), note area px
+    glowc: vec4<f32>,  // note glow color override, w = on
+    rimc: vec4<f32>,   // note outline color override, w = on
+    kp: array<vec4<f32>, 4>, // pressed-key gradient stops, back to front; kp[0].w = count
+    keys: vec4<f32>,   // x: flat key look
 };
+
+fn maxc(c: vec3<f32>) -> f32 {
+    return max(c.r, max(c.g, max(c.b, 1e-4)));
+}
+
+// Pressed-key color at t (0 = back of the key, 1 = front) from the gradient stops.
+fn press_grad(t: f32) -> vec3<f32> {
+    let n = i32(g.kp[0].w + 0.5);
+    if (n <= 1) { return g.kp[0].rgb; }
+    let x = clamp(t, 0.0, 1.0) * f32(n - 1);
+    let i = min(i32(floor(x)), n - 2);
+    return mix(g.kp[i].rgb, g.kp[i + 1].rgb, smoothstep(0.0, 1.0, x - f32(i)));
+}
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var glyph_tex: texture_2d<f32>;
 @group(0) @binding(2) var glyph_smp: sampler;
@@ -193,6 +212,15 @@ fn note_texture(kind: i32, q: vec2<f32>, t: f32, c: vec3<f32>) -> vec4<f32> {
         let sheen = pow(band, 5.0);
         let threads = 0.9 + 0.1 * sin(q.x * 14.0 + n * 4.0);
         return vec4<f32>((0.55 + 0.6 * band) * threads, hot * sheen * 0.75);
+    }
+    if (kind == 7) {
+        // caustics: soft bright veins like light through rippling water, drifting slowly
+        let w = vec2<f32>(fbm3(q * 0.35 + vec2<f32>(0.0, t * 0.25)), fbm3(q * 0.35 + vec2<f32>(4.3, -t * 0.2)));
+        let pp = q * 0.8 + w * 3.0;
+        let a = abs(sin(pp.x * 1.9 + t * 0.35) + sin(pp.y * 1.3 - t * 0.3 + pp.x * 0.4));
+        let vein = pow(1.0 - clamp(a * 0.5, 0.0, 1.0), 5.0);
+        let base = 0.8 + 0.22 * fbm3(q * 0.4 + 9.0);
+        return vec4<f32>(base, (vec3<f32>(maxc(c)) * 0.3 + c * 0.7) * vein * 0.4);
     }
     if (kind == 6) {
         // stardust: sparse twinkling points with tiny cross flares
@@ -492,12 +520,20 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
         // wash, so the light amount is eased toward a full fill
         let la = 1.0 - pow(1.0 - clamp(v.extra2.w, 0.0, 1.0), 2.5);
         let lmax = max(max(light.r, light.g), max(light.b, 1e-4));
-        let ln = light / lmax; // hue of the note light at full brightness
+        var ln = light / lmax; // hue of the note light at full brightness
         let sx = v.local.x / hs.x;
         let ex = hs.x - abs(v.local.x); // px to the nearest side edge
         var col = vec3<f32>(0.0);
         // lit color: the note's own hue at a rich, even brightness (not washed out by the ivory)
-        let lit = ln * clamp(lmax, 0.55, 1.0) * 0.82;
+        var lit = ln * clamp(lmax, 0.55, 1.0) * 0.82;
+        let pgrad = g.kp[0].w > 0.5;
+        if (pgrad) {
+            // custom pressed-key gradient, back to front; softer notes light it less
+            let pg = press_grad(t);
+            ln = pg / maxc(pg);
+            lit = pg * mix(0.5, 1.0, clamp(lmax * 1.3, 0.0, 1.0));
+        }
+        let flat_look = g.keys.x > 0.5;
         if (kind == 1) {
             // ivory: warm base with very faint lengthwise grain
             let grain = (hash2(vec2<f32>(floor(v.pos.x * 0.5), floor(v.pos.y * 0.06))) - 0.5) * 0.010;
@@ -510,12 +546,21 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
             // fallboard, so the back is in shade), even light over the middle, slightly cooler
             // toward the front. A pressed key tilts away from the light.
             var top = mix(0.52, 1.0, smoothstep(0.0, 0.42, t)) * (1.0 - 0.05 * smoothstep(0.5, 1.0, t));
+            if (flat_look) {
+                // even studio light: a bright lip at the very back, then flat with a faint cool falloff
+                top = (1.0 + 0.05 * exp(-t * 120.0)) * (1.0 - 0.03 * t);
+            }
             top *= 1.0 - 0.14 * pressed * smoothstep(0.1, 1.0, t);
             // satin sheen near the front
-            let sheen = 0.03 * exp(-pow((t - 0.82) / 0.08, 2.0)) * (1.0 - pressed * 0.6);
+            var sheen = 0.03 * exp(-pow((t - 0.82) / 0.08, 2.0)) * (1.0 - pressed * 0.6);
             // rounded long edges: darker right at the gap, a hairline highlight just inside
-            let edge = 1.0 - 0.25 * (1.0 - smoothstep(0.0, 2.0, ex));
-            let rim = 0.04 * smoothstep(0.7, 1.5, ex) * (1.0 - smoothstep(1.5, 2.8, ex));
+            var edge = 1.0 - 0.25 * (1.0 - smoothstep(0.0, 2.0, ex));
+            var rim = 0.04 * smoothstep(0.7, 1.5, ex) * (1.0 - smoothstep(1.5, 2.8, ex));
+            if (flat_look) {
+                sheen = 0.0;
+                rim = 0.0;
+                edge = 1.0 - 0.55 * (1.0 - smoothstep(0.2, 1.6, ex));
+            }
             // lip: rounded top edge catches the light, then the face darkens downward
             let lip_t = clamp((t - lip_start) / max(lip, 0.001), 0.0, 1.0);
             let lip_shade = mix(0.8, 0.5, lip_t) + 0.14 * exp(-lip_t * 9.0);
@@ -525,7 +570,12 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
             let lit_shade = mix(1.15, 0.78, smoothstep(0.0, 0.9, t)) * mix(1.0, edge, 0.8)
                           * mix(1.0, lip_shade / 0.8, front);
             let un = base * shade + vec3<f32>(sheen + rim) * (1.0 - front);
-            let on = lit * lit_shade + (vec3<f32>(sheen * 1.5 + rim) + ln * 0.05) * (1.0 - front);
+            var on = lit * lit_shade + (vec3<f32>(sheen * 1.5 + rim) + ln * 0.05) * (1.0 - front);
+            if (pgrad) {
+                // glassy pale edge highlights just inside each side of a lit key
+                let gl = exp(-pow((ex - 1.8) / 0.9, 2.0)) * smoothstep(0.15, 0.6, t);
+                on += vec3<f32>(0.45, 0.55, 1.0) * gl * 0.55 * (1.0 - front);
+            }
             col = mix(un, on, la);
             // a hot core at the back where the note meets the key
             col += mix(ln, vec3<f32>(1.0), 0.35) * la * 0.35 * exp(-t * 9.0) * (1.0 - front);
@@ -550,6 +600,19 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
             add *= 1.0 - 0.3 * pressed;
             let hl = mix(vec3<f32>(1.0), ln * 0.6 + vec3<f32>(0.4), la) * (1.0 + la * 2.0);
             col = body * (1.0 - 0.3 * side) + vec3<f32>(add) * hl;
+            if (flat_look) {
+                // matte: darker toward the back, a lit bevel on the left with a crease inside it,
+                // a dark right edge, and a front bevel with a fine highlight along its top
+                let left = side * step(sx, 0.0);
+                let right = side * step(0.0, sx);
+                let crease = exp(-pow((ex - side_w) / 0.6, 2.0)) * step(sx, 0.0) * (1.0 - fb);
+                let km = mix(0.15, 1.0, smoothstep(0.0, 0.85, t));
+                var m = km * (1.0 + 0.75 * left - 0.55 * right - 0.6 * crease);
+                let fhi = exp(-pow((t - b0) / 0.007, 2.0));
+                m = mix(m, 0.45 + 1.1 * ft * ft, fb) + 1.4 * fhi;
+                m *= 1.0 - 0.6 * smoothstep(0.985, 1.0, t);
+                col = mix(c.rgb * m, lit * 0.82 * mix(1.15, 0.7, smoothstep(0.0, 0.95, t)) * (1.0 - 0.25 * right), la);
+            }
             col += mix(ln, vec3<f32>(1.0), 0.35) * la * 0.3 * exp(-t * 9.0) * (1.0 - fb);
         }
         let glow = glow_of(d, margin, v.params.w);
@@ -566,7 +629,7 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
     if (v.extra.w < 0.0) { grad = 1.0 + v.extra.w * uv.y; }
     var outline = 0.0;
     if (v.extra2.x > 0.0) {
-        outline = smoothstep(-v.extra2.x - 0.7, -v.extra2.x + 0.7, d) * fill * (v.extra2.y - 1.0);
+        outline = smoothstep(-v.extra2.x - 0.7, -v.extra2.x + 0.7, d) * fill;
     }
     // per-note material: approach heat, procedural texture, 3D bevel, inner glow, contact flash
     var nc = c.rgb;
@@ -574,12 +637,20 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
     var add_l = vec3<f32>(0.0);
     if (v.extra3.w > 0.0) {
         let edge_dist = abs(v.pos.y - v.extra3.w);
+        if (g.vgrad0.w > 0.5) {
+            // color from height on screen: the note shifts hue as it falls
+            let tt = clamp(1.0 - edge_dist / g.vgrad1.w, 0.0, 1.0);
+            nc = mix(g.vgrad0.rgb, g.vgrad1.rgb, tt) * (maxc(c.rgb) / maxc(g.vgrad1.rgb));
+        }
         if (g.shade.z > 0.0) {
             let ap = g.shade.z * exp(-edge_dist / g.shade2.x);
             let whitened = mix(nc, vec3<f32>(max(nc.r, max(nc.g, nc.b))), 0.55);
             nc = nc * (1.0 + ap * 0.8) + whitened * ap * 0.5;
         }
         cg = nc;
+        if (g.glowc.w > 0.5) {
+            cg = g.glowc.rgb * (maxc(nc) / maxc(g.glowc.rgb));
+        }
         if (g.tex.x > 0.5) {
             let q = vec2<f32>(v.local.x, v.pos.y - v.extra3.x) / g.tex.z + vec2<f32>(v.extra3.y * 61.0, v.extra3.y * 17.0);
             let tx = note_texture(i32(g.tex.x + 0.5), q, g.time * g.tex.w + v.extra3.y * 10.0, nc);
@@ -704,6 +775,10 @@ fn note_body(v: VOut, c: vec4<f32>, d: f32, fill: f32, fade: f32, rim: f32, glow
         let col = c.rgb * (ring * 1.6 * grad + inner) + cg * glow;
         return vec4<f32>(col * fade * c.a, (ring * 0.9 + inner) * fade * c.a);
     }
-    let rgb = (c.rgb * fill * (grad * (1.0 + rim * 1.5) + outline) + cg * glow) * fade * c.a;
+    var body = c.rgb * fill * (grad * (1.0 + rim * 1.5) + outline * (v.extra2.y - 1.0));
+    if (g.rimc.w > 0.5) {
+        body = mix(body, g.rimc.rgb * v.extra2.y * 0.6 * fill, outline);
+    }
+    let rgb = (body + cg * glow) * fade * c.a;
     return vec4<f32>(rgb, fill * fade * c.a);
 }

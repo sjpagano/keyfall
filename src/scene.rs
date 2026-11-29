@@ -67,6 +67,8 @@ pub fn note_color(s: &Settings, pitch: u8, vel: u8, ch: u8) -> [f32; 3] {
     let c = &s.colors;
     let base = match c.scheme.to_lowercase().as_str() {
         "single" => hex(&c.single),
+        // the shader shades by height on screen; this is the color where notes land
+        "screen" => hex(&c.screen_bottom),
         "velocity" => lerp3(hex(&c.velocity_low), hex(&c.velocity_high), (vel as f32 / 127.0).powf(1.3)),
         "rainbow" => {
             let (a, b) = (s.layout.first_key as f32, s.layout.last_key.max(s.layout.first_key + 1) as f32);
@@ -450,7 +452,15 @@ impl Scene {
             q.life -= dt;
             let swirl = (q.y * 0.013 + t * 1.7 + q.seed * 6.28).sin() + 0.5 * (q.y * 0.031 - t * 2.3 + q.x * 0.007).sin();
             let lift = (q.x * 0.017 + t * 1.3 + q.seed * 3.1).cos() * 0.6;
-            q.vx = (q.vx + swirl * pc.turbulence * dt) * drag;
+            let mut curl = 0.0;
+            if pc.curl > 0.0 {
+                // twin flame tongues: each particle leans out to its side, then curls back in
+                let age = q.max - q.life;
+                let side = if q.seed < 0.5 { -1.0 } else { 1.0 };
+                let k = (q.seed * 2.0 - 1.0).abs(); // 0..1: which strand of the tongue
+                curl = side * pc.curl * (600.0 + 700.0 * k) * (age * (4.5 + 2.0 * k)).cos();
+            }
+            q.vx = (q.vx + (swirl * pc.turbulence + curl) * dt) * drag;
             q.vy = (q.vy + (ay + lift * pc.turbulence) * dt) * drag;
             q.x += q.vx * dt;
             q.y += q.vy * dt;
@@ -802,6 +812,7 @@ impl Scene {
                     "white" => [1.0, 0.97, 0.92],
                     "rainbow" => hsv(q.seed, 0.8, 1.0),
                     "palette" => palette_color(&s.colors.palette, q.seed),
+                    "fade" => lerp3(hex(&pc.end_color), hex(&pc.start_color), lf * lf),
                     _ => q.col,
                 };
                 let col = lerp3(base, [1.0, 1.0, 1.0], pc.white_core * lf * lf);
