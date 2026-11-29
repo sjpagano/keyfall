@@ -1,0 +1,45 @@
+# Lo-fi dusk: soft white and peach notes under a purple-pink evening sky, with slow drifting sparkles.
+[colors]
+scheme = "hands"
+left_hand = "#ffc3a0"
+right_hand = "#fff2e6"
+saturation = 0.6
+[notes]
+emissive = 1.3
+glow_size = 12.0
+glow_strength = 0.35
+corner_radius = 8.0
+gap = 2.5
+gradient = 0.2
+edge_highlight = 0.25
+contact_flash = 0.6
+[particles]
+style = "stars"
+burst = 6
+emit_rate = 6.0
+speed = 90.0
+gravity = -40.0
+drag = 0.8
+turbulence = 60.0
+lifetime = 2.4
+size = 1.8
+twinkle = 0.8
+color_mode = "white"
+white_core = 0.7
+[keys]
+led_strip = true
+led_intensity = 0.8
+light_spill = 0.3
+edge_line_color = "#5a3060"
+felt_color = "#3a1a40"
+[background]
+top = "#1a1038"
+bottom = "#6a3a6a"
+stars = 120
+star_brightness = 0.4
+[bloom]
+intensity = 0.65
+threshold = 0.9
+[post]
+vignette = 0.35
+saturation = 0.95

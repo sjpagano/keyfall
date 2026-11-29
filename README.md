@@ -152,8 +152,15 @@ piano videos on YouTube: soft glow, fine particles, quiet backgrounds, no film g
 | 20 | Noir | Black and warm white only, soft smoke and a gentle vignette. |
 | 21 | Confetti day | Daytime: a bright pastel sky, glossy candy notes and a little confetti on each hit. |
 | 22 | Glitch | Cyber: hollow pink and acid-green notes with pixel bursts; the picture flickers on loud hits. |
+| 23 | Lesson | Piano-lesson look: flat green and blue blocks with light edges on dark grey, like a learning app tutorial. |
+| 24 | Midnight cover | Night-sky piano cover: soft sky-blue and lilac notes with a gentle glow on deep navy, a few fine sparks. |
+| 25 | Particle storm | Cinematic particle storm: glowing rainbow notes that explode into rising, swirling particles and colored smoke. |
+| 26 | Black midi | Black-MIDI look: thin flat rainbow notes racing down a pure black screen, no glow, built for very dense songs. |
+| 27 | Led rig | LED-strip piano rig: thin bright light bars, a glowing LED strip above the keys and light washing over the keyboard. |
+| 28 | Lofi dusk | Lo-fi dusk: soft white and peach notes under a purple-pink evening sky, with slow drifting sparkles. |
 
-Press 1 to 9 or pick one in the Presets tab. Built-in presets you haven't edited are updated
+Presets 23 to 28 recreate the general styles of well-known kinds of visualizer videos (lesson apps,
+night-sky covers, particle storms, black MIDI, LED-strip pianos, lo-fi). Press 1 to 9 or pick one in the Presets tab. Built-in presets you haven't edited are updated
 automatically when you install a new version.
 
 ## Build from source

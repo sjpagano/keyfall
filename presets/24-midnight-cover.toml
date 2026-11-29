@@ -1,0 +1,39 @@
+# Night-sky piano cover: soft sky-blue and lilac notes with a gentle glow on deep navy, a few fine sparks.
+[colors]
+scheme = "hands"
+left_hand = "#8a9dff"
+right_hand = "#7fd8ff"
+saturation = 0.7
+[notes]
+emissive = 1.4
+glow_size = 14.0
+glow_strength = 0.4
+corner_radius = 5.0
+gradient = 0.35
+edge_highlight = 0.3
+contact_flash = 0.7
+[particles]
+style = "sparks"
+burst = 10
+emit_rate = 14.0
+speed = 260.0
+gravity = 500.0
+lifetime = 0.9
+size = 1.5
+white_core = 0.6
+[keys]
+led_strip = true
+led_intensity = 0.9
+light_spill = 0.35
+edge_line_color = "#28305a"
+felt_color = "#141a3a"
+[background]
+top = "#02030a"
+bottom = "#0b1230"
+stars = 90
+star_brightness = 0.35
+[bloom]
+intensity = 0.7
+threshold = 0.9
+[post]
+vignette = 0.5

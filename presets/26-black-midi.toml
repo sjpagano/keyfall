@@ -1,0 +1,38 @@
+# Black-MIDI look: thin flat rainbow notes racing down a pure black screen, no glow, built for very dense songs.
+[colors]
+scheme = "chromatic"
+saturation = 1.0
+velocity_brightness = 0.0
+[notes]
+speed = 420.0
+style = "solid"
+emissive = 1.1
+glow_size = 0.0
+glow_strength = 0.0
+attack_flash = 0.0
+contact_flash = 0.0
+corner_radius = 0.0
+gap = 0.0
+gradient = 0.0
+edge_highlight = 0.0
+outline = 1.0
+outline_brightness = 0.6
+[particles]
+enabled = false
+[ripples]
+enabled = false
+[keys]
+led_strip = false
+flare = false
+hit_flare = 0.0
+key_glow = 0.0
+edge_line_color = "#202020"
+[background]
+top = "#000000"
+bottom = "#000000"
+stars = 0
+[bloom]
+enabled = false
+[post]
+tonemap = "none"
+vignette = 0.0

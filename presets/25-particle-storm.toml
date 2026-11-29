@@ -1,0 +1,43 @@
+# Cinematic particle storm: glowing rainbow notes that explode into rising, swirling particles and colored smoke.
+[colors]
+scheme = "rainbow"
+saturation = 0.85
+[notes]
+emissive = 1.7
+glow_size = 14.0
+glow_strength = 0.5
+corner_radius = 5.0
+contact_flash = 1.0
+[particles]
+style = "dots"
+color_mode = "note"
+burst = 45
+emit_rate = 70.0
+speed = 260.0
+spread_deg = 60.0
+gravity = -140.0
+drag = 0.9
+turbulence = 220.0
+lifetime = 2.2
+size = 1.9
+size_jitter = 0.7
+brightness = 2.2
+white_core = 0.5
+twinkle = 0.4
+[smoke]
+enabled = true
+intensity = 0.4
+amount = 0.7
+speed = 420.0
+linger = 1.8
+shading = 0.8
+[keys]
+led_strip = true
+light_spill = 0.5
+hit_flare = 0.5
+[background]
+top = "#010103"
+bottom = "#06060e"
+[bloom]
+intensity = 0.85
+threshold = 0.9

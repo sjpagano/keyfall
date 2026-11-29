@@ -708,6 +708,12 @@ pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("20-noir.toml", include_str!("../presets/20-noir.toml")),
     ("21-confetti-day.toml", include_str!("../presets/21-confetti-day.toml")),
     ("22-glitch.toml", include_str!("../presets/22-glitch.toml")),
+    ("23-lesson.toml", include_str!("../presets/23-lesson.toml")),
+    ("24-midnight-cover.toml", include_str!("../presets/24-midnight-cover.toml")),
+    ("25-particle-storm.toml", include_str!("../presets/25-particle-storm.toml")),
+    ("26-black-midi.toml", include_str!("../presets/26-black-midi.toml")),
+    ("27-led-rig.toml", include_str!("../presets/27-led-rig.toml")),
+    ("28-lofi-dusk.toml", include_str!("../presets/28-lofi-dusk.toml")),
 ];
 
 /// FNV-1a hashes of earlier versions of the built-in presets. A preset file that still matches one of
@@ -1017,10 +1023,10 @@ mod tests {
         assert_eq!(s.notes.texture, "none");
         assert_eq!(s.layout.first_key, 36, "keyboard range is kept");
         assert_eq!(s.colors.left_hand, "#ff2bd6", "preset applied");
-        // natural order: 10 comes after 9, 22 is last
+        // natural order: 10 comes after 9, 28 is last
         let names: Vec<String> = m.preset_files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names[9], "10-gem-galaxy.toml");
-        assert_eq!(names.last().unwrap(), "22-glitch.toml");
+        assert_eq!(names.last().unwrap(), "28-lofi-dusk.toml");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
