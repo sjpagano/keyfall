@@ -1,6 +1,6 @@
 [package]
 name = "keyfall"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "Low-latency piano MIDI visualizer with a built-in grand piano"
 license = "MIT"
