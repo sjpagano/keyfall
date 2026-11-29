@@ -23,11 +23,6 @@ lifetime = 1.8
 size = 1.8
 twinkle = 0.6
 white_core = 0.6
-[keys]
-led_strip = true
-edge_line_color = "#1d3a40"
-horizon_glow = 0.3
-horizon_color = "#2fd6a0"
 [background]
 top = "#010307"
 bottom = "#030c14"
@@ -39,3 +34,15 @@ motion = 0.7
 [bloom]
 intensity = 0.7
 threshold = 0.9
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+felt = false
+edge_line = false
+light_intensity = 1.0
+press_colors = ["#d8fff0", "#3dffc2", "#2fb0c8", "#6a3cff"]
+led_strip = true
+edge_line_color = "#1d3a40"
+horizon_glow = 0.3
+horizon_color = "#2fd6a0"

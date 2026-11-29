@@ -1,0 +1,73 @@
+# Rose and gold: hot pink bars that warm to peach as they fall, with crisp white edges and a crimson glow.
+# Each hit flares white and sends up curling gold-to-rose embers; pressed keys glow cream to deep magenta.
+[colors]
+scheme = "screen"
+screen_top = "#ff3d8a"
+screen_bottom = "#ffc7a8"
+black_key_shade = 0.8
+velocity_brightness = 0.15
+[notes]
+style = "solid"
+corner_radius = 3.5
+gap = 2.0
+emissive = 1.0
+glow_size = 14.0
+glow_strength = 1.2
+glow_color = "#e0104a"
+outline = 1.5
+outline_brightness = 1.8
+outline_color = "#fff4ec"
+edge_highlight = 0.3
+gradient = 0.0
+attack_flash = 0.5
+texture = "caustics"
+texture_amount = 0.55
+texture_scale = 1.6
+texture_speed = 0.5
+contact_flash = 1.0
+[particles]
+style = "embers"
+color_mode = "fade"
+start_color = "#fff3d6"
+end_color = "#ff3d7a"
+burst = 60
+emit_rate = 380.0
+speed = 300.0
+speed_jitter = 0.45
+spread_deg = 12.0
+gravity = -40.0
+drag = 1.8
+turbulence = 50.0
+lifetime = 0.85
+size = 1.7
+size_jitter = 0.5
+brightness = 2.4
+white_core = 0.55
+twinkle = 0.25
+curl = 1.0
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+press_colors = ["#fff0d0", "#ffb08a", "#ff5f8a", "#c02a7a"]
+light_intensity = 1.0
+edge_line = false
+felt = false
+shadows = true
+led_strip = false
+flare = true
+flare_intensity = 1.4
+flare_size = 0.6
+key_glow = 0.8
+light_spill = 0.35
+hit_flare = 0.9
+hit_flare_size = 0.8
+[background]
+top = "#0a0a0a"
+bottom = "#090909"
+[bloom]
+intensity = 0.75
+threshold = 0.95
+radius = 7
+[post]
+tonemap = "none"

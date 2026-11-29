@@ -28,14 +28,6 @@ size = 1.8
 twinkle = 0.8
 color_mode = "white"
 white_core = 0.8
-[keys]
-led_strip = true
-led_intensity = 0.8
-edge_line_color = "#1a3040"
-horizon_glow = 0.3
-horizon_color = "#7fd4ff"
-white_color = "#e8f4ff"
-felt_color = "#1a3a50"
 [background]
 top = "#01040a"
 bottom = "#051220"
@@ -48,3 +40,16 @@ intensity = 0.1
 [bloom]
 intensity = 0.7
 threshold = 0.9
+[keys]
+look = "flat"
+white_color = "#d3dbe4"
+black_color = "#26303a"
+felt = false
+edge_line = false
+light_intensity = 1.0
+press_colors = ["#ffffff", "#bfeaff", "#6fc4ff", "#3a7cff"]
+led_strip = true
+led_intensity = 0.8
+edge_line_color = "#1a3040"
+horizon_glow = 0.3
+horizon_color = "#7fd4ff"

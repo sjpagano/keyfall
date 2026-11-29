@@ -231,6 +231,8 @@ pub struct Scene {
     live: [Option<Held>; 128],
     file: [Option<Held>; 128],
     sustain: bool,
+    /// when the sustain pedal last went down / up
+    pedal_t: f64,
     spans: Vec<Span>,
     particles: Vec<Particle>,
     ripples: Vec<Ripple>,
@@ -259,6 +261,7 @@ impl Scene {
             live: [None; 128],
             file: [None; 128],
             sustain: false,
+            pedal_t: -1e9,
             spans: Vec::new(),
             particles: Vec::with_capacity(4096),
             ripples: Vec::new(),
@@ -327,6 +330,9 @@ impl Scene {
                     for sp in self.spans.iter_mut().filter(|sp| sp.pedal_hold && sp.end.is_none()) {
                         sp.end = Some(t);
                     }
+                }
+                if down != self.sustain {
+                    self.pedal_t = t;
                 }
                 self.sustain = down;
             }
@@ -1247,6 +1253,32 @@ impl Scene {
                     ..Default::default()
                 });
             }
+        }
+        // sustain pedal lamp (left, just above the keys)
+        if s.labels.pedal && lay.kb_h > 0.0 {
+            if out.overlay_from.is_none() {
+                out.begin_overlay(Blend::Alpha);
+            } else {
+                out.begin(Blend::Alpha);
+            }
+            let u = (lay.h / 800.0).clamp(0.6, 2.5);
+            let age = ((now - self.pedal_t) as f32).max(0.0);
+            let k = if self.sustain { (age / 0.06).min(1.0) } else { 1.0 - (age / 0.18).min(1.0) };
+            let (w, h) = (58.0 * u, 22.0 * u);
+            let x = 14.0 * u;
+            let y = if lay.bottom { lay.edge - 14.0 * u - h } else { lay.edge + 14.0 * u };
+            let on = [1.0, 0.78, 0.42];
+            let off = [0.10, 0.10, 0.12];
+            let c = lerp3(off, scale3(on, 1.3), k);
+            out.push(Quad {
+                rect: [x, y, w, h],
+                color: [c[0], c[1], c[2], 0.55 + 0.4 * k],
+                params: [h * 0.5, 10.0 * u * k, K_RECT, 0.8 * k],
+                extra: [1.0, 1.0, 0.0, 0.0],
+                ..Default::default()
+            });
+            let tc = lerp3([0.75, 0.75, 0.8], [0.08, 0.05, 0.02], k);
+            push_text(out, "Ped", x + w * 0.5, y + h * 0.5, 14.0 * u, tc, 0.95, 0.0);
         }
         if let (Some(l), Some(pl)) = (learn, player) {
             self.draw_learn(now, s, lay, l, pl, out);

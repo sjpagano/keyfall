@@ -548,6 +548,17 @@ impl SettingsPanel {
         }
         ui.weak("Windows lets only one app use a MIDI device at a time. Close other music apps if it shows (busy).");
 
+        section(ui, "Computer keyboard");
+        ui.checkbox(&mut s.midi.computer_keyboard, "Play notes with the computer keyboard (F2)");
+        if s.midi.computer_keyboard {
+            ui.weak("Z S X D C V G B H N J M play one octave, Q 2 W 3 E R 5 T 6 Y 7 U the next.\nHold Shift for the sustain pedal. Page Up / Page Down change the octave.\nLetter shortcuts are off while this is on.");
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut s.midi.keyboard_octave).range(0..=7));
+                ui.label(format!("Octave (Z = C{}, Q = C{})", s.midi.keyboard_octave, s.midi.keyboard_octave + 1));
+            });
+            ui.add(egui::Slider::new(&mut s.midi.keyboard_velocity, 1..=127).text("How hard the keys play"));
+        }
+
         section(ui, "MIDI output for file playback");
         let sel = if s.midi.playback_output.is_empty() { "None".to_string() } else { s.midi.playback_output.clone() };
         egui::ComboBox::from_id_salt("midi-out").width(260.0).selected_text(sel).show_ui(ui, |ui| {
@@ -1108,6 +1119,7 @@ fn tab_keyboard(ui: &mut Ui, s: &mut Settings) {
         &[("off", "Off"), ("pressed", "Keys being played"), ("c", "Every C"), ("white", "White keys"), ("all", "All keys")],
     );
     ui.checkbox(&mut lb.chords, "Chord names (C, Am7, F/A...) over the notes");
+    ui.checkbox(&mut lb.pedal, "Sustain pedal lamp (lights while the pedal is down)");
     if lb.on_notes || lb.on_keys != "off" || lb.chords {
         combo_str(ui, "lbname", "Names", &mut lb.naming, &[("letters", "Letters (C D E)"), ("solfege", "Solfege (Do Re Mi)")]);
         combo_str(ui, "lbacc", "Black keys", &mut lb.accidentals, &[("sharps", "Sharps (C#)"), ("flats", "Flats (Db)")]);

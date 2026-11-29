@@ -1,0 +1,79 @@
+# Starlight: violet bars that turn pink as they fall, filled with twinkling stardust, over a faint nebula.
+# Hits throw up curling white-to-pink sparkles; pressed keys glow pink to violet.
+[colors]
+scheme = "screen"
+screen_top = "#7a4cff"
+screen_bottom = "#ffb8e6"
+black_key_shade = 0.8
+velocity_brightness = 0.15
+[notes]
+style = "solid"
+corner_radius = 3.5
+gap = 2.0
+emissive = 1.0
+glow_size = 14.0
+glow_strength = 1.2
+glow_color = "#8a1ae0"
+outline = 1.5
+outline_brightness = 1.8
+outline_color = "#fff0ff"
+edge_highlight = 0.3
+gradient = 0.0
+attack_flash = 0.5
+texture = "stardust"
+texture_amount = 0.7
+texture_scale = 1.6
+texture_speed = 0.5
+contact_flash = 1.0
+[particles]
+style = "stars"
+color_mode = "fade"
+start_color = "#ffffff"
+end_color = "#ff5fc8"
+burst = 24
+emit_rate = 110.0
+speed = 300.0
+speed_jitter = 0.45
+spread_deg = 12.0
+gravity = -40.0
+drag = 1.8
+turbulence = 50.0
+lifetime = 0.85
+size = 0.9
+size_jitter = 0.5
+brightness = 2.4
+white_core = 0.55
+twinkle = 0.25
+curl = 1.0
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+press_colors = ["#fff0ff", "#ff9ae6", "#b070ff", "#5a4cff"]
+light_intensity = 1.0
+edge_line = false
+felt = false
+shadows = true
+led_strip = false
+flare = true
+flare_intensity = 1.4
+flare_size = 0.6
+key_glow = 0.8
+light_spill = 0.35
+hit_flare = 0.9
+hit_flare_size = 0.8
+[background]
+top = "#04020a"
+bottom = "#0c0618"
+stars = 220
+star_brightness = 0.45
+style = "nebula"
+accent = "#3a1470"
+accent2 = "#6a1450"
+intensity = 0.16
+[bloom]
+intensity = 0.75
+threshold = 0.95
+radius = 7
+[post]
+tonemap = "none"

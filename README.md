@@ -12,7 +12,7 @@ direct Windows MIDI input, and a built-in SoundFont piano so you hear and see ea
    goes wrong, check **Settings > About** or `piano-viz.log` next to the exe.
 4. Press **Tab** (or click *Settings* in the top-right corner) to open the settings menu.
 
-No keyboard handy? Run `piano-viz.exe --demo` (or `--demo --preset 3`) to watch it play itself.
+No keyboard handy? Run `piano-viz.exe --demo` (or `--demo --preset 2`) to watch it play itself.
 Drag any `.mid` file onto the window to play it with falling notes, or run `piano-viz.exe song.mid`.
 
 The window title shows what's connected, the FPS, and **note->GPU** latency: the time from the MIDI
@@ -83,6 +83,8 @@ Extras:
 | 1-9 | Load preset from `presets/` (in number order) |
 | 0 | Back to plain `config.toml` |
 | Ctrl+S | Save current look as a new preset |
+| F2 | Play notes with the computer keyboard (Z S X D C… and Q 2 W 3 E…; Shift = sustain, Page Up/Down = octave) |
+| F8 | Clip the last stretch of your playing (instant replay) |
 | C | Cycle color scheme (hands, single, velocity, rainbow, chromatic, fifths, channel) |
 | N / P / G / B / H | Toggle notes / particles / ripples / bloom / light beams |
 | K / L / F | Toggle keyboard / key lighting / key flares |
@@ -154,43 +156,29 @@ notes are: 1.0 matches SeeMusic, so soft and medium playing stays full and uses 
   28-tap march at quarter resolution, and lens dirt is one texture read, so the newest effects add a
   fraction of a millisecond of GPU time and nothing to input latency.
 
-Every preset has one signature effect and keeps the rest calm, in the style of the clean, glowing
-piano videos on YouTube: soft glow, fine particles, quiet backgrounds, no film grain or lens clutter.
+Every preset uses the same flat studio keyboard (no felt strip): pressed keys fill with a glowing
+gradient in the preset's colors, bright at the back where the note lands and deeper toward the front.
 
 | # | Preset | Look |
 |---|---|---|
-| 1 | Classic | Clean two-hand bars with a soft glow and small sparks at the keys. |
-| 2 | Neon | Neon tubes in magenta and cyan on deep violet, with light beams shining up from pressed keys. |
-| 3 | Fireworks | Warm white notes that set off gold, peach and rose spark fireworks on every hit, under a few stars. |
-| 4 | Ripples | Teal-to-violet notes on deep teal. Each key sends out a thin ring of light. |
-| 5 | Rainbow galaxy | Notes from blue through violet to pink and peach, in a purple galaxy full of stars, with motes drifting up. |
-| 6 | Minimal | Flat pastel notes on charcoal, no glow or particles. Elegant and the lightest on the GPU. |
-| 7 | Cinematic smoke | Movie-poster look: warm amber and coral notes with thick colored smoke rolling up from the keys. |
-| 8 | Aurora glass | Clear glass notes in violet and mint under a faint aurora. |
-| 9 | Fire | Hollow golden outlines, lots of fire embers floating up and warm smoke over a low orange glow. |
-| 10 | Gem galaxy | Sapphire and amethyst gem notes that flash a star glint when they land, over a blue nebula. |
-| 11 | Crystal cathedral | Bevelled crystal notes with god rays streaming up from every key that plays. |
-| 12 | Molten core | Notes of flowing molten lava, red in the left hand and gold in the right, with embers. |
-| 13 | Frozen | Frosted ice-glass notes, icy keys, a pale shimmer overhead and twinkling frost glints. |
-| 14 | Stardust | Soft pastel blue, lilac and pink pills filled with twinkling stardust, on a plum night sky. |
-| 15 | Synthwave | Retro synthwave: a dim neon grid and sunset behind clean pink and cyan bars. |
-| 16 | Sumi ink | Ink on paper: dark rounded notes on warm paper, with ink clouds blooming from the keys. No glow. |
-| 17 | Arcade | Arcade: chunky retro pixels, square sunset-colored notes with bright outlines, pixel bits and a starfield. |
-| 18 | Hyperspace | Hyperspace: glowing comet notes racing through a calm starfield that streaks faintly when you play hard. |
-| 19 | Deep sea | Deep sea: soft bubble notes in teal and blue, gentle underwater light and a few rising bubbles. |
-| 20 | Noir | Black and warm white only, soft smoke and a gentle vignette. |
-| 21 | Confetti day | Daytime: a bright pastel sky, glossy candy notes in blue, lilac and pink, and matching confetti. |
-| 22 | Glitch | Cyber: hollow pink and violet notes with pixel bursts; the picture flickers on loud hits. |
-| 23 | Lesson | Piano-lesson look: flat green and blue blocks with light edges on dark grey, like a learning app tutorial. |
-| 24 | Midnight cover | Night-sky piano cover: soft sky-blue and lilac notes with a gentle glow on deep navy, a few fine sparks. |
-| 25 | Particle storm | Cinematic particle storm: glowing blue-to-magenta notes that burst into rising, swirling particles and smoke. |
-| 26 | Black midi | Black-MIDI look: thin flat notes in a smooth blue-to-orange spectrum on pure black, built for very dense songs. |
-| 27 | Led rig | LED-strip piano rig: thin bright light bars in amber, coral and rose, light beams and a glowing strip above the keys. |
-| 28 | Lofi dusk | Lo-fi dusk: soft white and peach notes under a purple-pink evening sky, with slow drifting sparkles. |
+| 1 | Violet embers | Periwinkle bars with crisp white edges and a violet glow that turn lavender as they fall; white flares and curling embers on every hit. |
+| 2 | Rainbow galaxy | Notes from blue through violet to pink and peach, in a purple galaxy full of stars, with motes drifting up. |
+| 3 | Aurora glass | Clear glass notes in violet and mint under a faint aurora. |
+| 4 | Gem galaxy | Sapphire and amethyst gem notes that flash a star glint when they land, over a blue nebula. |
+| 5 | Crystal cathedral | Bevelled crystal notes with god rays streaming up from every key that plays. |
+| 6 | Frozen | Frosted ice-glass notes, a pale shimmer overhead and twinkling frost glints. |
+| 7 | Stardust | Soft pastel blue, lilac and pink pills filled with twinkling stardust, on a plum night sky. |
+| 8 | Fire | Hollow golden outlines, lots of fire embers floating up and warm smoke over a low orange glow. |
+| 9 | Ripples | Teal-to-violet notes on deep teal. Each key sends out a thin ring of light. |
+| 10 | Arcade | Chunky retro pixels, square sunset-colored notes with bright outlines, pixel bits and a starfield. |
+| 11 | Midnight cover | Soft sky-blue and lilac notes with a gentle glow on deep navy, a few fine sparks. |
+| 12 | Particle storm | Glowing blue-to-magenta notes that burst into rising, swirling particles and smoke. |
+| 13 | Rose embers | Hot pink bars warming to peach with a crimson glow; gold-to-rose embers curl up from each hit. |
+| 14 | Tide glow | Cobalt bars brightening to aqua with rippling water light and an electric blue glow. |
+| 15 | Starlight | Violet bars turning pink, filled with stardust, with sparkles bursting up over a faint nebula. |
 
-Presets 23 to 28 recreate the general styles of well-known kinds of visualizer videos (lesson apps,
-night-sky covers, particle storms, black MIDI, LED-strip pianos, lo-fi). Press 1 to 9 or pick one in the Presets tab. Built-in presets you haven't edited are updated
-automatically when you install a new version.
+Press 1 to 9 or pick one in the Presets tab. Built-in presets you haven't edited are updated
+automatically when you install a new version, and retired ones you never edited are removed.
 
 ## Build from source
 

@@ -31,4 +31,11 @@ twinkle = 0.5
 intensity = 0.75
 threshold = 0.9
 [keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+felt = false
+edge_line = false
+light_intensity = 1.0
+press_colors = ["#ffd0c0", "#ff5fbf", "#a35cff", "#5a6bff"]
 edge_line_color = "#a88cff"

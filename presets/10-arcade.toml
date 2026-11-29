@@ -32,11 +32,6 @@ brightness = 1.8
 white_core = 0.0
 [ripples]
 enabled = false
-[keys]
-led_strip = true
-edge_line_color = "#ff8a5a"
-white_color = "#f6f3ec"
-black_color = "#101012"
 [background]
 top = "#000000"
 bottom = "#04030f"
@@ -50,3 +45,13 @@ radius = 4
 [post]
 vignette = 0.25
 pixelate = 3.0
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+felt = false
+edge_line = false
+light_intensity = 1.0
+press_colors = ["#fff0a0", "#ffc83d", "#ff7a3d", "#ff3d7f"]
+led_strip = true
+edge_line_color = "#ff8a5a"

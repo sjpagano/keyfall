@@ -73,6 +73,8 @@ struct App {
     learn: Option<learn::Learn>,
     /// `--learn-sim`: plays your part with human-ish timing, to try the learning mode without a keyboard
     learn_sim: bool,
+    /// computer keys held as piano keys: (key, pitch)
+    pc_keys: Vec<(winit::keyboard::KeyCode, u8)>,
     sim_cursor: usize,
     sim_wait: Option<f64>,
     sim_offs: Vec<(f64, u8)>,
@@ -202,6 +204,7 @@ impl App {
             player: None,
             learn: None,
             learn_sim: std::env::args().any(|a| a == "--learn-sim"),
+            pc_keys: Vec::new(),
             sim_cursor: 0,
             sim_wait: None,
             sim_offs: Vec::new(),
@@ -839,6 +842,76 @@ impl App {
         }
     }
 
+    /// Computer keyboard as a piano. Returns true when the key was used as a piano key.
+    fn computer_key(&mut self, ev: &winit::event::KeyEvent) -> bool {
+        use winit::keyboard::{KeyCode, PhysicalKey};
+        let PhysicalKey::Code(code) = ev.physical_key else { return false };
+        let down = ev.state == ElementState::Pressed;
+        if code == KeyCode::F2 {
+            if down && !ev.repeat {
+                self.s.midi.computer_keyboard = !self.s.midi.computer_keyboard;
+                if !self.s.midi.computer_keyboard {
+                    self.release_computer_keys();
+                }
+                self.flash(if self.s.midi.computer_keyboard {
+                    "computer keyboard plays notes (F2 to stop)".into()
+                } else {
+                    "computer keyboard: shortcuts".into()
+                });
+            }
+            return true;
+        }
+        if !self.s.midi.computer_keyboard || self.mods.control_key() || self.mods.alt_key() {
+            return false;
+        }
+        let send = |app: &mut Self, b: [u8; 3]| {
+            if app.play_live.load(Ordering::Relaxed) {
+                app.audio_tx.midi(b); // sound first, like a MIDI keyboard
+            }
+            let _ = app.hub.inject.send(midi::RawMidi { t: Instant::now(), bytes: b, len: 3 });
+        };
+        match code {
+            KeyCode::ShiftLeft | KeyCode::ShiftRight => {
+                if !ev.repeat {
+                    send(self, [0xB0, 64, if down { 127 } else { 0 }]);
+                }
+                return true;
+            }
+            KeyCode::PageUp | KeyCode::PageDown => {
+                if down {
+                    self.release_computer_keys();
+                    let d = if code == KeyCode::PageUp { 1 } else { -1 };
+                    self.s.midi.keyboard_octave = (self.s.midi.keyboard_octave + d).clamp(0, 7);
+                    self.flash(format!("Z key = C{}", self.s.midi.keyboard_octave));
+                }
+                return true;
+            }
+            _ => {}
+        }
+        let Some(off) = computer_key_offset(code) else { return false };
+        let pitch = ((self.s.midi.keyboard_octave + 1) * 12 + off).clamp(0, 127) as u8;
+        if down {
+            if ev.repeat || self.pc_keys.iter().any(|k| k.0 == code) {
+                return true;
+            }
+            self.pc_keys.push((code, pitch));
+            send(self, [0x90, pitch, self.s.midi.keyboard_velocity.clamp(1, 127)]);
+        } else if let Some(i) = self.pc_keys.iter().position(|k| k.0 == code) {
+            let (_, p) = self.pc_keys.remove(i);
+            send(self, [0x80, p, 0]);
+        }
+        true
+    }
+
+    fn release_computer_keys(&mut self) {
+        for (_, p) in std::mem::take(&mut self.pc_keys) {
+            if self.play_live.load(Ordering::Relaxed) {
+                self.audio_tx.midi([0x80, p, 0]);
+            }
+            let _ = self.hub.inject.send(midi::RawMidi { t: Instant::now(), bytes: [0x80, p, 0], len: 3 });
+        }
+    }
+
     fn key(&mut self, el: &ActiveEventLoop, key: Key) {
         let ctrl = self.mods.control_key();
         match key {
@@ -1225,6 +1298,52 @@ impl App {
     }
 }
 
+/// Semitones above the Z key: Z S X D C V G B H N J M , L . ; / is one octave and a bit,
+/// Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P [ = ] the next.
+fn computer_key_offset(code: winit::keyboard::KeyCode) -> Option<i32> {
+    use winit::keyboard::KeyCode as K;
+    Some(match code {
+        K::KeyZ => 0,
+        K::KeyS => 1,
+        K::KeyX => 2,
+        K::KeyD => 3,
+        K::KeyC => 4,
+        K::KeyV => 5,
+        K::KeyG => 6,
+        K::KeyB => 7,
+        K::KeyH => 8,
+        K::KeyN => 9,
+        K::KeyJ => 10,
+        K::KeyM => 11,
+        K::Comma => 12,
+        K::KeyL => 13,
+        K::Period => 14,
+        K::Semicolon => 15,
+        K::Slash => 16,
+        K::KeyQ => 12,
+        K::Digit2 => 13,
+        K::KeyW => 14,
+        K::Digit3 => 15,
+        K::KeyE => 16,
+        K::KeyR => 17,
+        K::Digit5 => 18,
+        K::KeyT => 19,
+        K::Digit6 => 20,
+        K::KeyY => 21,
+        K::Digit7 => 22,
+        K::KeyU => 23,
+        K::KeyI => 24,
+        K::Digit9 => 25,
+        K::KeyO => 26,
+        K::Digit0 => 27,
+        K::KeyP => 28,
+        K::BracketLeft => 29,
+        K::Equal => 30,
+        K::BracketRight => 31,
+        _ => return None,
+    })
+}
+
 fn toggle(v: &mut bool, name: &str, msg: &mut String) {
     *v = !*v;
     *msg = format!("{name} {}", if *v { "on" } else { "off" });
@@ -1296,6 +1415,9 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { .. } => self.panel.mouse_moved(),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::KeyboardInput { event, .. } => {
+                if !consumed && !self.ui_ctx.egui_wants_keyboard_input() && self.computer_key(&event) {
+                    return;
+                }
                 if !consumed
                     && !self.ui_ctx.egui_wants_keyboard_input()
                     && event.state == ElementState::Pressed
@@ -1304,6 +1426,7 @@ impl ApplicationHandler for App {
                     self.key(el, event.logical_key.clone());
                 }
             }
+            WindowEvent::Focused(false) => self.release_computer_keys(),
             WindowEvent::DroppedFile(path) => self.open_file(path),
             WindowEvent::RedrawRequested => self.frame(),
             _ => {}

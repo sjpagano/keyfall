@@ -21,6 +21,8 @@ pub struct RawMidi {
 
 pub struct MidiHub {
     pub rx: Receiver<RawMidi>,
+    /// Events from other sources (the computer keyboard) join the same stream as a MIDI keyboard.
+    pub inject: Sender<RawMidi>,
     pub status: Arc<Mutex<Vec<String>>>,
     filter: Arc<Mutex<String>>,
     rescan: Arc<AtomicBool>,
@@ -29,6 +31,7 @@ pub struct MidiHub {
 impl MidiHub {
     pub fn start(filter: &str, audio: AudioTx, play_live: Arc<AtomicBool>) -> Self {
         let (tx, rx) = channel();
+        let inject = tx.clone();
         let status = Arc::new(Mutex::new(Vec::new()));
         let filter = Arc::new(Mutex::new(filter.to_lowercase()));
         let rescan = Arc::new(AtomicBool::new(true));
@@ -41,7 +44,7 @@ impl MidiHub {
                 .spawn(move || scan_loop(tx, audio, play_live, status, filter, rescan))
                 .expect("spawn midi thread");
         }
-        Self { rx, status, filter, rescan }
+        Self { rx, inject, status, filter, rescan }
     }
 
     pub fn set_filter(&self, f: &str) {

@@ -41,10 +41,23 @@ pub struct MidiCfg {
     pub input_filter: String,
     /// Optional MIDI output (name substring) that file playback is also sent to, e.g. your digital piano.
     pub playback_output: String,
+    /// Play with the computer keyboard (F2 toggles): Z S X D C... is the lower octave,
+    /// Q 2 W 3 E... the upper one. Shift is the sustain pedal, Page Up/Down shift the octave.
+    pub computer_keyboard: bool,
+    /// Octave of the Z key (3 = C3, an octave below middle C).
+    pub keyboard_octave: i32,
+    /// How hard the computer keys play, 1..127.
+    pub keyboard_velocity: u8,
 }
 impl Default for MidiCfg {
     fn default() -> Self {
-        Self { input_filter: String::new(), playback_output: String::new() }
+        Self {
+            input_filter: String::new(),
+            playback_output: String::new(),
+            computer_keyboard: false,
+            keyboard_octave: 3,
+            keyboard_velocity: 96,
+        }
     }
 }
 
@@ -207,7 +220,7 @@ impl Default for LayoutCfg {
             first_key: 21,
             last_key: 108,
             show_keyboard: true,
-            octave_lines: true,
+            octave_lines: false,
             octave_line_color: "#ffffff".into(),
             octave_line_alpha: 0.05,
         }
@@ -360,6 +373,8 @@ pub struct LabelsCfg {
     pub size: f32,
     /// Show the name of the chord being played (C, Am7, F/A...).
     pub chords: bool,
+    /// Show when the sustain pedal is down (a lamp at the left, above the keys).
+    pub pedal: bool,
 }
 impl Default for LabelsCfg {
     fn default() -> Self {
@@ -371,6 +386,7 @@ impl Default for LabelsCfg {
             octave: false,
             size: 1.0,
             chords: false,
+            pedal: false,
         }
     }
 }
@@ -576,12 +592,12 @@ impl Default for KeysCfg {
         Self {
             light_up: true,
             light_intensity: 0.85,
-            white_color: "#f6f3ec".into(),
-            black_color: "#101012".into(),
+            white_color: "#d5d4dd".into(),
+            black_color: "#2b2937".into(),
             flare: true,
             flare_intensity: 1.0,
             flare_size: 1.0,
-            edge_line: true,
+            edge_line: false,
             edge_line_color: "#7fa8ff".into(),
             edge_glow: 0.6,
             beams: false,
@@ -589,7 +605,7 @@ impl Default for KeysCfg {
             beam_width: 2.5,
             beam_length: 0.8,
             press_depth: 2.0,
-            felt: true,
+            felt: false,
             felt_color: "#24090f".into(),
             shadows: true,
             key_glow: 0.6,
@@ -601,8 +617,8 @@ impl Default for KeysCfg {
             light_spill: 0.0,
             hit_flare: 0.0,
             hit_flare_size: 1.0,
-            look: "realistic".into(),
-            press_colors: Vec::new(),
+            look: "flat".into(),
+            press_colors: vec!["#d8f0ff".into(), "#7fc0ff".into(), "#5a7cff".into(), "#3a3cd0".into()],
         }
     }
 }
@@ -892,40 +908,38 @@ impl Default for RecordingCfg {
 // ---------------------------------------------------------------------------------------------
 // Loading, presets, hot reload
 
-pub const CONFIG_VERSION: u32 = 8;
+pub const CONFIG_VERSION: u32 = 9;
 /// Sections a preset never touches.
 const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "learn", "export", "clips", "metronome", "playback", "recording"];
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
 pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
-    ("1-classic.toml", include_str!("../presets/1-classic.toml")),
-    ("2-neon.toml", include_str!("../presets/2-neon.toml")),
-    ("3-fireworks.toml", include_str!("../presets/3-fireworks.toml")),
-    ("4-ripples.toml", include_str!("../presets/4-ripples.toml")),
-    ("5-rainbow-galaxy.toml", include_str!("../presets/5-rainbow-galaxy.toml")),
-    ("6-minimal.toml", include_str!("../presets/6-minimal.toml")),
-    ("7-cinematic-smoke.toml", include_str!("../presets/7-cinematic-smoke.toml")),
-    ("8-aurora-glass.toml", include_str!("../presets/8-aurora-glass.toml")),
-    ("9-fire.toml", include_str!("../presets/9-fire.toml")),
-    ("10-gem-galaxy.toml", include_str!("../presets/10-gem-galaxy.toml")),
-    ("11-crystal-cathedral.toml", include_str!("../presets/11-crystal-cathedral.toml")),
-    ("12-molten-core.toml", include_str!("../presets/12-molten-core.toml")),
-    ("13-frozen.toml", include_str!("../presets/13-frozen.toml")),
-    ("14-stardust.toml", include_str!("../presets/14-stardust.toml")),
-    ("15-synthwave.toml", include_str!("../presets/15-synthwave.toml")),
-    ("16-sumi-ink.toml", include_str!("../presets/16-sumi-ink.toml")),
-    ("17-arcade.toml", include_str!("../presets/17-arcade.toml")),
-    ("18-hyperspace.toml", include_str!("../presets/18-hyperspace.toml")),
-    ("19-deep-sea.toml", include_str!("../presets/19-deep-sea.toml")),
-    ("20-noir.toml", include_str!("../presets/20-noir.toml")),
-    ("21-confetti-day.toml", include_str!("../presets/21-confetti-day.toml")),
-    ("22-glitch.toml", include_str!("../presets/22-glitch.toml")),
-    ("23-lesson.toml", include_str!("../presets/23-lesson.toml")),
-    ("24-midnight-cover.toml", include_str!("../presets/24-midnight-cover.toml")),
-    ("25-particle-storm.toml", include_str!("../presets/25-particle-storm.toml")),
-    ("26-black-midi.toml", include_str!("../presets/26-black-midi.toml")),
-    ("27-led-rig.toml", include_str!("../presets/27-led-rig.toml")),
-    ("28-lofi-dusk.toml", include_str!("../presets/28-lofi-dusk.toml")),
-    ("29-violet-embers.toml", include_str!("../presets/29-violet-embers.toml")),
+    ("1-violet-embers.toml", include_str!("../presets/1-violet-embers.toml")),
+    ("2-rainbow-galaxy.toml", include_str!("../presets/2-rainbow-galaxy.toml")),
+    ("3-aurora-glass.toml", include_str!("../presets/3-aurora-glass.toml")),
+    ("4-gem-galaxy.toml", include_str!("../presets/4-gem-galaxy.toml")),
+    ("5-crystal-cathedral.toml", include_str!("../presets/5-crystal-cathedral.toml")),
+    ("6-frozen.toml", include_str!("../presets/6-frozen.toml")),
+    ("7-stardust.toml", include_str!("../presets/7-stardust.toml")),
+    ("8-fire.toml", include_str!("../presets/8-fire.toml")),
+    ("9-ripples.toml", include_str!("../presets/9-ripples.toml")),
+    ("10-arcade.toml", include_str!("../presets/10-arcade.toml")),
+    ("11-midnight-cover.toml", include_str!("../presets/11-midnight-cover.toml")),
+    ("12-particle-storm.toml", include_str!("../presets/12-particle-storm.toml")),
+    ("13-rose-embers.toml", include_str!("../presets/13-rose-embers.toml")),
+    ("14-tide-glow.toml", include_str!("../presets/14-tide-glow.toml")),
+    ("15-starlight.toml", include_str!("../presets/15-starlight.toml")),
+];
+
+/// Built-in presets from earlier versions that are no longer shipped (or were renumbered).
+/// If one of these is still on disk unedited, it is removed.
+const RETIRED_PRESETS: &[&str] = &[
+    "1-classic.toml", "2-neon.toml", "3-fireworks.toml", "4-ripples.toml", "5-rainbow-galaxy.toml",
+    "6-minimal.toml", "7-cinematic-smoke.toml", "8-aurora-glass.toml", "9-fire.toml", "10-gem-galaxy.toml",
+    "11-crystal-cathedral.toml", "12-molten-core.toml", "13-frozen.toml", "14-stardust.toml",
+    "15-synthwave.toml", "16-sumi-ink.toml", "17-arcade.toml", "18-hyperspace.toml", "19-deep-sea.toml",
+    "20-noir.toml", "21-confetti-day.toml", "22-glitch.toml", "23-lesson.toml", "24-midnight-cover.toml",
+    "25-particle-storm.toml", "26-black-midi.toml", "27-led-rig.toml", "28-lofi-dusk.toml",
+    "29-violet-embers.toml",
 ];
 
 /// FNV-1a hashes of earlier versions of the built-in presets. A preset file that still matches one of
@@ -998,6 +1012,17 @@ const OLD_PRESET_HASHES: &[u64] = &[
     0x19d8bcb6db442213, // 7-cinematic-smoke @d2a22cb
     0x81e51b35f3b75f92, // 8-aurora-glass @d2a22cb
     0xf6b59a0b93271a2d, // 9-fire @d2a22cb
+    0xc0fb43e77964f4bb, // 10-gem-galaxy @236f1fe
+    0x3bb597db40119b07, // 14-stardust @236f1fe
+    0x6c5a28356655f3f1, // 17-arcade @236f1fe
+    0xa46a866fc31132ea, // 18-hyperspace @236f1fe
+    0x5472a17fcaa6bf72, // 23-lesson @236f1fe
+    0x0a80fc10bbabdb8d, // 28-lofi-dusk @236f1fe
+    0x0a580a7e5d433013, // 29-violet-embers @236f1fe
+    0x3fdf3c07b0c57257, // 3-fireworks @236f1fe
+    0x10033e6cc98221eb, // 5-rainbow-galaxy @236f1fe
+    0xadfa44f8fff22792, // 7-cinematic-smoke @236f1fe
+    0x1a81f57464271ac1, // 6-minimal @a4bb2bd
 ];
 
 pub fn preset_hash(text: &str) -> u64 {
@@ -1035,6 +1060,16 @@ impl SettingsManager {
         }
         // Install any built-in preset that isn't there yet (new versions add presets).
         let _ = std::fs::create_dir_all(&presets_dir);
+        // Retired built-in presets the user never edited are removed.
+        for name in RETIRED_PRESETS {
+            let f = presets_dir.join(name);
+            if DEFAULT_PRESETS.iter().any(|(n, _)| n == name) {
+                continue;
+            }
+            if std::fs::read_to_string(&f).is_ok_and(|old| OLD_PRESET_HASHES.contains(&preset_hash(&old))) {
+                let _ = std::fs::remove_file(&f);
+            }
+        }
         // Built-in presets the user never edited are refreshed to the current version.
         for (name, body) in DEFAULT_PRESETS {
             let f = presets_dir.join(name);
@@ -1154,6 +1189,17 @@ impl SettingsManager {
             if s.keys.felt_color.eq_ignore_ascii_case("#5c0f1a") {
                 s.keys.felt_color = d.felt_color;
             }
+        }
+        if s.version < 9 {
+            // v9: the flat studio keyboard with gradient-lit keys is the standard look; no octave lines
+            s.layout.octave_lines = false;
+            let d = KeysCfg::default();
+            s.keys.look = d.look;
+            s.keys.white_color = d.white_color;
+            s.keys.black_color = d.black_color;
+            s.keys.felt = d.felt;
+            s.keys.edge_line = d.edge_line;
+            s.keys.press_colors = d.press_colors;
         }
         s.version = CONFIG_VERSION;
         Ok(s)
@@ -1289,18 +1335,18 @@ mod tests {
             last_check: std::time::Instant::now(),
         };
         m.scan_presets();
-        let i = m.preset_files.iter().position(|p| p.ends_with("2-neon.toml")).unwrap();
+        let i = m.preset_files.iter().position(|p| p.ends_with("9-ripples.toml")).unwrap();
         m.active_preset = Some(i);
         let s = m.load().unwrap();
         assert_eq!(s.background.style, "gradient");
         assert!(!s.smoke.enabled);
         assert_eq!(s.notes.texture, "none");
         assert_eq!(s.layout.first_key, 36, "keyboard range is kept");
-        assert_eq!(s.colors.left_hand, "#ff2bd6", "preset applied");
-        // natural order: 10 comes after 9, 29 is last
+        assert_eq!(s.colors.palette[0], "#2fd6c8", "preset applied");
+        // natural order: 10 comes after 9, 15 is last
         let names: Vec<String> = m.preset_files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
-        assert_eq!(names[9], "10-gem-galaxy.toml");
-        assert_eq!(names.last().unwrap(), "29-violet-embers.toml");
+        assert_eq!(names[9], "10-arcade.toml");
+        assert_eq!(names.last().unwrap(), "15-starlight.toml");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

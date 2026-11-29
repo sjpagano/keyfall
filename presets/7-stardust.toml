@@ -26,10 +26,6 @@ lifetime = 1.6
 size = 2.0
 twinkle = 0.7
 white_core = 0.6
-[keys]
-led_strip = true
-light_spill = 0.3
-edge_line_color = "#c9b6ff"
 [background]
 top = "#0a0418"
 bottom = "#1c0a24"
@@ -38,3 +34,14 @@ star_brightness = 0.45
 [bloom]
 intensity = 0.75
 threshold = 0.9
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+felt = false
+edge_line = false
+light_intensity = 1.0
+press_colors = ["#fff0fa", "#ffb3d9", "#c9b3ff", "#a8d8ff"]
+led_strip = true
+light_spill = 0.3
+edge_line_color = "#c9b6ff"

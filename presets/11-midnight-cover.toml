@@ -21,12 +21,6 @@ gravity = 500.0
 lifetime = 0.9
 size = 1.5
 white_core = 0.6
-[keys]
-led_strip = true
-led_intensity = 0.9
-light_spill = 0.35
-edge_line_color = "#28305a"
-felt_color = "#141a3a"
 [background]
 top = "#02030a"
 bottom = "#0b1230"
@@ -37,3 +31,15 @@ intensity = 0.7
 threshold = 0.9
 [post]
 vignette = 0.5
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+felt = false
+edge_line = false
+light_intensity = 1.0
+press_colors = ["#eef2ff", "#b0bcff", "#8a9dff", "#4a6cff"]
+led_strip = true
+led_intensity = 0.9
+light_spill = 0.35
+edge_line_color = "#28305a"

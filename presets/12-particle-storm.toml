@@ -32,13 +32,20 @@ amount = 0.7
 speed = 420.0
 linger = 1.8
 shading = 0.8
-[keys]
-led_strip = true
-light_spill = 0.5
-hit_flare = 0.5
 [background]
 top = "#010103"
 bottom = "#06060e"
 [bloom]
 intensity = 0.85
 threshold = 0.9
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+felt = false
+edge_line = false
+light_intensity = 1.0
+press_colors = ["#ffd6ff", "#e05cff", "#7a5cff", "#3fa8ff"]
+led_strip = true
+light_spill = 0.5
+hit_flare = 0.5

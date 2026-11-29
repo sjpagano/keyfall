@@ -1,11 +1,14 @@
 # Piano Visualizer settings. Easiest way to change them: press Tab in the app.
 # You can also edit this file; changes apply as soon as you save it.
 
-version = 8
+version = 9
 
 [midi]
 input_filter = ""
 playback_output = ""
+computer_keyboard = false
+keyboard_octave = 3
+keyboard_velocity = 96
 
 [audio]
 enabled = true
@@ -54,7 +57,7 @@ keyboard_position = "bottom"
 first_key = 21
 last_key = 108
 show_keyboard = true
-octave_lines = true
+octave_lines = false
 octave_line_color = "#ffffff"
 octave_line_alpha = 0.05
 
@@ -116,12 +119,12 @@ black_key_shade = 0.78
 [keys]
 light_up = true
 light_intensity = 0.85
-white_color = "#f6f3ec"
-black_color = "#101012"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
 flare = true
 flare_intensity = 1.0
 flare_size = 1.0
-edge_line = true
+edge_line = false
 edge_line_color = "#7fa8ff"
 edge_glow = 0.6
 beams = false
@@ -129,7 +132,7 @@ beam_intensity = 0.6
 beam_width = 2.5
 beam_length = 0.8
 press_depth = 2.0
-felt = true
+felt = false
 felt_color = "#24090f"
 shadows = true
 key_glow = 0.6
@@ -141,6 +144,8 @@ horizon_color = "#ff7a3a"
 light_spill = 0.0
 hit_flare = 0.0
 hit_flare_size = 1.0
+look = "flat"
+press_colors = ["#d8f0ff", "#7fc0ff", "#5a7cff", "#3a3cd0"]
 
 [labels]
 on_notes = false
@@ -150,6 +155,7 @@ accidentals = "sharps"
 octave = false
 size = 1.0
 chords = false
+pedal = false
 
 [learn]
 mode = "off"

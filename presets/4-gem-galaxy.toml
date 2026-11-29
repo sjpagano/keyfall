@@ -20,11 +20,6 @@ gravity = 700.0
 lifetime = 0.8
 size = 1.6
 twinkle = 0.4
-[keys]
-led_strip = true
-light_spill = 0.3
-hit_flare = 0.6
-edge_line_color = "#8f7cff"
 [background]
 style = "nebula"
 accent = "#2a1670"
@@ -35,3 +30,15 @@ star_brightness = 0.5
 [bloom]
 intensity = 0.7
 threshold = 0.9
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+felt = false
+edge_line = false
+light_intensity = 1.0
+press_colors = ["#d8f6ff", "#3fd0ff", "#5a7cff", "#a15cff"]
+led_strip = true
+light_spill = 0.3
+hit_flare = 0.6
+edge_line_color = "#8f7cff"

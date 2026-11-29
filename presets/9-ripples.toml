@@ -21,5 +21,11 @@ threshold = 0.9
 top = "#00070c"
 bottom = "#03202a"
 [keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+felt = false
+edge_line = false
+light_intensity = 1.0
+press_colors = ["#d8fffb", "#2fd6c8", "#3f9cff", "#8a6bff"]
 edge_line_color = "#1f6c7a"
-felt_color = "#06303a"

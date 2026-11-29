@@ -32,16 +32,22 @@ turbulence = 120.0
 lifetime = 1.6
 size = 2.0
 white_core = 0.2
-[keys]
-led_strip = true
-light_spill = 0.4
-horizon_glow = 0.3
-horizon_color = "#ff6a1f"
-edge_line_color = "#ff7a2a"
-felt_color = "#2a0f06"
 [background]
 top = "#030101"
 bottom = "#0b0402"
 [bloom]
 intensity = 0.75
 threshold = 0.9
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+felt = false
+edge_line = false
+light_intensity = 1.0
+press_colors = ["#fff2c0", "#ffb03d", "#ff5a1f", "#b01a10"]
+led_strip = true
+light_spill = 0.4
+horizon_glow = 0.3
+horizon_color = "#ff6a1f"
+edge_line_color = "#ff7a2a"
