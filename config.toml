@@ -1,18 +1,18 @@
-# Piano Visualizer settings. Easiest way to change them: press Tab in the app.
+# Keyfall settings. Easiest way to change them: press Tab in the app.
 # You can also edit this file; changes apply as soon as you save it.
 
-version = 9
+version = 10
 
 [midi]
 input_filter = ""
 playback_output = ""
-computer_keyboard = false
+computer_keyboard = true
 keyboard_octave = 3
 keyboard_velocity = 96
 
 [audio]
 enabled = true
-soundfont = 'C:\Program Files\SeeMusic\SeeMusic_Data\StreamingAssets\sample soundfonts\grand piano.sf2'
+soundfont = ""
 play_live_input = true
 play_files = true
 volume = 0.9
@@ -47,7 +47,8 @@ max_fps = 0
 backend = "auto"
 fullscreen = false
 frame_latency = 1
-show_stats_in_title = true
+show_stats_in_title = false
+welcome_done = false
 ui_scale = 1.0
 
 [layout]
@@ -87,6 +88,8 @@ inner_glow = 0.0
 approach_glow = 0.0
 approach_range = 0.2
 contact_flash = 0.6
+glow_color = ""
+outline_color = ""
 
 [colors]
 scheme = "hands"
@@ -115,6 +118,8 @@ channel_palette = [
 ]
 velocity_brightness = 0.45
 black_key_shade = 0.78
+screen_top = "#5d64f3"
+screen_bottom = "#d2b2ff"
 
 [keys]
 light_up = true
@@ -145,7 +150,12 @@ light_spill = 0.0
 hit_flare = 0.0
 hit_flare_size = 1.0
 look = "flat"
-press_colors = ["#d8f0ff", "#7fc0ff", "#5a7cff", "#3a3cd0"]
+press_colors = [
+    "#d8f0ff",
+    "#7fc0ff",
+    "#5a7cff",
+    "#3a3cd0",
+]
 
 [labels]
 on_notes = false
@@ -221,6 +231,9 @@ style = "dots"
 color_mode = "note"
 stretch = 0.045
 twinkle = 0.0
+curl = 0.0
+start_color = "#ffe9ff"
+end_color = "#3a0f80"
 
 [ripples]
 enabled = false
@@ -295,3 +308,8 @@ rising_notes_from_file = false
 
 [recording]
 folder = "recordings"
+
+[updates]
+check_automatically = true
+last_check = 0
+skip_version = ""

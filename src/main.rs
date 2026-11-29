@@ -1,4 +1,4 @@
-//! Piano Visualizer: low-latency MIDI piano visualizer with a built-in SF2 piano.
+//! Keyfall: low-latency MIDI piano visualizer with a built-in SF2 piano.
 //!
 //! Frame order is chosen for minimum input-to-photon latency:
 //!   1. optional frame-cap wait, settings menu (egui) and housekeeping
@@ -7,16 +7,18 @@
 //!   4. simulate + build + submit + present
 //! so every frame shows input that is at most a few hundred microseconds old when GPU work starts.
 
-// Release builds are a normal windowed app with no console; logs go to piano-viz.log.
+// Release builds are a normal windowed app with no console; logs go to keyfall.log.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[macro_use]
 mod log;
+mod appinfo;
 mod audio;
 mod gfx;
 mod learn;
 mod export;
 mod bgvideo;
+mod updater;
 mod clips;
 mod chords;
 mod midi;
@@ -109,6 +111,16 @@ struct App {
     metro_prev: f64,
     metro_target: Option<f64>,
     metro_free: Option<(Instant, i64)>,
+    /// on-screen message and when it was shown
+    toast: Option<(String, Instant)>,
+    update_rx: Option<Receiver<Result<Option<updater::Release>, String>>>,
+    /// the check was started from the menu (show "up to date")
+    update_manual: bool,
+    update_rel: Option<updater::Release>,
+    update_dl: Option<updater::Download>,
+    update_msg: String,
+    sound_dl: Option<updater::Download>,
+    sound_msg: String,
 }
 
 /// `--demo`: plays a looping chord pattern as if from a keyboard, to preview effects without one.
@@ -158,7 +170,7 @@ impl Demo {
 impl App {
     fn new(pending_file: Option<PathBuf>) -> Self {
         let mut mgr = SettingsManager::new();
-        log::init(&mgr.base_dir.join("piano-viz.log"));
+        log::init(&mgr.base_dir.join("keyfall.log"));
         let s = match mgr.load() {
             Ok(s) => s,
             Err(e) => {
@@ -238,6 +250,14 @@ impl App {
             metro_prev: f64::NEG_INFINITY,
             metro_target: None,
             metro_free: None,
+            toast: None,
+            update_rx: None,
+            update_manual: false,
+            update_rel: None,
+            update_dl: None,
+            update_msg: String::new(),
+            sound_dl: None,
+            sound_msg: String::new(),
         }
     }
 
@@ -248,6 +268,9 @@ impl App {
     /// Push any changed settings to the subsystems that need them, and auto-save.
     fn sync_settings(&mut self) {
         if self.s.audio != self.applied_audio {
+            if let Some(found) = find_soundfont(&self.s.audio.soundfont, &self.mgr.base_dir) {
+                self.s.audio.soundfont = found;
+            }
             self.audio.apply(&self.s.audio);
             self.play_live.store(self.s.audio.enabled && self.s.audio.play_live_input, Ordering::Relaxed);
             self.applied_audio = self.s.audio.clone();
@@ -389,7 +412,91 @@ impl App {
 
     fn flash(&mut self, msg: String) {
         log!("{msg}");
+        self.toast = Some((msg.clone(), Instant::now()));
         self.title_extra = msg;
+    }
+
+    /// Ask GitHub for a newer version, at most once a day unless asked from the menu.
+    fn check_updates(&mut self, manual: bool) {
+        if self.update_rx.is_some() || self.update_dl.is_some() {
+            return;
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        if !manual && (!self.s.updates.check_automatically || now.saturating_sub(self.s.updates.last_check) < 86_400) {
+            return;
+        }
+        self.s.updates.last_check = now;
+        self.update_manual = manual;
+        if manual {
+            self.update_msg = "Checking for updates...".into();
+        }
+        self.update_rx = Some(updater::check());
+    }
+
+    /// Background work for updates and the piano sound download.
+    fn poll_downloads(&mut self) {
+        if let Some(rx) = &self.update_rx {
+            if let Ok(r) = rx.try_recv() {
+                self.update_rx = None;
+                match r {
+                    Ok(Some(rel)) => {
+                        if self.update_manual || rel.version != self.s.updates.skip_version {
+                            log!("Update available: {}", rel.version);
+                            self.update_msg.clear();
+                            self.update_rel = Some(rel);
+                        }
+                    }
+                    Ok(None) => {
+                        if self.update_manual {
+                            self.update_msg = format!("You have the newest version ({}).", appinfo::VERSION);
+                        }
+                    }
+                    Err(e) => {
+                        log!("Update check: {e}");
+                        if self.update_manual {
+                            self.update_msg = format!("Couldn't check for updates: {e}");
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(dl) = &self.update_dl {
+            if let Ok(r) = dl.done.try_recv() {
+                self.update_dl = None;
+                let done = r.and_then(|zip| updater::install(&zip));
+                match done {
+                    Ok(exe) => {
+                        log!("Updated, restarting");
+                        let _ = self.mgr.save_config(&self.s);
+                        if updater::relaunch(&exe) {
+                            std::process::exit(0);
+                        }
+                        self.update_msg = "Updated. Close and reopen the app to finish.".into();
+                        self.update_rel = None;
+                    }
+                    Err(e) => {
+                        log!("Update failed: {e}");
+                        self.update_msg = format!("Update failed: {e}");
+                    }
+                }
+            }
+        }
+        if let Some(dl) = &self.sound_dl {
+            if let Ok(r) = dl.done.try_recv() {
+                self.sound_dl = None;
+                match r {
+                    Ok(p) => {
+                        self.sound_msg.clear();
+                        let p = p.to_string_lossy().into_owned();
+                        self.s.audio.soundfont = p.clone();
+                        self.s.audio.recent_soundfonts.retain(|x| !x.eq_ignore_ascii_case(&p));
+                        self.s.audio.recent_soundfonts.insert(0, p);
+                        self.flash("Piano sound installed".into());
+                    }
+                    Err(e) => self.sound_msg = format!("Couldn't download the piano sound: {e}"),
+                }
+            }
+        }
     }
 
     fn open_file(&mut self, path: PathBuf) {
@@ -864,6 +971,35 @@ impl App {
             UiAction::SeekTo(t) => self.seek_to(t),
             UiAction::ToggleRecord => self.toggle_record(),
             UiAction::RescanMidi => self.hub.force_rescan(),
+            UiAction::CheckUpdates => self.check_updates(true),
+            UiAction::InstallUpdate => {
+                if let (Some(rel), None) = (&self.update_rel, &self.update_dl) {
+                    let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| self.mgr.base_dir.clone());
+                    self.update_msg = format!("Downloading version {}...", rel.version);
+                    self.update_dl = Some(updater::download(rel.zip_url.clone(), dir.join("update.zip"), rel.size));
+                }
+            }
+            UiAction::SkipUpdate => {
+                if let Some(rel) = self.update_rel.take() {
+                    self.s.updates.skip_version = rel.version;
+                }
+            }
+            UiAction::DownloadSound => {
+                if self.sound_dl.is_none() {
+                    self.sound_msg.clear();
+                    let dest = self.mgr.base_dir.join("soundfonts").join(appinfo::SOUND_FILE);
+                    self.sound_dl = Some(updater::download(appinfo::sound_url(), dest, 243_424_880));
+                }
+            }
+            UiAction::DismissWelcome => self.s.display.welcome_done = true,
+            UiAction::OpenUrl(u) => {
+                if u.starts_with("https://") {
+                    #[cfg(windows)]
+                    let _ = std::process::Command::new("explorer").arg(&u).spawn();
+                    #[cfg(not(windows))]
+                    let _ = std::process::Command::new("xdg-open").arg(&u).spawn();
+                }
+            }
             UiAction::OpenFolder(p) => {
                 let _ = std::fs::create_dir_all(&p);
                 #[cfg(windows)]
@@ -944,18 +1080,10 @@ impl App {
         }
     }
 
-    fn key(&mut self, el: &ActiveEventLoop, key: Key) {
-        let ctrl = self.mods.control_key();
+    fn key(&mut self, _el: &ActiveEventLoop, key: Key) {
         match key {
-            Key::Named(NamedKey::Escape) => {
-                if let Some(w) = &self.window {
-                    if w.fullscreen().is_some() {
-                        self.s.display.fullscreen = false;
-                        return;
-                    }
-                }
-                el.exit();
-            }
+            // Esc only ever backs out (of fullscreen); closing the app is the window's X
+            Key::Named(NamedKey::Escape) => self.s.display.fullscreen = false,
             Key::Named(NamedKey::F11) => self.s.display.fullscreen = !self.s.display.fullscreen,
             Key::Named(NamedKey::Enter) if self.mods.alt_key() => self.s.display.fullscreen = !self.s.display.fullscreen,
             Key::Named(NamedKey::Space) => self.play_pause(),
@@ -972,56 +1100,10 @@ impl App {
                 self.s.notes.speed = (self.s.notes.speed / 1.15).max(20.0);
                 self.flash(format!("note speed {:.0}", self.s.notes.speed));
             }
-            Key::Character(c) => {
-                let c = c.to_lowercase();
-                match c.as_str() {
-                    "s" if ctrl => self.handle_action(UiAction::SavePreset(String::new())),
-                    "0" => self.apply_preset(None),
-                    d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() => {
-                        self.apply_preset(Some((d.as_bytes()[0] - b'1') as usize));
-                    }
-                    "n" => toggle(&mut self.s.notes.enabled, "notes", &mut self.title_extra),
-                    "p" => toggle(&mut self.s.particles.enabled, "particles", &mut self.title_extra),
-                    "g" => toggle(&mut self.s.ripples.enabled, "ripples", &mut self.title_extra),
-                    "b" => toggle(&mut self.s.bloom.enabled, "bloom", &mut self.title_extra),
-                    "k" => toggle(&mut self.s.layout.show_keyboard, "keyboard", &mut self.title_extra),
-                    "l" => toggle(&mut self.s.keys.light_up, "key lighting", &mut self.title_extra),
-                    "f" => toggle(&mut self.s.keys.flare, "flares", &mut self.title_extra),
-                    "h" => toggle(&mut self.s.keys.beams, "light beams", &mut self.title_extra),
-                    "a" => toggle(&mut self.s.audio.play_live_input, "piano sound for live input", &mut self.title_extra),
-                    "t" => {
-                        self.s.layout.keyboard_position =
-                            if self.s.layout.keyboard_position == "top" { "bottom".into() } else { "top".into() };
-                        self.scene.release_all(self.now(), false);
-                    }
-                    "c" => {
-                        const SCHEMES: [&str; 8] = ["hands", "single", "velocity", "palette", "rainbow", "chromatic", "fifths", "channel"];
-                        let i = SCHEMES.iter().position(|x| *x == self.s.colors.scheme).unwrap_or(0);
-                        self.s.colors.scheme = SCHEMES[(i + 1) % SCHEMES.len()].into();
-                        self.flash(format!("colors: {}", self.s.colors.scheme));
-                    }
-                    "v" => {
-                        self.s.display.present_mode = match self.s.display.present_mode.as_str() {
-                            "immediate" => "mailbox",
-                            "mailbox" => "fifo",
-                            _ => "immediate",
-                        }
-                        .into();
-                    }
-                    "r" => self.toggle_record(),
-                    "m" => {
-                        self.hub.force_rescan();
-                        self.flash("rescanning MIDI devices".into());
-                    }
-                    "[" => self.s.playback.speed = (self.s.playback.speed - 0.1).max(0.1),
-                    "]" => self.s.playback.speed = (self.s.playback.speed + 0.1).min(4.0),
-                    "x" => self.handle_action(UiAction::StopSong),
-                    _ => {}
-                }
-            }
             _ => {}
         }
     }
+
 
     /// Run the settings menu. Done before the swapchain acquire so it never delays note input.
     fn run_ui(&mut self) -> Option<UiPaint> {
@@ -1049,6 +1131,18 @@ impl App {
             export_msg: self.export_msg.clone(),
             ffmpeg: self.ffmpeg.as_ref().map(|p| p.display().to_string()),
             ffmpeg_busy: self.ffmpeg_rx.is_some() || self.ffmpeg_dl.is_some(),
+            preset_paths: self.mgr.preset_files.clone(),
+            update: ui::UpdateView {
+                available: self.update_rel.as_ref().map(|r| (r.version.clone(), r.notes.clone())),
+                checking: self.update_rx.is_some(),
+                progress: self.update_dl.as_ref().map(|d| d.fraction()),
+                msg: self.update_msg.clone(),
+            },
+            have_sound: self.audio.font().is_some() || (!self.s.audio.soundfont.is_empty() && Path::new(&self.s.audio.soundfont).is_file()),
+            sound_progress: self.sound_dl.as_ref().map(|d| d.fraction()),
+            sound_msg: self.sound_msg.clone(),
+            toast: self.toast.as_ref().map(|(m, t)| (m.clone(), t.elapsed().as_secs_f32())).filter(|(_, t)| *t < 3.0),
+            show_welcome: !self.s.display.welcome_done,
         };
         let mut acts = Vec::new();
         let panel = &mut self.panel;
@@ -1274,6 +1368,7 @@ impl App {
         self.list.dt = dt;
         gfx.render(frame, &self.list, &self.s, now as f32, ui_paint);
         self.poll_export();
+        self.poll_downloads();
 
         if let Some(o) = oldest {
             let l = o.elapsed().as_secs_f64() * 1000.0;
@@ -1295,7 +1390,7 @@ impl App {
         if self.lat_n > 0 {
             self.lat_last = self.lat_sum / self.lat_n as f64;
         }
-        let mut t = String::from("Piano Visualizer");
+        let mut t = String::from(appinfo::NAME);
         if self.s.display.show_stats_in_title {
             let midi = self.hub.status.lock().map(|v| v.join(", ")).unwrap_or_default();
             let midi = if midi.is_empty() { "no MIDI input".to_string() } else { midi };
@@ -1328,6 +1423,30 @@ impl App {
         self.lat_max = 0.0;
         self.stat_t = Instant::now();
     }
+}
+
+fn window_icon() -> Option<winit::window::Icon> {
+    let img = image::load_from_memory(include_bytes!("../assets/icon.png")).ok()?.into_rgba8();
+    let (w, h) = img.dimensions();
+    winit::window::Icon::from_rgba(img.into_raw(), w, h).ok()
+}
+
+/// The piano sound to use when none is set (or the set one is gone): the soundfonts folder next
+/// to the app first (the downloaded piano), then other known places. None = keep what is set.
+fn find_soundfont(current: &str, base_dir: &Path) -> Option<String> {
+    if !current.trim().is_empty() && Path::new(current).is_file() {
+        return None;
+    }
+    let mut cands: Vec<PathBuf> = Vec::new();
+    let dir = base_dir.join("soundfonts");
+    cands.push(dir.join(appinfo::SOUND_FILE));
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        let mut v: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sf2"))).collect();
+        v.sort();
+        cands.extend(v);
+    }
+    cands.push(PathBuf::from(r"C:\Program Files\SeeMusic\SeeMusic_Data\StreamingAssets\sample soundfonts\grand piano.sf2"));
+    cands.into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
 }
 
 /// Semitones above the Z key: Z S X D C V G B H N J M , L . ; / is one octave and a bit,
@@ -1376,18 +1495,14 @@ fn computer_key_offset(code: winit::keyboard::KeyCode) -> Option<i32> {
     })
 }
 
-fn toggle(v: &mut bool, name: &str, msg: &mut String) {
-    *v = !*v;
-    *msg = format!("{name} {}", if *v { "on" } else { "off" });
-}
-
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
         }
         let mut attrs = Window::default_attributes()
-            .with_title("Piano Visualizer")
+            .with_title(appinfo::NAME)
+            .with_window_icon(window_icon())
             .with_inner_size(winit::dpi::LogicalSize::new(1400.0, 800.0));
         if self.s.display.fullscreen {
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
@@ -1489,8 +1604,13 @@ fn main() {
         .map(|(_, a)| PathBuf::from(a));
     let event_loop = EventLoop::new().expect("event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
+    updater::cleanup();
     let mut app = App::new(file);
     app.look_for_ffmpeg();
+    // daily update check (skipped for the test/preview modes)
+    if !args.iter().any(|a| a.starts_with("--")) {
+        app.check_updates(false);
+    }
     if let Some(i) = args.iter().position(|a| a == "--preset") {
         if let Some(n) = args.get(i + 1).and_then(|v| v.parse::<usize>().ok()) {
             app.apply_preset(Some(n.saturating_sub(1)));

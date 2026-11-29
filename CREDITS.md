@@ -1,15 +1,15 @@
 # Credits
 
-## Default piano sound
-The default soundfont path points at the "Yamaha C5 Grand" SoundFont (v2.4) that ships with SeeMusic.
+## Piano sound
+The piano sound offered for download ("Grand-Piano.sf2") is the Yamaha C5 Grand SoundFont (v2.4).
 It is based on the Salamander Grand Piano samples by Alexander Holm, with the SoundFont conversion by
 John Nebauer, licensed under Creative Commons Attribution 3.0 (CC-BY 3.0):
 https://creativecommons.org/licenses/by/3.0/
 
-The soundfont is not bundled with this program; it is loaded from your own installation.
+It is downloaded separately (it is not part of the program) and is used unmodified.
 
 ## Libraries
-wgpu, winit, midir, midly, cpal, rustysynth (vendored and modified, MIT, see vendor/rustysynth/LICENSE), serde, toml, bytemuck, pollster (MIT / Apache-2.0).
+wgpu, winit, midir, midly, cpal, rustysynth (vendored and modified, MIT, see vendor/rustysynth/LICENSE), serde, toml, bytemuck, pollster, egui, image, serde_json (MIT / Apache-2.0). Downloads use the curl and tar that come with Windows 10 and 11.
 
 Note-name labels use glyphs from the Inter typeface (SIL Open Font License 1.1, by Rasmus Andersson)
 and the sharp and flat signs from DejaVu Sans (Bitstream Vera / DejaVu license). The treble and bass

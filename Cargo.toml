@@ -1,8 +1,13 @@
 [package]
-name = "piano-viz"
-version = "0.1.0"
+name = "keyfall"
+version = "1.0.0"
 edition = "2021"
-description = "Low-latency GPU piano MIDI visualizer with built-in SF2 piano"
+description = "Low-latency piano MIDI visualizer with a built-in grand piano"
+license = "MIT"
+
+[[bin]]
+name = "Keyfall"
+path = "src/main.rs"
 
 [dependencies]
 wgpu = "30"
@@ -11,6 +16,7 @@ midir = "0.11"
 midly = "0.5"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+serde_json = "1"
 pollster = "1"
 bytemuck = { version = "1", features = ["derive"] }
 cpal = "0.18"

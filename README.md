@@ -1,165 +1,81 @@
-# Piano Visualizer
+<p align="center"><img src="assets/icon.png" width="128" alt="Keyfall icon"></p>
 
-A piano MIDI visualizer built for minimum latency: native Rust, GPU rendering through DirectX 12 (wgpu),
-direct Windows MIDI input, and a built-in SoundFont piano so you hear and see each note right away.
+<h1 align="center">Keyfall</h1>
 
-## Run it (Windows)
+<p align="center">A glowing, low-latency piano visualizer for Windows, with a built-in concert grand.</p>
 
-1. Unzip `piano-viz-windows.zip` anywhere, e.g. `Documents\PianoViz`.
-2. Plug in your keyboard (USB MIDI). Close other apps that use it (SeeMusic, a DAW), because Windows MIDI
-   lets only one app open a device at a time.
-3. Double-click `piano-viz.exe` and play. It opens as a normal window (no console). If something
-   goes wrong, check **Settings > About** or `piano-viz.log` next to the exe.
-4. Press **Tab** (or click *Settings* in the top-right corner) to open the settings menu.
+Play your MIDI keyboard and watch every note fall, glow and burst into light as you play it, or drop
+in a MIDI file and learn it with falling notes, sheet music and scoring. Keyfall is a small native
+app (no browser, no game engine), so what you play shows up and sounds right away.
 
-No keyboard handy? Run `piano-viz.exe --demo` (or `--demo --preset 2`) to watch it play itself.
-Drag any `.mid` file onto the window to play it with falling notes, or run `piano-viz.exe song.mid`.
+![Keyfall](docs/screenshot.png)
 
-The window title shows what's connected, the FPS, and **note->GPU** latency: the time from the MIDI
-message arriving to the frame being handed to the GPU, which is typically well under 1 ms.
+## Install
 
-## Settings menu (Tab)
+1. Download **Keyfall-windows.zip** from the [latest release](https://github.com/sjpagano/keyfall/releases/latest).
+2. Unzip it anywhere you like, for example `Documents\Keyfall`.
+3. Open the folder and double-click **Keyfall.exe**. If Windows SmartScreen says "Windows protected
+   your PC", click **More info**, then **Run anyway** (the app isn't code-signed).
+4. The welcome screen offers to download the piano sound (about 240 MB, once). You can also use any
+   `.sf2` SoundFont you already have.
 
-Everything is adjustable live from the menu, and changes save automatically:
+Keyfall updates itself: when a new version is out, an **Update** button appears in the top-right
+corner. One click downloads it and restarts the app. Your settings, your own looks, recordings and
+clips are kept.
 
-- **Presets**: one-click looks; save your own.
-- **Learn**: play along with a score or wait mode, a scrolling sheet-music staff, practice loops,
-  and watching your take back with mistakes marked.
-- **Notes**: look (solid glow, neon tube with a white-hot core, glass, gem, hollow outline), speed,
-  fade, sustain-pedal growth, roundness, gap, outline, brightness, glow, hit flash, rim light, gradient.
-  Procedural textures that travel with each note (crystal facets, flowing plasma, marble veins,
-  frost, silk sheen, stardust, water caustics), a rounded 3D bevel with a specular glint, inner glow, notes that
-  heat up as they near the keys, and a white-hot band where a sounding note touches the keys.
-  Optional own glow color and outline color.
-- **Colors**: per hand (with split point), single, velocity, rainbow, by note name, circle of fifths,
-  per MIDI channel, or by height on screen (notes shift color as they fall); saturation/hue;
-  soft-note dimming.
-- **Keyboard**: position, key length, key range (88/76/61/49), key colors, realistic or flat look,
-  key lighting (note color or your own back-to-front gradient), press depth,
-  hit line, LED strip, horizon glow, light spilling into the keys, flares, star flares on each hit,
-  light beams.
-- **Effects**: smoke (a GPU fluid simulation: colored smoke rises from the keys, swirls, and is
-  stirred by rising notes, with volumetric lighting and self-shadowing), particles (dots, sparks that
-  streak with speed, flickering embers, four-point star glints; note,
-  fire, white or a two-color fade; curling flame streams; twinkle, burst, stream, speed, spread, gravity, drag, turbulence, lifetime,
-  size), ripples, multi-scale bloom, light shafts (god rays from the keyboard), lens dirt (bokeh that
-  lights up in the glow), lens streaks, chromatic aberration, film grain, saturation,
-  contrast, tone mapping, exposure, vignette.
-- **Background**: animated nebula, aurora, retro grid with sun, paper, hyperspace warp or underwater
-  light, all reacting to your playing; gradient, your own
-  picture or a looping video (mp4, mov, webm, gif...; uses ffmpeg), starfield, octave guide lines.
-- **Sound**: SoundFont switcher (Browse, or drop an .sf2 on the window), volume, boost, limiter,
-  bass/treble, reverb (decay, wet, dry, pre-delay, low cut, damping, width), polyphony.
-- **Devices**: MIDI input, MIDI output for playback, audio output, audio buffer size.
-- **Video**: present mode, FPS cap, frames queued, fullscreen, menu size, graphics API.
-- **Play & Record**: open/play/seek MIDI files, speed, loop, record to .mid.
+## Getting started
 
-## Learning mode (Learn tab)
+- **Plug in a MIDI keyboard** (USB) and start playing. It's found automatically, and you can plug it in
+  while the app is open. Close other apps that use the keyboard (a DAW, another visualizer) first:
+  Windows lets only one app open a MIDI device at a time.
+- **No keyboard?** Your computer keyboard plays notes: the bottom row `Z S X D C V G B...` and the top
+  row `Q 2 W 3 E R 5 T...`, like piano keys. Shift is the sustain pedal and Page Up / Page Down change
+  the octave. Press **F2** to turn this on or off.
+- **Open the menu** with **Tab** or the Menu button in the top-right corner.
+- **Pick a look** under Looks. Every part of a look (notes, colors, keyboard, effects, background) can
+  be changed, and you can save your own.
+- **Play a song**: drag a `.mid` file onto the window, or use Menu > Songs.
+- **Learn a song**: open a MIDI file, then go to Menu > Learn.
 
-Open a MIDI file, then pick a mode in the **Learn** tab:
+## What it can do
 
-- **Play along**: the notes keep falling at the speed you choose. Every note of your part is graded
-  **Perfect** / **Good** / **Miss** by timing (the windows are in real milliseconds, so slowing down
-  doesn't make it stricter or looser). Extra keys count as wrong notes. Accuracy, streak and speed
-  sit in the top-right corner, and you get a results card at the end (Space plays again).
-- **Wait for me**: the song stops at each note or chord of your part until you press all of its
-  keys, and the keys you need glow softly. Good for memorizing a piece.
-
-Extras:
-
-- **Your part**: both hands, or only the right or left hand. The other hand plays by itself
-  and its notes are faded. Hands are found from the MIDI tracks or channels (busiest two; the
-  higher one is the right hand), or from a split note you set.
-- Your part from the file is muted, so you hear yourself (tick "Also hear my part" to keep it).
-- **Practice a section**: set A and B while playing to loop just that part. With "Speed up after
-  each good pass", start slow and the speed rises a step every time you score at least the target
-  (up to 100%).
-- **Latency offset** if you're always graded late, and adjustable Perfect / Good windows.
-- Note names on the notes and keys (Keyboard tab) pair well with it.
+- **15 built-in looks** with glowing notes, flares, embers, sparks, smoke, ripples, light beams and
+  animated backgrounds, all running on the GPU. Pressed keys light up with the note colors.
+- **Learn mode**: *Play along* grades every note Perfect, Good or Miss and gives you a score at the end.
+  *Wait for me* pauses at each note until you play it. Practice only one hand, loop a section, speed up
+  as you improve, and follow a scrolling sheet-music staff above the notes.
+- **Note names** on the falling notes and the keys, chord names, and a sustain pedal light.
+- **Instant replay**: press **F8** to save the last stretch of what you played as a clip, then trim
+  it, play it back, practice it or export it.
+- **Record** your playing to a MIDI file, and **export videos** (MP4) of any song with the current
+  look and sound.
+- **Backgrounds**: animated scenes, gradients, your own picture or a looping video.
+- **Built-in piano** with reverb, tone controls and a limiter, or turn it off if your digital
+  piano makes its own sound.
 
 ## Keys
 
-| Key | Action |
+| Key | What it does |
 | --- | --- |
-| Tab or F1 | Open/close settings |
-| 1-9 | Load preset from `presets/` (in number order) |
-| 0 | Back to plain `config.toml` |
-| Ctrl+S | Save current look as a new preset |
-| F2 | Play notes with the computer keyboard (Z S X D C… and Q 2 W 3 E…; Shift = sustain, Page Up/Down = octave) |
-| F8 | Clip the last stretch of your playing (instant replay) |
-| C | Cycle color scheme (hands, single, velocity, rainbow, chromatic, fifths, channel) |
-| N / P / G / B / H | Toggle notes / particles / ripples / bloom / light beams |
-| K / L / F | Toggle keyboard / key lighting / key flares |
-| T | Keyboard at top or bottom |
-| Up / Down | Note speed |
-| A | Built-in piano sound on/off for live playing |
-| V | Cycle present mode (immediate, mailbox, vsync) |
-| R | Start/stop recording to `recordings\*.mid` |
-| M | Rescan MIDI devices |
-| Space / Left / Right / Home / X | Play-pause / seek -5 s / +5 s / restart / stop file |
-| [ / ] | Playback speed |
-| F11 or Alt+Enter | Fullscreen |
-| Esc | Leave fullscreen, then quit |
+| Tab or F1 | Open or close the menu |
+| F11 or Alt+Enter | Fullscreen (Esc leaves fullscreen) |
+| F8 | Save the last stretch of your playing as a clip |
+| Space | Play or pause the song |
+| Left / Right / Home | Back 5 s / forward 5 s / start of the song |
+| Up / Down | Faster or slower falling notes |
+| F2 | Computer keyboard plays notes on or off |
+| Letter and number keys | Play notes (while the computer keyboard is on) |
 
-## Config file
+## Troubleshooting
 
-The menu saves everything to `config.toml` next to the exe. You can also edit that file by hand;
-saving it applies the change instantly. Presets in `presets/` only list what they change. The sections are:
+- **No sound**: open Menu > Sound and check that a piano sound is chosen, or click *Download piano
+  sound*. If your digital piano makes its own sound, untick *Play my keyboard through it*.
+- **Keyboard not found**: close other music apps, unplug and replug it, then look in Menu > Devices.
+- **Crackling sound**: raise the audio buffer in Menu > Devices.
+- **Something else**: Menu > About has a log; `keyfall.log` in the app folder has the same thing.
+  Please [open an issue](https://github.com/sjpagano/keyfall/issues) with it.
 
-- `[midi]`: which input to use, and an optional MIDI output to mirror file playback to your piano.
-- `[audio]`, `[audio.reverb]`: soundfont path, volume, buffer size, reverb decay/wet/dry/damping/width.
-- `[display]`: present mode, frame cap, GPU backend, fullscreen.
-- `[layout]`: keyboard size and position, key range, octave guide lines.
-- `[notes]`: speed, roundness, glow, brightness, attack flash, fade, sustain-pedal extension, rim light.
-- `[colors]`: scheme, per-hand colors and split point, velocity gradient, saturation, hue, channel palette.
-- `[keys]`: key lighting, key colors, flares, edge line.
-- `[particles]`: burst size, emit rate, speed, spread, gravity (negative floats away), drag, turbulence,
-  lifetime, size, brightness.
-- `[ripples]`, `[background]` (gradient + starfield), `[bloom]`, `[post]` (tonemap, exposure, vignette),
-  `[playback]`, `[recording]`.
-
-### Sound
-
-By default it loads SeeMusic's grand piano:
-`C:\Program Files\SeeMusic\SeeMusic_Data\StreamingAssets\sample soundfonts\grand piano.sf2`
-(232 MB, loads in a couple of seconds in the background). Point `audio.soundfont` at any `.sf2` to change it.
-If your digital piano makes its own sound, press **A** or set `play_live_input = false`.
-
-Audio uses WASAPI with a 128-frame buffer (~2.7 ms at 48 kHz). If you hear crackles, raise the
-buffer in Settings > Devices. Output goes through a +3.2 dB boost and a smooth peak limiter. The sound defaults (reverb level and length,
-treble, dynamics curve, stereo width, release length) were fitted against recordings of SeeMusic with the same soundfont, most recently SeeMusic playing a whole MIDI file note for note:
-our engine re-played the same notes offline and the settings were swept until note decay, release
-tails and the spectrum matched. Settings > Sound > "Reset sound to SeeMusic match" restores them. "Tutorial-video sound" gives the
-same piano mixed like popular YouTube piano videos (measured on 7 of them, 3M to 156M views): a narrower
-stereo image with centered bass (mono below 250 Hz) and about 5 dB louder. Their tone, attack brightness
-and note decay were already within the range of ours.
-
-The synth is rustysynth, vendored in `vendor/rustysynth` with piano-specific changes:
-4-point cubic sample interpolation (cleaner pitch-shifted samples than linear), a short fade on the
-old voice when a ringing key is struck again under the pedal (so repeated notes don't pile up and
-get muddy), and an adjustable velocity curve. **Dynamics** (Sound > Touch) sets how much quieter soft
-notes are: 1.0 matches SeeMusic, so soft and medium playing stays full and uses the warmer samples;
-2.0 is the SoundFont standard, which needs harder playing and lands on the brighter, harsher layers.
-
-## Why it's fast
-
-- **No browser or game engine**: a single native exe. MIDI is read with WinMM on its own thread.
-- **Audio never waits on graphics**: the MIDI callback sends each note straight to the audio thread.
-- **Input is read as late as possible**: each frame first acquires the swapchain image (where vsync
-  would block), *then* reads MIDI, then draws and presents, so nothing waits in a queue.
-- **Mailbox present + 1 frame in flight** by default: no vsync queue and no tearing. It renders at
-  hundreds of FPS and always shows the newest frame, so your note is on screen within about one
-  monitor refresh. Set `max_fps` (e.g. 360) if you'd rather spare the GPU.
-- Everything is drawn by one instanced shader, a mip-chain bloom and (if on) a quarter-resolution
-  smoke simulation. All effects run on the GPU; the CPU only uploads a few hundred small structs per
-  frame, so turning effects on doesn't delay when your note is read. On a weak GPU, set smoke detail
-  to Fast and lower bloom Size if the FPS counter drops below your monitor's refresh rate.
-- Note textures are computed per pixel inside the note only (no texture files), light shafts are a
-  28-tap march at quarter resolution, and lens dirt is one texture read, so the newest effects add a
-  fraction of a millisecond of GPU time and nothing to input latency.
-
-Every preset uses the same flat studio keyboard (no felt strip): pressed keys fill with a glowing
-gradient in the preset's colors, bright at the back where the note lands and deeper toward the front.
+## The looks
 
 | # | Preset | Look |
 |---|---|---|
@@ -179,10 +95,33 @@ gradient in the preset's colors, bright at the back where the note lands and dee
 | 14 | Tide glow | Cobalt bars brightening to aqua with rippling water light and an electric blue glow. |
 | 15 | Starlight | Violet bars turning pink, filled with stardust, with sparkles bursting up over a faint nebula. |
 
-Press 1 to 9 or pick one in the Presets tab. Built-in presets you haven't edited are updated
-automatically when you install a new version, and retired ones you never edited are removed.
+Built-in looks you haven't edited update themselves with new versions.
 
-## Build from source
+## Settings file
+
+Everything is saved to `config.toml` in the app folder as you change it. You can edit it by hand too,
+and saving the file applies the change right away. Your own looks are `.toml` files in `presets/`.
+
+## For developers
+
+### Why it's fast
+
+- **No browser or game engine**: a single native exe. MIDI is read with WinMM on its own thread.
+- **Audio never waits on graphics**: the MIDI callback sends each note straight to the audio thread.
+- **Input is read as late as possible**: each frame first acquires the swapchain image (where vsync
+  would block), *then* reads MIDI, then draws and presents, so nothing waits in a queue.
+- **Mailbox present + 1 frame in flight** by default: no vsync queue and no tearing. It renders at
+  hundreds of FPS and always shows the newest frame, so your note is on screen within about one
+  monitor refresh. Set `max_fps` (e.g. 360) if you'd rather spare the GPU.
+- Everything is drawn by one instanced shader, a mip-chain bloom and (if on) a quarter-resolution
+  smoke simulation. All effects run on the GPU; the CPU only uploads a few hundred small structs per
+  frame, so turning effects on doesn't delay when your note is read. On a weak GPU, set smoke detail
+  to Fast and lower bloom Size if the FPS counter drops below your monitor's refresh rate.
+- Note textures are computed per pixel inside the note only (no texture files), light shafts are a
+  28-tap march at quarter resolution, and lens dirt is one texture read, so the newest effects add a
+  fraction of a millisecond of GPU time and nothing to input latency.
+
+### Build from source
 
 Install Rust from https://rustup.rs, then in this folder:
 
@@ -194,19 +133,26 @@ Linux needs `libasound2-dev`. To cross-build the Windows exe from Linux:
 `rustup target add x86_64-pc-windows-gnu`, install `mingw-w64`, then
 `cargo build --release --target x86_64-pc-windows-gnu`.
 
-## Layout
+Handy flags: `--demo` plays by itself, `--preset N` starts with a look, `--menu --tab Looks` opens the
+menu on a tab.
+
+### Layout
 
 ```
-src/main.rs       app loop, frame ordering, hotkeys, demo mode
+src/main.rs       app loop, frame ordering, keys, demo mode
 src/midi.rs       MIDI input thread (hot-plug), playback output
 src/audio.rs      WASAPI output, rustysynth SF2 synth, reverb
 src/scene.rs      note/key/particle/ripple state, colors, draw list building
 src/song.rs       .mid loading, playback, recording
-src/settings.rs   config + presets + hot reload + migration
-src/ui.rs         settings menu (egui)
-src/log.rs        log file + in-app log
+src/learn.rs      learn mode scoring and wait mode
+src/settings.rs   config, presets, hot reload, migration
+src/updater.rs    self-update from GitHub releases, piano sound download
+src/ui.rs         menu (egui)
 src/gfx/          wgpu renderer, quad.wgsl (all shapes), post.wgsl (bloom, streaks, grade),
                   fluid.rs + fluid.wgsl (smoke simulation)
 ```
 
-See CREDITS.md for the soundfont credit (CC-BY 3.0).
+## License
+
+Keyfall is MIT licensed (see [LICENSE](LICENSE)). The piano sound and fonts have their own licenses,
+listed in [CREDITS.md](CREDITS.md).

@@ -118,7 +118,11 @@ impl AudioEngine {
                 }
             }
         }
-        if cfg.soundfont != self.font_path {
+        if cfg.soundfont != self.font_path && cfg.soundfont.trim().is_empty() {
+            self.font_path = String::new();
+            self.font = None;
+            self.status = "no piano sound yet".into();
+        } else if cfg.soundfont != self.font_path {
             self.font_path = cfg.soundfont.clone();
             self.font = None;
             let path = cfg.soundfont.clone();
@@ -166,7 +170,7 @@ impl AudioEngine {
                     }
                     Err(e) => {
                         crate::log!("Audio: {e}");
-                        self.status = "no soundfont (see console)".into();
+                        self.status = "couldn't load the piano sound (see About > log)".into();
                     }
                 }
             }

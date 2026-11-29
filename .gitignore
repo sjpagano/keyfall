@@ -1,2 +1,6 @@
 /target
 /recordings
+/clips
+/videos
+*.log
+/soundfonts

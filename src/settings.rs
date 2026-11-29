@@ -32,6 +32,7 @@ pub struct Settings {
     pub post: PostCfg,
     pub playback: PlaybackCfg,
     pub recording: RecordingCfg,
+    pub updates: UpdatesCfg,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -54,7 +55,7 @@ impl Default for MidiCfg {
         Self {
             input_filter: String::new(),
             playback_output: String::new(),
-            computer_keyboard: false,
+            computer_keyboard: true,
             keyboard_octave: 3,
             keyboard_velocity: 96,
         }
@@ -65,7 +66,7 @@ impl Default for MidiCfg {
 #[serde(default)]
 pub struct AudioCfg {
     pub enabled: bool,
-    /// Path to an .sf2 SoundFont.
+    /// Path to an .sf2 SoundFont. Empty = find one automatically (the soundfonts folder next to the app).
     pub soundfont: String,
     /// Play what you play on the MIDI keyboard through the built-in synth.
     /// Turn off if your piano makes its own sound.
@@ -107,7 +108,7 @@ impl Default for AudioCfg {
     fn default() -> Self {
         Self {
             enabled: true,
-            soundfont: r"C:\Program Files\SeeMusic\SeeMusic_Data\StreamingAssets\sample soundfonts\grand piano.sf2".into(),
+            soundfont: String::new(),
             play_live_input: true,
             play_files: true,
             volume: 0.9,
@@ -177,6 +178,8 @@ pub struct DisplayCfg {
     /// Frames the GPU may queue. 1 = lowest latency.
     pub frame_latency: u32,
     pub show_stats_in_title: bool,
+    /// The first-run welcome card was dismissed.
+    pub welcome_done: bool,
     /// Size of the settings menu.
     pub ui_scale: f32,
 }
@@ -188,7 +191,8 @@ impl Default for DisplayCfg {
             backend: "auto".into(),
             fullscreen: false,
             frame_latency: 1,
-            show_stats_in_title: true,
+            show_stats_in_title: false,
+            welcome_done: false,
             ui_scale: 1.0,
         }
     }
@@ -911,12 +915,28 @@ impl Default for RecordingCfg {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct UpdatesCfg {
+    /// Look for a new version when the app starts (at most once a day).
+    pub check_automatically: bool,
+    /// Unix time of the last check.
+    pub last_check: u64,
+    /// A version the user chose to skip.
+    pub skip_version: String,
+}
+impl Default for UpdatesCfg {
+    fn default() -> Self {
+        Self { check_automatically: true, last_check: 0, skip_version: String::new() }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Loading, presets, hot reload
 
-pub const CONFIG_VERSION: u32 = 9;
+pub const CONFIG_VERSION: u32 = 10;
 /// Sections a preset never touches.
-const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "learn", "export", "clips", "metronome", "playback", "recording"];
+const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "learn", "export", "clips", "metronome", "playback", "recording", "updates"];
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
 pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("1-violet-embers.toml", include_str!("../presets/1-violet-embers.toml")),
@@ -1196,6 +1216,12 @@ impl SettingsManager {
                 s.keys.felt_color = d.felt_color;
             }
         }
+        if s.version < 10 {
+            // v10: ready for everyone: stats off unless asked for, the computer keyboard plays notes
+            // (the letter shortcuts are gone), and the welcome card shows once
+            s.display.show_stats_in_title = false;
+            s.midi.computer_keyboard = true;
+        }
         if s.version < 9 {
             // v9: the flat studio keyboard with gradient-lit keys is the standard look; no octave lines
             s.layout.octave_lines = false;
@@ -1226,7 +1252,7 @@ impl SettingsManager {
         let mut s = s.clone();
         s.version = CONFIG_VERSION;
         let body = toml::to_string_pretty(&s).map_err(|e| e.to_string())?;
-        let header = "# Piano Visualizer settings. Saved automatically by the in-app menu (Tab).\n\
+        let header = "# Keyfall settings. Saved automatically by the in-app menu (Tab).\n\
                       # You can still edit this file by hand; changes apply when you save it.\n\n";
         std::fs::write(&self.config_path, format!("{header}{body}")).map_err(|e| e.to_string())?;
         self.last_mtime = mtime(&self.config_path);
@@ -1297,7 +1323,7 @@ mod tests {
         let mut s = Settings::default();
         s.version = CONFIG_VERSION;
         let body = toml::to_string_pretty(&s).unwrap();
-        let header = "# Piano Visualizer settings. Easiest way to change them: press Tab in the app.\n\
+        let header = "# Keyfall settings. Easiest way to change them: press Tab in the app.\n\
                       # You can also edit this file; changes apply as soon as you save it.\n\n";
         std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/config.toml"), format!("{header}{body}")).unwrap();
     }

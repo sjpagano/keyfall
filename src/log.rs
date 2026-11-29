@@ -1,4 +1,4 @@
-//! Tiny logger: writes to piano-viz.log next to the config, keeps recent lines for the in-app log view,
+//! Tiny logger: writes to keyfall.log next to the config, keeps recent lines for the in-app log view,
 //! and mirrors to stderr (visible when run from a terminal).
 
 use std::collections::VecDeque;
