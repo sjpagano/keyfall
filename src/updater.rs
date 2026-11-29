@@ -46,16 +46,7 @@ pub fn check() -> Receiver<Result<Option<Release>, String>> {
     std::thread::spawn(move || {
         let r = (|| {
             let url = format!("https://api.github.com/repos/{}/{}/releases/latest", appinfo::REPO_OWNER, appinfo::REPO_NAME);
-            let out = curl()
-                .args(["-sL", "--fail", "--max-time", "20", "-H", "Accept: application/vnd.github+json", "-H"])
-                .arg(format!("User-Agent: {}-updater", appinfo::NAME))
-                .arg(&url)
-                .output()
-                .map_err(|e| format!("couldn't run curl: {e}"))?;
-            if !out.status.success() {
-                return Err("couldn't reach GitHub".to_string());
-            }
-            let j: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+            let j = api_get(&url)?;
             let version = j["tag_name"].as_str().unwrap_or_default().trim_start_matches(['v', 'V']).to_string();
             if version.is_empty() || !newer(&version, appinfo::VERSION) {
                 return Ok(None);
@@ -80,24 +71,61 @@ pub fn check() -> Receiver<Result<Option<Release>, String>> {
 pub struct Download {
     pub done: Receiver<Result<PathBuf, String>>,
     pub bytes: Arc<AtomicU64>,
-    pub total: u64,
+    pub total: Arc<AtomicU64>,
 }
 
 impl Download {
     pub fn fraction(&self) -> f32 {
-        if self.total == 0 {
+        let total = self.total.load(Ordering::Relaxed);
+        if total == 0 {
             return 0.0;
         }
-        (self.bytes.load(Ordering::Relaxed) as f64 / self.total as f64).clamp(0.0, 1.0) as f32
+        (self.bytes.load(Ordering::Relaxed) as f64 / total as f64).clamp(0.0, 1.0) as f32
     }
 }
 
 pub fn download(url: String, dest: PathBuf, total: u64) -> Download {
+    start(dest, total, move || Ok(url))
+}
+
+/// The piano sound: the first .sf2 file on the repo's "piano-sound" release.
+pub fn download_sound(dest: PathBuf) -> Download {
+    let total = Arc::new(AtomicU64::new(0));
+    let t2 = total.clone();
+    let mut d = start(dest, 0, move || {
+        let url = format!("https://api.github.com/repos/{}/{}/releases/tags/{}", appinfo::REPO_OWNER, appinfo::REPO_NAME, appinfo::SOUND_TAG);
+        let j = api_get(&url)?;
+        let asset = j["assets"]
+            .as_array()
+            .and_then(|a| a.iter().find(|x| x["name"].as_str().is_some_and(|n| n.to_lowercase().ends_with(".sf2"))))
+            .ok_or("the piano sound isn't available yet")?;
+        t2.store(asset["size"].as_u64().unwrap_or(0), Ordering::Relaxed);
+        Ok(asset["browser_download_url"].as_str().unwrap_or_default().to_string())
+    });
+    d.total = total;
+    d
+}
+
+fn api_get(url: &str) -> Result<serde_json::Value, String> {
+    let out = curl()
+        .args(["-sL", "--fail", "--max-time", "20", "-H", "Accept: application/vnd.github+json", "-H"])
+        .arg(format!("User-Agent: {}-updater", appinfo::NAME))
+        .arg(url)
+        .output()
+        .map_err(|e| format!("couldn't run curl: {e}"))?;
+    if !out.status.success() {
+        return Err("couldn't reach GitHub".to_string());
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+}
+
+fn start(dest: PathBuf, total: u64, url: impl FnOnce() -> Result<String, String> + Send + 'static) -> Download {
     let (tx, rx) = channel();
     let bytes = Arc::new(AtomicU64::new(0));
     let b2 = bytes.clone();
     std::thread::spawn(move || {
         let r = (|| {
+            let url = url()?;
             if let Some(d) = dest.parent() {
                 std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
             }
@@ -119,7 +147,7 @@ pub fn download(url: String, dest: PathBuf, total: u64) -> Download {
             };
             if !status.success() {
                 let _ = std::fs::remove_file(&part);
-                return Err("download failed (no internet, or the file isn't up yet)".to_string());
+                return Err("download failed (check your internet connection)".to_string());
             }
             let _ = std::fs::remove_file(&dest);
             std::fs::rename(&part, &dest).map_err(|e| e.to_string())?;
@@ -127,7 +155,7 @@ pub fn download(url: String, dest: PathBuf, total: u64) -> Download {
         })();
         let _ = tx.send(r);
     });
-    Download { done: rx, bytes, total }
+    Download { done: rx, bytes, total: Arc::new(AtomicU64::new(total)) }
 }
 
 fn walk_exe(dir: &Path, depth: u32) -> Option<PathBuf> {

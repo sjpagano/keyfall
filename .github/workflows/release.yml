@@ -1,0 +1,38 @@
+# Builds the Windows download and publishes a GitHub release whenever a version tag (v1.2.3) is pushed.
+# The app's updater looks for the "-windows.zip" file on the latest release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 zip
+          rustup target add x86_64-pc-windows-gnu
+      - name: Build
+        run: cargo build --release --target x86_64-pc-windows-gnu
+      - name: Package
+        run: |
+          mkdir -p dist/Keyfall/presets dist/Keyfall/soundfonts
+          cp target/x86_64-pc-windows-gnu/release/Keyfall.exe README.md CREDITS.md LICENSE config.toml dist/Keyfall/
+          cp presets/*.toml dist/Keyfall/presets/
+          cp assets/demo-song.mid dist/Keyfall/
+          printf 'The piano sound is saved here when you click "Download piano sound".\r\nYou can also put your own .sf2 SoundFonts here; they show up in Menu > Sound.\r\n' > dist/Keyfall/soundfonts/README.txt
+          cd dist && zip -qr Keyfall-windows.zip Keyfall
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/Keyfall-windows.zip \
+            --title "Keyfall ${GITHUB_REF_NAME#v}" \
+            --notes-file docs/release-notes.md

@@ -988,7 +988,7 @@ impl App {
                 if self.sound_dl.is_none() {
                     self.sound_msg.clear();
                     let dest = self.mgr.base_dir.join("soundfonts").join(appinfo::SOUND_FILE);
-                    self.sound_dl = Some(updater::download(appinfo::sound_url(), dest, 243_424_880));
+                    self.sound_dl = Some(updater::download_sound(dest));
                 }
             }
             UiAction::DismissWelcome => self.s.display.welcome_done = true,

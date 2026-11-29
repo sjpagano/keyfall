@@ -14,6 +14,3 @@ pub fn repo_url() -> String {
 pub const SOUND_TAG: &str = "piano-sound";
 pub const SOUND_FILE: &str = "Grand-Piano.sf2";
 
-pub fn sound_url() -> String {
-    format!("{}/releases/download/{SOUND_TAG}/{SOUND_FILE}", repo_url())
-}
