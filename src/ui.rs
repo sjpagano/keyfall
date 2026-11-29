@@ -21,10 +21,11 @@ enum Tab {
     Devices,
     Video,
     Playback,
+    Learn,
     About,
 }
 
-const TABS: [(Tab, &str); 11] = [
+const TABS: [(Tab, &str); 12] = [
     (Tab::Presets, "Presets"),
     (Tab::Notes, "Notes"),
     (Tab::Colors, "Colors"),
@@ -35,6 +36,7 @@ const TABS: [(Tab, &str); 11] = [
     (Tab::Devices, "Devices"),
     (Tab::Video, "Video"),
     (Tab::Playback, "Play & Record"),
+    (Tab::Learn, "Learn"),
     (Tab::About, "About"),
 ];
 
@@ -56,6 +58,8 @@ pub enum UiAction {
     ToggleRecord,
     RescanMidi,
     OpenFolder(PathBuf),
+    /// Practice loop from A to B seconds (B <= A clears it).
+    SetLoop(f64, f64),
 }
 
 pub struct UiInfo {
@@ -261,6 +265,7 @@ impl SettingsPanel {
                         Tab::Devices => self.tab_devices(ui, s, info, &mut acts),
                         Tab::Video => tab_video(ui, s, info),
                         Tab::Playback => self.tab_playback(ui, s, info, &mut acts),
+                        Tab::Learn => self.tab_learn(ui, s, info, &mut acts),
                         Tab::About => tab_about(ui, info),
                     }
                     ui.add_space(20.0);
@@ -529,6 +534,95 @@ impl SettingsPanel {
                 info.sample_rate
             ));
         }
+    }
+
+    fn tab_learn(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
+        section(ui, "Song");
+        ui.horizontal(|ui| {
+            if ui.button("Open MIDI file...").clicked() {
+                self.pick(Pick::Midi);
+            }
+            if let Some((name, _, _, playing)) = &info.song {
+                ui.label(RichText::new(name).strong());
+                if ui.button(if *playing { "Pause" } else { "Play" }).clicked() {
+                    acts.push(UiAction::PlayPause);
+                }
+                if ui.button("Restart").clicked() {
+                    acts.push(UiAction::SeekTo(-s.playback.lead_in));
+                }
+            }
+        });
+        let l = &mut s.learn;
+        section(ui, "Mode");
+        ui.radio_value(&mut l.mode, "off".to_string(), "Off (just watch)");
+        ui.radio_value(&mut l.mode, "play".to_string(), "Play along: notes keep falling, every note is scored on timing");
+        ui.radio_value(&mut l.mode, "wait".to_string(), "Wait for me: the song stops until you press the right keys");
+        section(ui, "Your part");
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut l.hands, "both".to_string(), "Both hands");
+            ui.radio_value(&mut l.hands, "right".to_string(), "Right hand");
+            ui.radio_value(&mut l.hands, "left".to_string(), "Left hand");
+        });
+        ui.weak("The other hand plays by itself.");
+        combo_str(
+            ui,
+            "handsplit",
+            "Tell hands apart by",
+            &mut l.hand_split,
+            &[("auto", "Automatic"), ("tracks", "MIDI tracks"), ("channels", "MIDI channels"), ("pitch", "Split point")],
+        );
+        if l.hand_split == "pitch" {
+            ui.horizontal(|ui| {
+                ui.label("Split at");
+                ui.add(egui::DragValue::new(&mut l.split_note).range(21..=108));
+                ui.label(note_name(l.split_note));
+            });
+        }
+        ui.checkbox(&mut l.hear_my_part, "Also hear my part from the file");
+        ui.checkbox(&mut l.dim_other_hand, "Fade the other hand's notes");
+        ui.checkbox(&mut l.hints, "Light up the keys to press (wait mode)");
+        ui.checkbox(&mut l.show_score, "Show score and Perfect / Good / Miss on screen");
+        section(ui, "Speed");
+        ui.horizontal(|ui| {
+            for (v, t) in [(0.5, "50%"), (0.75, "75%"), (1.0, "100%")] {
+                if ui.selectable_label((s.playback.speed - v).abs() < 0.01, t).clicked() {
+                    s.playback.speed = v;
+                }
+            }
+        });
+        ui.add(egui::Slider::new(&mut s.playback.speed, 0.1..=2.0).text("Speed").fixed_decimals(2));
+        let l = &mut s.learn;
+        section(ui, "Practice a section");
+        let pos = info.song.as_ref().map(|x| x.1.max(0.0));
+        ui.horizontal(|ui| {
+            if ui.add_enabled(pos.is_some(), egui::Button::new("Set start (A) here")).clicked() {
+                let a = pos.unwrap_or(0.0);
+                acts.push(UiAction::SetLoop(a, if l.loop_b > a { l.loop_b } else { a + 8.0 }));
+            }
+            if ui.add_enabled(pos.is_some(), egui::Button::new("Set end (B) here")).clicked() {
+                let b = pos.unwrap_or(0.0);
+                acts.push(UiAction::SetLoop(l.loop_a.min(b - 0.5).max(0.0), b));
+            }
+            if ui.button("Clear").clicked() {
+                acts.push(UiAction::SetLoop(0.0, 0.0));
+            }
+        });
+        if l.loop_b > l.loop_a {
+            ui.checkbox(&mut l.loop_section, format!("Loop {} to {}", mmss(l.loop_a), mmss(l.loop_b)));
+        } else {
+            ui.weak("Pause where a section starts and press A, then where it ends and press B.");
+        }
+        ui.checkbox(&mut l.auto_speed, "Speed up a step after each good pass (up to 100%)");
+        if l.auto_speed {
+            ui.add(egui::Slider::new(&mut l.auto_speed_target, 0.5..=1.0).text("Good pass = accuracy at least").custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+            ui.add(egui::Slider::new(&mut l.auto_speed_step, 0.01..=0.2).text("Step").custom_formatter(|v, _| format!("+{:.0}%", v * 100.0)));
+        }
+        section(ui, "Timing");
+        ui.add(egui::Slider::new(&mut l.perfect_ms, 20.0..=150.0).text("Perfect within (ms)"));
+        ui.add(egui::Slider::new(&mut l.good_ms, 60.0..=400.0).text("Good within (ms)"));
+        ui.add(egui::Slider::new(&mut l.offset_ms, -150.0..=150.0).text("Latency offset (ms)"))
+            .on_hover_text("If you're always graded late even when on time, move this up by about that much.");
+        ui.weak("Tip: turn on note names under Keyboard to see the letters while you learn.");
     }
 
     fn tab_playback(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {

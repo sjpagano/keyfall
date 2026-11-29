@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub struct SongEvent {
     pub t: f64,
     pub bytes: [u8; 3],
+    /// Index of the MIDI track this came from (used to tell the hands apart).
+    pub track: u8,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -14,6 +16,7 @@ pub struct SongNote {
     pub pitch: u8,
     pub vel: u8,
     pub ch: u8,
+    pub track: u8,
     pub start: f64,
     pub end: f64,
 }
@@ -30,12 +33,12 @@ impl Song {
         let data = std::fs::read(path).map_err(|e| e.to_string())?;
         let smf = Smf::parse(&data).map_err(|e| e.to_string())?;
         // Merge all tracks into (tick, order, kind) and walk them with a shared tempo map.
-        let mut all: Vec<(u64, usize, TrackEventKind)> = Vec::new();
-        for track in &smf.tracks {
+        let mut all: Vec<(u64, usize, TrackEventKind, u8)> = Vec::new();
+        for (ti, track) in smf.tracks.iter().enumerate() {
             let mut tick = 0u64;
             for ev in track {
                 tick += ev.delta.as_int() as u64;
-                all.push((tick, all.len(), ev.kind));
+                all.push((tick, all.len(), ev.kind, ti.min(255) as u8));
             }
         }
         all.sort_by_key(|e| (e.0, e.1));
@@ -46,7 +49,7 @@ impl Song {
         let mut t = 0.0;
         let mut last_tick = 0u64;
         let mut events = Vec::new();
-        for (tick, _, kind) in all {
+        for (tick, _, kind, track) in all {
             t += (tick - last_tick) as f64 * sec_per_tick;
             last_tick = tick;
             match kind {
@@ -62,33 +65,33 @@ impl Song {
                         let mut bytes = [0u8; 3];
                         let n = buf.len().min(3);
                         bytes[..n].copy_from_slice(&buf[..n]);
-                        events.push(SongEvent { t, bytes });
+                        events.push(SongEvent { t, bytes, track });
                     }
                 }
                 _ => {}
             }
         }
         // Pair note on/off into notes.
-        let mut open: Vec<Vec<(f64, u8)>> = vec![Vec::new(); 16 * 128];
+        let mut open: Vec<Vec<(f64, u8, u8)>> = vec![Vec::new(); 16 * 128];
         let mut notes = Vec::new();
         for e in &events {
             let (st, d1, d2) = (e.bytes[0], e.bytes[1], e.bytes[2]);
             let ch = st & 0x0F;
             let idx = ch as usize * 128 + (d1 & 0x7F) as usize;
             match st & 0xF0 {
-                0x90 if d2 > 0 => open[idx].push((e.t, d2)),
+                0x90 if d2 > 0 => open[idx].push((e.t, d2, e.track)),
                 0x80 | 0x90 => {
                     if !open[idx].is_empty() {
-                        let (s, v) = open[idx].remove(0);
-                        notes.push(SongNote { pitch: d1, vel: v, ch, start: s, end: e.t.max(s + 0.02) });
+                        let (s, v, track) = open[idx].remove(0);
+                        notes.push(SongNote { pitch: d1, vel: v, ch, track, start: s, end: e.t.max(s + 0.02) });
                     }
                 }
                 _ => {}
             }
         }
         for (idx, o) in open.iter().enumerate() {
-            for &(s, v) in o {
-                notes.push(SongNote { pitch: (idx % 128) as u8, vel: v, ch: (idx / 128) as u8, start: s, end: t.max(s + 0.1) });
+            for &(s, v, track) in o {
+                notes.push(SongNote { pitch: (idx % 128) as u8, vel: v, ch: (idx / 128) as u8, track, start: s, end: t.max(s + 0.1) });
             }
         }
         notes.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap());
@@ -109,14 +112,14 @@ impl Player {
         Self { song, pos: -lead_in, playing: true, next: 0 }
     }
 
-    /// Advance by dt (already scaled by speed). Returns the events that became due.
-    pub fn advance(&mut self, dt: f64, out: &mut Vec<[u8; 3]>) {
+    /// Advance by dt (already scaled by speed), never past `limit`. Returns the events that became due.
+    pub fn advance(&mut self, dt: f64, limit: f64, out: &mut Vec<SongEvent>) {
         if !self.playing {
             return;
         }
-        self.pos += dt;
+        self.pos = (self.pos + dt).min(limit.max(self.pos));
         while self.next < self.song.events.len() && self.song.events[self.next].t <= self.pos {
-            out.push(self.song.events[self.next].bytes);
+            out.push(self.song.events[self.next]);
             self.next += 1;
         }
     }

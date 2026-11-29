@@ -49,6 +49,29 @@ Everything is adjustable live from the menu, and changes save automatically:
 - **Video**: present mode, FPS cap, frames queued, fullscreen, menu size, graphics API.
 - **Play & Record**: open/play/seek MIDI files, speed, loop, record to .mid.
 
+## Learning mode (Learn tab)
+
+Open a MIDI file, then pick a mode in the **Learn** tab:
+
+- **Play along**: the notes keep falling at the speed you choose. Every note of your part is graded
+  **Perfect** / **Good** / **Miss** by timing (the windows are in real milliseconds, so slowing down
+  doesn't make it stricter or looser). Extra keys count as wrong notes. Accuracy, streak and speed
+  sit in the top-right corner, and you get a results card at the end (Space plays again).
+- **Wait for me**: the song stops at each note or chord of your part until you press all of its
+  keys, and the keys you need glow softly. Good for memorizing a piece.
+
+Extras:
+
+- **Your part**: both hands, or only the right or left hand. The other hand plays by itself
+  and its notes are faded. Hands are found from the MIDI tracks or channels (busiest two; the
+  higher one is the right hand), or from a split note you set.
+- Your part from the file is muted, so you hear yourself (tick "Also hear my part" to keep it).
+- **Practice a section**: set A and B while playing to loop just that part. With "Speed up after
+  each good pass", start slow and the speed rises a step every time you score at least the target
+  (up to 100%).
+- **Latency offset** if you're always graded late, and adjustable Perfect / Good windows.
+- Note names on the notes and keys (Keyboard tab) pair well with it.
+
 ## Keys
 
 | Key | Action |

@@ -1,6 +1,7 @@
 //! Visual state (held keys, note bars, particles, ripples) and per-frame draw-list building.
 
 use crate::gfx::fluid::Splat;
+use crate::learn::{Grade, Learn};
 use crate::gfx::{Blend, DrawList, Quad, K_BEAM, K_BG, K_BLACK, K_RECT, K_RING, K_SHADOW, K_SKY, K_SOFT, K_STAR, K_STREAK, K_WHITE, K_CONFETTI, K_GLYPH, K_INK};
 use crate::settings::Settings;
 use crate::song::Player;
@@ -462,7 +463,8 @@ impl Scene {
     }
 
     /// Build all draw calls for this frame.
-    pub fn build(&self, now: f64, s: &Settings, lay: &Layout, player: Option<&Player>, has_bg_image: bool, out: &mut DrawList) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn build(&self, now: f64, s: &Settings, lay: &Layout, player: Option<&Player>, learn: Option<&Learn>, has_bg_image: bool, out: &mut DrawList) {
         out.clear();
         let t = now as f32;
         // light shafts radiate from just inside the keyboard
@@ -599,18 +601,36 @@ impl Scene {
                 let horizon = (lay.area / speed) as f64;
                 let pos = pl.pos;
                 let lo = pl.song.notes.partition_point(|x| x.start < pos - 60.0);
-                for sn in pl.song.notes[lo..].iter().take_while(|x| x.start < pos + horizon) {
+                for (k, sn) in pl.song.notes[lo..].iter().take_while(|x| x.start < pos + horizon).enumerate() {
                     if sn.end < pos || lay.key_w[sn.pitch as usize] <= 0.0 {
                         continue;
                     }
+                    let idx = lo + k;
                     let d0 = (((sn.start - pos) as f32) * speed).max(0.0);
                     let d1 = ((sn.end - pos) as f32 * speed).min(lay.area + 20.0);
                     if d1 - d0 < 0.5 {
                         continue;
                     }
                     let playing = sn.start <= pos;
-                    let col = note_color(s, sn.pitch, sn.vel, sn.ch);
-                    let k = n.emissive * if playing { 1.0 + n.attack_flash * 0.5 } else { 1.0 };
+                    let mut col = note_color(s, sn.pitch, sn.vel, sn.ch);
+                    let mut k = n.emissive * if playing { 1.0 + n.attack_flash * 0.5 } else { 1.0 };
+                    if let Some(l) = learn {
+                        if !l.target[idx] {
+                            // the hand that plays itself: fainter so your notes stand out
+                            if s.learn.dim_other_hand {
+                                k *= 0.3;
+                            }
+                        } else {
+                            match l.grade[idx] {
+                                Grade::Missed => {
+                                    let g = (col[0] + col[1] + col[2]) / 3.0 * 0.45;
+                                    col = [g, g, g];
+                                }
+                                Grade::Perfect | Grade::Good => k *= 1.25,
+                                Grade::Pending => {}
+                            }
+                        }
+                    }
                     // texture anchor: where the note's start is, unclipped (moves with the note)
                     let anchor = lay.edge + lay.away() * ((sn.start - pos) as f32 * speed);
                     let seed = ((sn.start * 7.31).fract() as f32 + sn.pitch as f32 * 0.137).fract();
@@ -874,6 +894,11 @@ impl Scene {
                 match held(p) {
                     Some(h) if k.light_up => (note_color(s, p, h.vel.max(90), h.ch), k.light_intensity.clamp(0.0, 1.0), 1.0),
                     Some(_) => ([0.0; 3], 0.0, 1.0),
+                    // wait mode: the keys you need next glow softly
+                    None if s.learn.hints && learn.is_some_and(|l| l.hint(p)) => {
+                        let pulse = 0.5 + 0.5 * (now as f32 * 5.0).sin();
+                        (note_color(s, p, 100, 0), 0.14 + 0.2 * pulse, 0.0)
+                    }
                     None => ([0.0; 3], 0.0, 0.0),
                 }
             };
@@ -1133,6 +1158,98 @@ impl Scene {
                 });
             }
         }
+
+        if let (Some(l), Some(pl)) = (learn, player) {
+            self.draw_learn(now, s, lay, l, pl, out);
+        }
+    }
+
+    /// Learning mode overlay: hit feedback above the keys, the running score, end-of-song results.
+    fn draw_learn(&self, now: f64, s: &Settings, lay: &Layout, l: &Learn, pl: &Player, out: &mut DrawList) {
+        if out.overlay_from.is_none() {
+            out.begin_overlay(Blend::Alpha);
+        } else {
+            out.begin(Blend::Alpha);
+        }
+        let u = (lay.h / 800.0).clamp(0.6, 2.5); // text scale
+        let ww = lay.w / 52.0;
+        if s.learn.show_score {
+            for p in &l.popups {
+                if lay.key_w[p.pitch as usize] <= 0.0 {
+                    continue;
+                }
+                let age = (now - p.t0) as f32;
+                let a = (1.0 - age / 0.9).clamp(0.0, 1.0).powf(0.7);
+                let rise = 18.0 * u + age * 50.0 * u;
+                let size = if p.text.len() <= 2 { 26.0 * u } else { (13.0 * u).max(ww * 0.5) };
+                let y = lay.edge + lay.away() * rise;
+                push_text(out, p.text, lay.center(p.pitch), y, size, scale3(p.color, 1.3), a, 0.6);
+            }
+        }
+        let t = l.tally;
+        let pct = |v: f32| format!("{:.0}%", (v * 100.0).clamp(0.0, 100.0));
+        let speed = s.playback.speed;
+        let wait = l.mode == crate::learn::Mode::Wait;
+        let top = if lay.bottom { 0.0 } else { lay.kb_h };
+        if s.learn.show_score && !l.results {
+            // top-right corner, small and quiet
+            let x = lay.w - 150.0 * u;
+            let mut y = top + 74.0 * u;
+            let white = [1.15, 1.15, 1.2];
+            let dim = [0.7, 0.72, 0.78];
+            push_text(out, &pct(t.accuracy()), x, y, 30.0 * u, white, 0.95, 0.5);
+            y += 30.0 * u;
+            let line = if wait {
+                format!("{} chords  {} wrong", t.perfect + t.good, t.wrong)
+            } else {
+                format!("{} perfect  {} good  {} miss", t.perfect, t.good, t.missed)
+            };
+            push_text(out, &line, x, y, 12.5 * u, dim, 0.9, 0.5);
+            y += 20.0 * u;
+            let line = format!("streak {}   speed {:.0}%", l.streak, speed * 100.0);
+            push_text(out, &line, x, y, 12.5 * u, dim, 0.9, 0.5);
+            if wait && l.waiting {
+                y += 22.0 * u;
+                push_text(out, "waiting for you", x, y, 12.5 * u, PERFECT_TEXT, 0.6 + 0.3 * (now as f32 * 4.0).sin().abs(), 0.5);
+            }
+        }
+        if let Some((msg, t0)) = &l.banner {
+            let age = (now - t0) as f32;
+            if age < 2.5 && !l.results {
+                let a = (1.0 - ((age - 2.0) / 0.5).max(0.0)).min(age * 6.0).clamp(0.0, 1.0);
+                push_text(out, msg, lay.w * 0.5, top + lay.area * 0.3, 22.0 * u, [1.2, 1.2, 1.25], a, 0.6);
+            }
+        }
+        if l.results {
+            // end of song: a quiet card in the middle of the note area
+            let cx = lay.w * 0.5;
+            let cy = top + lay.area * 0.45;
+            let (cw, ch) = (420.0 * u, 250.0 * u);
+            out.push(Quad {
+                rect: [cx - cw * 0.5, cy - ch * 0.5, cw, ch],
+                color: [0.01, 0.012, 0.02, 0.82],
+                params: [18.0 * u, 0.0, K_RECT, 0.0],
+                extra: [1.0, 1.0, 0.0, 0.0],
+                ..Default::default()
+            });
+            let white = [1.2, 1.2, 1.25];
+            let dim = [0.72, 0.74, 0.8];
+            let mut y = cy - ch * 0.5 + 40.0 * u;
+            push_text(out, &pl.song.name.replace(".mid", ""), cx, y, 15.0 * u, dim, 1.0, 0.0);
+            y += 56.0 * u;
+            push_text(out, &pct(t.accuracy()), cx, y, 56.0 * u, white, 1.0, 0.0);
+            y += 50.0 * u;
+            let line = if wait {
+                format!("{} first try  {} with mistakes  {} wrong keys", t.perfect, t.good, t.wrong)
+            } else {
+                format!("{} perfect  {} good  {} missed  {} wrong", t.perfect, t.good, t.missed, t.wrong)
+            };
+            push_text(out, &line, cx, y, 14.0 * u, white, 1.0, 0.0);
+            y += 28.0 * u;
+            push_text(out, &format!("best streak {}   speed {:.0}%", l.best_streak, speed * 100.0), cx, y, 14.0 * u, dim, 1.0, 0.0);
+            y += 40.0 * u;
+            push_text(out, "press Space to play again", cx, y, 13.0 * u, PERFECT_TEXT, 0.9, 0.0);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1265,6 +1382,8 @@ fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
+
+const PERFECT_TEXT: [f32; 3] = [1.2, 1.0, 0.55];
 
 /// Note name for a label, e.g. "C", "C#", "Db4", "Sol".
 pub fn note_name(p: u8, l: &crate::settings::LabelsCfg) -> String {

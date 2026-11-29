@@ -20,6 +20,7 @@ pub struct Settings {
     pub colors: ColorsCfg,
     pub keys: KeysCfg,
     pub labels: LabelsCfg,
+    pub learn: LearnCfg,
     pub particles: ParticlesCfg,
     pub ripples: RipplesCfg,
     pub smoke: SmokeCfg,
@@ -206,6 +207,63 @@ impl Default for LayoutCfg {
             octave_lines: true,
             octave_line_color: "#ffffff".into(),
             octave_line_alpha: 0.05,
+        }
+    }
+}
+
+/// Learning mode for MIDI files.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LearnCfg {
+    /// "off", "play" (play along with a score) or "wait" (the song waits for the right notes).
+    pub mode: String,
+    /// Which part you play: "both", "right" or "left". The other hand plays itself.
+    pub hands: String,
+    /// How hands are told apart: "auto", "tracks", "channels" or "pitch" (split at split_note).
+    pub hand_split: String,
+    pub split_note: u8,
+    /// Also hear the notes you are supposed to play (otherwise only your own playing sounds).
+    pub hear_my_part: bool,
+    /// Fade the other hand's notes so yours stand out.
+    pub dim_other_hand: bool,
+    /// Light up the keys you need to press next (wait mode).
+    pub hints: bool,
+    /// Timing windows, in ms either side of the note (at any speed).
+    pub perfect_ms: f32,
+    pub good_ms: f32,
+    /// Shifts the judgement if your setup has latency: + means you tend to play late.
+    pub offset_ms: f32,
+    /// Show the score and hit feedback on screen.
+    pub show_score: bool,
+    /// Repeat the section between loop_a and loop_b (seconds).
+    pub loop_section: bool,
+    pub loop_a: f64,
+    pub loop_b: f64,
+    /// After each pass of the loop scoring at least auto_speed_target, raise the speed a step.
+    pub auto_speed: bool,
+    pub auto_speed_target: f32,
+    pub auto_speed_step: f64,
+}
+impl Default for LearnCfg {
+    fn default() -> Self {
+        Self {
+            mode: "off".into(),
+            hands: "both".into(),
+            hand_split: "auto".into(),
+            split_note: 60,
+            hear_my_part: false,
+            dim_other_hand: true,
+            hints: true,
+            perfect_ms: 70.0,
+            good_ms: 160.0,
+            offset_ms: 0.0,
+            show_score: true,
+            loop_section: false,
+            loop_a: 0.0,
+            loop_b: 0.0,
+            auto_speed: false,
+            auto_speed_target: 0.9,
+            auto_speed_step: 0.05,
         }
     }
 }
@@ -733,7 +791,7 @@ impl Default for RecordingCfg {
 
 pub const CONFIG_VERSION: u32 = 8;
 /// Sections a preset never touches.
-const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "playback", "recording"];
+const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "learn", "playback", "recording"];
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
 pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("1-classic.toml", include_str!("../presets/1-classic.toml")),

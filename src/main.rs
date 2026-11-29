@@ -14,6 +14,7 @@
 mod log;
 mod audio;
 mod gfx;
+mod learn;
 mod midi;
 mod scene;
 mod settings;
@@ -66,6 +67,12 @@ struct App {
     hub: MidiHub,
     midi_out: Option<midi::MidiOut>,
     player: Option<Player>,
+    learn: Option<learn::Learn>,
+    /// `--learn-sim`: plays your part with human-ish timing, to try the learning mode without a keyboard
+    learn_sim: bool,
+    sim_cursor: usize,
+    sim_wait: Option<f64>,
+    sim_offs: Vec<(f64, u8)>,
     recorder: Option<Recorder>,
     mods: ModifiersState,
     last_frame: Instant,
@@ -175,6 +182,11 @@ impl App {
             hub,
             midi_out,
             player: None,
+            learn: None,
+            learn_sim: std::env::args().any(|a| a == "--learn-sim"),
+            sim_cursor: 0,
+            sim_wait: None,
+            sim_offs: Vec::new(),
             recorder: None,
             mods: ModifiersState::empty(),
             last_frame: Instant::now(),
@@ -357,6 +369,7 @@ impl App {
                     if self.midi_out.is_some() { self.s.midi.playback_output.as_str() } else { "off" }
                 );
                 self.flash(format!("playing {}", song.name));
+                self.learn = Some(learn::Learn::new(&song, &self.s.learn));
                 self.player = Some(Player::new(song, self.s.playback.lead_in));
             }
             Err(e) => self.flash(format!("can't load {}: {e}", path.display())),
@@ -384,6 +397,10 @@ impl App {
         self.stop_song_sound();
         if let Some(p) = self.player.as_mut() {
             p.seek(t);
+            self.sim_cursor = p.song.notes.partition_point(|n| n.start < p.pos);
+            if let Some(l) = self.learn.as_mut() {
+                l.on_seek(&p.song, p.pos);
+            }
             let ctl = p.controller_state();
             if self.s.audio.play_files {
                 for b in ctl {
@@ -401,6 +418,13 @@ impl App {
     }
 
     fn play_pause(&mut self) {
+        if self.learn.as_ref().is_some_and(|l| l.results) {
+            self.seek_to(-self.s.playback.lead_in);
+            if let Some(p) = self.player.as_mut() {
+                p.playing = true;
+            }
+            return;
+        }
         let mut stop = false;
         if let Some(p) = self.player.as_mut() {
             p.playing = !p.playing;
@@ -426,6 +450,58 @@ impl App {
         }
     }
 
+    /// `--learn-sim`: stands in for a player at a keyboard (for testing and screenshots).
+    fn simulate_player(&mut self, now: f64) {
+        let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) else { return };
+        if !l.active() || !p.playing || l.results {
+            return;
+        }
+        let hash = |i: usize| ((i as u64).wrapping_mul(0x9E3779B97F4A7C15) >> 40) as f64 / (1u64 << 24) as f64;
+        let mut press: Vec<u8> = Vec::new();
+        if l.mode == learn::Mode::Wait {
+            if l.waiting {
+                let wait = self.sim_wait.get_or_insert(now);
+                if now - *wait > 0.35 {
+                    press.extend((0..128u8).filter(|&k| l.hint(k)));
+                    if hash((now * 3.0) as usize) < 0.08 {
+                        press.push(press.first().map_or(60, |k| k + 2));
+                    }
+                    self.sim_wait = None;
+                }
+            }
+        } else {
+            let speed = self.s.playback.speed;
+            for (i, n) in p.song.notes.iter().enumerate().skip(self.sim_cursor) {
+                let jitter = (hash(i) - 0.45) * 0.2 * speed;
+                if n.start + jitter > p.pos {
+                    break;
+                }
+                self.sim_cursor = i + 1;
+                if !l.target[i] || hash(i + 7) < 0.04 {
+                    continue;
+                }
+                press.push(n.pitch);
+            }
+        }
+        for k in press {
+            let b = [0x90, k, 80];
+            l.on_press(&p.song, &self.s.learn, k, p.pos, self.s.playback.speed, now);
+            self.scene.midi(b, now, false, &self.s);
+            self.sim_offs.push((now + 0.25, k));
+            if self.play_live.load(Ordering::Relaxed) {
+                self.audio_tx.midi(b);
+            }
+        }
+        let offs: Vec<u8> = self.sim_offs.iter().filter(|o| o.0 <= now).map(|o| o.1).collect();
+        self.sim_offs.retain(|o| o.0 > now);
+        for k in offs {
+            self.scene.midi([0x80, k, 0], now, false, &self.s);
+            if self.play_live.load(Ordering::Relaxed) {
+                self.audio_tx.midi([0x80, k, 0]);
+            }
+        }
+    }
+
     fn handle_action(&mut self, a: UiAction) {
         match a {
             UiAction::ApplyPreset(i) => self.apply_preset(Some(i)),
@@ -446,6 +522,12 @@ impl App {
             UiAction::StopSong => {
                 self.stop_song_sound();
                 self.player = None;
+                self.learn = None;
+            }
+            UiAction::SetLoop(a, b) => {
+                self.s.learn.loop_a = a;
+                self.s.learn.loop_b = b;
+                self.s.learn.loop_section = b > a;
             }
             UiAction::SeekTo(t) => self.seek_to(t),
             UiAction::ToggleRecord => self.toggle_record(),
@@ -624,9 +706,20 @@ impl App {
         let sampled = Instant::now();
         let now = self.now();
         let mut oldest: Option<Instant> = None;
+        let prev_start = frame_start - Duration::from_secs_f32(dt);
         while let Ok(ev) = self.hub.rx.try_recv() {
             let t = ev.t.saturating_duration_since(self.t0).as_secs_f64();
             self.scene.midi(ev.bytes, t, false, &self.s);
+            if (ev.bytes[0] & 0xF0) == 0x90 && ev.bytes[2] > 0 {
+                if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
+                    if l.active() && p.playing {
+                        // song position at the moment the key went down
+                        let since = ev.t.saturating_duration_since(prev_start).as_secs_f64();
+                        let st = if l.mode == learn::Mode::Wait { p.pos } else { p.pos + since * self.s.playback.speed };
+                        l.on_press(&p.song, &self.s.learn, ev.bytes[1] & 0x7F, st, self.s.playback.speed, t);
+                    }
+                }
+            }
             if let Some(r) = self.recorder.as_mut() {
                 r.push(ev.t, ev.bytes, ev.len);
             }
@@ -649,9 +742,24 @@ impl App {
         let mut due = Vec::new();
         let mut finished = false;
         if let Some(p) = self.player.as_mut() {
-            p.advance(dt as f64 * self.s.playback.speed, &mut due);
+            let mut limit = f64::INFINITY;
+            if let Some(l) = self.learn.as_mut() {
+                l.configure(&p.song, &self.s.learn, p.pos);
+                if l.active() {
+                    limit = l.limit(&p.song, p.pos, now);
+                }
+            }
+            p.advance(dt as f64 * self.s.playback.speed, limit, &mut due);
             finished = p.finished();
+            if let Some(l) = self.learn.as_mut() {
+                l.update(&p.song, &self.s.learn, p.pos, self.s.playback.speed, now);
+            }
         }
+        if self.learn_sim {
+            self.simulate_player(now);
+        }
+        let mute_mine = self.learn.as_ref().filter(|l| l.active() && !self.s.learn.hear_my_part);
+        let due: Vec<[u8; 3]> = due.iter().filter(|e| !mute_mine.is_some_and(|l| l.is_my_note_event(e))).map(|e| e.bytes).collect();
         for b in &due {
             self.scene.midi(*b, now, true, &self.s);
             if self.s.audio.enabled && self.s.audio.play_files {
@@ -665,18 +773,53 @@ impl App {
                 let _ = out.send(&b[..n]);
             }
         }
+        // practice loop: jump back to A at B; speed up a step after a good pass
+        let lc = &self.s.learn;
+        if lc.loop_section && lc.loop_b > lc.loop_a + 0.2 {
+            if let Some(p) = &self.player {
+                if p.playing && p.pos >= lc.loop_b {
+                    let (a, step, target, auto) = (lc.loop_a, lc.auto_speed_step, lc.auto_speed_target, lc.auto_speed);
+                    let mut msg = None;
+                    if let Some(l) = self.learn.as_ref().filter(|l| l.active()) {
+                        let pass = l.pass;
+                        if auto && pass.judged() > 0 && pass.accuracy() >= target && self.s.playback.speed < 1.0 {
+                            self.s.playback.speed = (self.s.playback.speed + step).min(1.0);
+                            msg = Some(format!("{:.0}% on that pass - speed up to {:.0}%", pass.accuracy() * 100.0, self.s.playback.speed * 100.0));
+                        } else if pass.judged() > 0 {
+                            msg = Some(format!("{:.0}% on that pass", pass.accuracy() * 100.0));
+                        }
+                    }
+                    if let Some(m) = msg {
+                        self.flash(m.clone());
+                        if let Some(l) = self.learn.as_mut() {
+                            l.banner = Some((m, now));
+                        }
+                    }
+                    self.seek_to(a - 1.5 * self.s.playback.speed);
+                }
+            }
+        }
         if finished {
+            let learning = self.learn.as_ref().is_some_and(|l| l.active());
             if self.s.playback.loop_playback {
                 self.seek_to(-self.s.playback.lead_in);
+            } else if learning {
+                if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_mut()) {
+                    if !l.results {
+                        l.results = true;
+                        p.playing = false;
+                    }
+                }
             } else {
                 self.player = None;
+                self.learn = None;
             }
         }
 
         // 4. simulate, build, render
         let lay = Layout::new(&self.s, w, h);
         self.scene.update(now, dt, &self.s, &lay);
-        self.scene.build(now, &self.s, &lay, self.player.as_ref(), has_bg, &mut self.list);
+        self.scene.build(now, &self.s, &lay, self.player.as_ref(), self.learn.as_ref().filter(|l| l.active()), has_bg, &mut self.list);
         let gfx = self.gfx.as_mut().unwrap();
         self.list.dt = dt;
         gfx.render(frame, &self.list, &self.s, now as f32, ui_paint);
