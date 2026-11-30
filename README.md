@@ -12,12 +12,14 @@ app (no browser, no game engine), so what you play shows up and sounds right awa
 
 ## Install
 
-1. Download **Keyfall-windows.zip** from the [latest release](https://github.com/sjpagano/keyfall/releases/latest).
-2. Unzip it anywhere you like, for example `Documents\Keyfall`.
-3. Open the folder and double-click **Keyfall.exe**. If Windows SmartScreen says "Windows protected
-   your PC", click **More info**, then **Run anyway** (the app isn't code-signed).
-4. The welcome screen offers to download the piano sound (about 240 MB, once). You can also use any
+1. Download **Keyfall-setup.exe** from the [latest release](https://github.com/sjpagano/keyfall/releases/latest)
+   and run it. It installs just for you (no administrator prompt) and adds Keyfall to the Start menu.
+2. Windows may say "Windows protected your PC", because the app isn't code-signed. Click **More info**,
+   then **Run anyway**.
+3. The welcome screen offers to download the piano sound (about 240 MB, once). You can also use any
    `.sf2` SoundFont you already have.
+
+Prefer no installer? Download **Keyfall-windows.zip** instead, unzip it anywhere and run **Keyfall.exe**.
 
 Keyfall updates itself: when a new version is out, an **Update** button appears in the top-right
 corner. One click downloads it and restarts the app. Your settings, your own looks, recordings and
@@ -25,7 +27,7 @@ clips are kept.
 
 ## Getting started
 
-- **Plug in a MIDI keyboard** (USB) and start playing. It's found automatically, and you can plug it in
+- **Plug in a MIDI keyboard** (USB, or Bluetooth after pairing it in Windows settings) and start playing. It's found automatically, and you can plug it in
   while the app is open. Close other apps that use the keyboard (a DAW, another visualizer) first:
   Windows lets only one app open a MIDI device at a time.
 - **No keyboard?** Your computer keyboard plays notes: the bottom row `Z S X D C V G B...` and the top
@@ -34,7 +36,8 @@ clips are kept.
 - **Open the menu** with **Tab** or the Menu button in the top-right corner.
 - **Pick a look** under Looks. Every part of a look (notes, colors, keyboard, effects, background) can
   be changed, and you can save your own.
-- **Play a song**: drag a `.mid` file onto the window, or use Menu > Songs.
+- **Play a song**: pick one in Menu > Songs (a few free songs are included), or drag a `.mid` file onto
+  the window. Put your own MIDI files in the `songs` folder, or add the folder you keep them in.
 - **Learn a song**: open a MIDI file, then go to Menu > Learn.
 
 ## What it can do

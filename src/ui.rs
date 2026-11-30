@@ -63,6 +63,7 @@ enum Pick {
     Soundfont,
     Midi,
     Image,
+    Folder,
 }
 
 pub enum UiAction {
@@ -96,6 +97,8 @@ pub enum UiAction {
     DownloadSound,
     DismissWelcome,
     OpenUrl(String),
+    /// open a song for learning: loaded and paused, ready to start
+    LearnSong(PathBuf),
 }
 
 /// Update / download state for the menu.
@@ -155,6 +158,9 @@ pub struct UiInfo {
 pub struct SettingsPanel {
     pub open: bool,
     song_bar_hover: bool,
+    library: Option<Vec<crate::library::Entry>>,
+    lib_query: String,
+    bar_seek_drag: Option<f64>,
     clip_drag: Option<f64>,
     tab: Tab,
     midi_inputs: Vec<String>,
@@ -177,6 +183,9 @@ impl SettingsPanel {
         Self {
             open: false,
             song_bar_hover: false,
+            library: None,
+            lib_query: String::new(),
+            bar_seek_drag: None,
             tab: Tab::Presets,
             clip_drag: None,
             midi_inputs: vec![],
@@ -266,8 +275,10 @@ impl SettingsPanel {
                 Pick::Image => d
                     .add_filter("Picture or video", &["png", "jpg", "jpeg", "webp", "bmp", "mp4", "mov", "m4v", "webm", "mkv", "avi", "gif", "wmv"])
                     .set_title("Background picture or video"),
+                Pick::Folder => d.set_title("Add a folder of songs"),
             };
-            let _ = tx.send((what, d.pick_file()));
+            let picked = if matches!(what, Pick::Folder) { d.pick_folder() } else { d.pick_file() };
+            let _ = tx.send((what, picked));
         });
     }
 
@@ -329,6 +340,12 @@ impl SettingsPanel {
                         Pick::Soundfont => set_soundfont(s, &ps),
                         Pick::Midi => acts.push(UiAction::OpenMidi(p)),
                         Pick::Image => s.background.image = ps,
+                        Pick::Folder => {
+                            if !s.library.folders.contains(&ps) {
+                                s.library.folders.push(ps);
+                            }
+                            self.library = None;
+                        }
                     }
                     self.scanned_fonts = false;
                 }
@@ -364,7 +381,7 @@ impl SettingsPanel {
                 }
             });
         });
-        if info.show_welcome {
+        if info.show_welcome && !self.open {
             self.welcome(&ctx, s, info, &mut acts);
         }
         if !self.open {
@@ -384,12 +401,8 @@ impl SettingsPanel {
                                 ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
                                 ui.horizontal(|ui| {
                                     ui.weak(mmss(pos.max(0.0)));
-                                    let mut p = *pos;
                                     ui.spacing_mut().slider_width = 230.0;
-                                    let sl = ui.add(egui::Slider::new(&mut p, 0.0..=dur.max(0.1)).show_value(false));
-                                    if sl.changed() {
-                                        acts.push(UiAction::SeekTo(p));
-                                    }
+                                    seek_bar(ui, *pos, *dur, &mut self.bar_seek_drag, &mut acts);
                                     ui.weak(mmss(*dur));
                                     if ui.small_button("Stop").clicked() {
                                         acts.push(UiAction::StopSong);
@@ -808,6 +821,7 @@ impl SettingsPanel {
             }
         }
         ui.weak("Windows lets only one app use a MIDI device at a time. Close other music apps if it shows (busy).");
+        ui.weak("Bluetooth keyboard? Pair it in Windows Settings > Bluetooth & devices first; it then shows up here by itself.");
 
         section(ui, "Computer keyboard");
         ui.checkbox(&mut s.midi.computer_keyboard, "Play notes with the computer keyboard (F2)");
@@ -1140,15 +1154,98 @@ impl SettingsPanel {
         ui.weak("Tip: turn on note names under Keyboard to see the letters while you learn.");
     }
 
-    fn tab_playback(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
-        section(ui, "MIDI file");
-        ui.horizontal(|ui| {
-            if ui.button("Open MIDI file...").clicked() {
+    fn song_library(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
+        section(ui, "Song library");
+        if self.library.is_none() {
+            self.library = Some(crate::library::scan(&info.base_dir, &s.library.folders));
+        }
+        ui.add(egui::TextEdit::singleline(&mut self.lib_query).hint_text("Search songs").desired_width(ui.available_width() - 10.0));
+        ui.add_space(4.0);
+        let q = self.lib_query.trim().to_lowercase();
+        let mut open: Option<(PathBuf, bool)> = None;
+        if q.is_empty() && !s.library.recent.is_empty() {
+            ui.label(RichText::new("Recent").size(12.5).color(Color32::from_rgb(160, 150, 200)));
+            let mut gone = Vec::new();
+            for r in s.library.recent.iter().take(6) {
+                let p = PathBuf::from(r);
+                if !p.is_file() {
+                    gone.push(r.clone());
+                    continue;
+                }
+                if let Some(learn) = song_row(ui, &crate::library::title(&p), "") {
+                    open = Some((p, learn));
+                }
+            }
+            s.library.recent.retain(|r| !gone.contains(r));
+            ui.add_space(6.0);
+        }
+        let lib = self.library.as_deref().unwrap_or_default();
+        let mut group = "";
+        let mut shown = 0;
+        for e in lib.iter().filter(|e| q.is_empty() || e.matches(&q)) {
+            if shown >= 300 {
+                ui.weak("More songs match; type to narrow the list.");
+                break;
+            }
+            if e.group != group {
+                group = &e.group;
+                ui.label(RichText::new(group).size(12.5).color(Color32::from_rgb(160, 150, 200)));
+            }
+            if let Some(learn) = song_row(ui, &e.title, "") {
+                open = Some((e.path.clone(), learn));
+            }
+            shown += 1;
+        }
+        if shown == 0 && !q.is_empty() {
+            ui.weak("No songs match.");
+        }
+        if lib.iter().all(|e| e.group == crate::library::FREE_FOLDER) && q.is_empty() {
+            ui.weak("Put your own MIDI files in the songs folder, or add a folder you keep them in.");
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Open a file...").clicked() {
                 self.pick(Pick::Midi);
             }
-            ui.weak("or drag one onto the window");
+            if ui.button("Open songs folder").clicked() {
+                acts.push(UiAction::OpenFolder(crate::library::songs_dir(&info.base_dir)));
+            }
+            if ui.button("Add a folder...").clicked() {
+                self.pick(Pick::Folder);
+            }
+            if ui.button("Rescan").clicked() {
+                self.library = None;
+            }
         });
+        if !s.library.folders.is_empty() {
+            let mut remove = None;
+            for (i, f) in s.library.folders.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.weak(f);
+                    if ui.small_button("Remove").clicked() {
+                        remove = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = remove {
+                s.library.folders.remove(i);
+                self.library = None;
+            }
+        }
+        ui.weak("You can also drag a MIDI file onto the window.");
+        if let Some((p, learn)) = open {
+            acts.push(if learn { UiAction::LearnSong(p) } else { UiAction::OpenMidi(p) });
+            if learn {
+                if s.learn.mode == "off" {
+                    s.learn.mode = "play".into();
+                }
+                self.tab = Tab::Learn;
+            }
+        }
+    }
+
+    fn tab_playback(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
         if let Some((name, pos, dur, playing)) = &info.song {
+            section(ui, "Now playing");
             ui.label(RichText::new(name).strong());
             ui.horizontal(|ui| {
                 if ui.button(if *playing { "Pause" } else { "Play" }).clicked() {
@@ -1164,27 +1261,14 @@ impl SettingsPanel {
             // Seek only on a real user action. (The slider must not round or clamp the live position:
             // a rounded value reads as "changed" every frame, which used to seek back to the start
             // and re-strike the first notes about 100 times a second.)
-            let shown = pos.clamp(0.0, dur.max(0.1));
-            let mut p = self.seek_drag.unwrap_or(shown);
-            let r = ui.horizontal(|ui| {
-                let r = ui.add(
-                    egui::Slider::new(&mut p, 0.0..=dur.max(0.1)).show_value(false).clamping(egui::SliderClamping::Never),
-                );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().slider_width = (ui.available_width() - 110.0).max(120.0);
+                let p = seek_bar(ui, *pos, *dur, &mut self.seek_drag, acts);
                 ui.label(format!("{} / {}", mmss(p), mmss(*dur)));
-                r
             });
-            let r = r.inner;
-            if r.dragged() {
-                self.seek_drag = Some(p);
-            }
-            let user = r.drag_stopped() || r.clicked() || (r.changed() && r.has_focus());
-            if user && (p - shown).abs() > 0.05 {
-                acts.push(UiAction::SeekTo(p));
-            }
-            if !r.dragged() {
-                self.seek_drag = None;
-            }
         }
+        self.song_library(ui, s, info, acts);
+        section(ui, "Playback");
         nslider(ui, "Speed", &mut s.playback.speed, 0.1..=3.0);
         nslider(ui, "Lead-in (s)", &mut s.playback.lead_in, 0.0..=10.0);
         ui.checkbox(&mut s.playback.loop_playback, "Loop");
@@ -1896,6 +1980,49 @@ fn file_name(p: &str) -> String {
 fn note_name(n: u8) -> String {
     const N: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
     format!("{}{}", N[(n % 12) as usize], n as i32 / 12 - 1)
+}
+
+/// One song in the library: click to play, or the Learn button. Some(true) = learn it.
+fn song_row(ui: &mut Ui, title: &str, detail: &str) -> Option<bool> {
+    let w = ui.available_width() - 6.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::click());
+    let learn_rect = egui::Rect::from_min_size(egui::pos2(rect.right() - 66.0, rect.top() + 3.0), egui::vec2(60.0, 24.0));
+    let learn = ui.put(learn_rect, egui::Button::new("Learn")).on_hover_text("Open it in the Learn page");
+    let p = ui.painter();
+    if resp.hovered() || learn.hovered() {
+        p.rect_filled(rect, 7.0, Color32::from_rgb(34, 31, 54));
+    }
+    p.text(egui::pos2(rect.left() + 10.0, rect.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(14.5), Color32::from_rgb(230, 228, 242));
+    if !detail.is_empty() {
+        p.text(egui::pos2(learn_rect.left() - 10.0, rect.center().y), egui::Align2::RIGHT_CENTER, detail, egui::FontId::proportional(12.5), Color32::from_rgb(130, 125, 155));
+    }
+    if learn.clicked() {
+        Some(true)
+    } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// A song position slider that seeks only on a real user action. (It must not round or clamp the
+/// live position: a rounded value reads as "changed" every frame, which used to seek back to the
+/// start and re-strike the first notes about 100 times a second.) Returns the position shown.
+fn seek_bar(ui: &mut Ui, pos: f64, dur: f64, drag: &mut Option<f64>, acts: &mut Vec<UiAction>) -> f64 {
+    let shown = pos.clamp(0.0, dur.max(0.1));
+    let mut p = drag.unwrap_or(shown);
+    let r = ui.add(egui::Slider::new(&mut p, 0.0..=dur.max(0.1)).show_value(false).clamping(egui::SliderClamping::Never));
+    if r.dragged() {
+        *drag = Some(p);
+    }
+    let user = r.drag_stopped() || r.clicked() || (r.changed() && r.has_focus());
+    if user && (p - shown).abs() > 0.05 {
+        acts.push(UiAction::SeekTo(p));
+    }
+    if !r.dragged() {
+        *drag = None;
+    }
+    p
 }
 
 fn mmss(t: f64) -> String {

@@ -1,0 +1,136 @@
+//! The song library: a few free songs that come with the app, the songs folder next to it, any
+//! folders you add, and the songs you opened recently.
+
+use std::path::{Path, PathBuf};
+
+/// Public domain melodies in easy two-hand arrangements (made by tools/gen_songs.py).
+pub const FREE_SONGS: &[(&str, &str, &[u8])] = &[
+    ("1-twinkle-twinkle.mid", "Twinkle, Twinkle, Little Star", include_bytes!("../assets/songs/1-twinkle-twinkle.mid")),
+    ("2-ode-to-joy.mid", "Ode to Joy (Beethoven)", include_bytes!("../assets/songs/2-ode-to-joy.mid")),
+    ("3-happy-birthday.mid", "Happy Birthday", include_bytes!("../assets/songs/3-happy-birthday.mid")),
+    ("4-jingle-bells.mid", "Jingle Bells", include_bytes!("../assets/songs/4-jingle-bells.mid")),
+    ("5-fur-elise.mid", "F\u{fc}r Elise, opening (Beethoven)", include_bytes!("../assets/songs/5-fur-elise.mid")),
+];
+
+pub const FREE_FOLDER: &str = "Free songs";
+
+pub fn songs_dir(base: &Path) -> PathBuf {
+    base.join("songs")
+}
+
+/// Put the free songs in songs/Free songs (missing ones only, so your own edits stay).
+pub fn install_free_songs(base: &Path) {
+    let dir = songs_dir(base).join(FREE_FOLDER);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    for (name, _, data) in FREE_SONGS {
+        let p = dir.join(name);
+        if !p.exists() {
+            let _ = std::fs::write(&p, data);
+        }
+    }
+}
+
+pub fn is_song(p: &Path) -> bool {
+    p.extension().is_some_and(|e| {
+        let e = e.to_string_lossy().to_lowercase();
+        matches!(e.as_str(), "mid" | "midi" | "kar")
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub title: String,
+    /// "Free songs", "Your songs" or the added folder's name
+    pub group: String,
+    /// lower-case title + folder, for searching
+    key: String,
+}
+
+impl Entry {
+    pub fn matches(&self, q: &str) -> bool {
+        q.split_whitespace().all(|w| self.key.contains(&w.to_lowercase()))
+    }
+}
+
+/// A readable title from a file name: "05_fur-elise.mid" -> "Fur Elise".
+pub fn title(p: &Path) -> String {
+    if p.parent().and_then(|d| d.file_name()).is_some_and(|d| d == FREE_FOLDER) {
+        if let Some((_, t, _)) = FREE_SONGS.iter().find(|f| p.file_name().is_some_and(|n| n.to_string_lossy() == f.0)) {
+            return t.to_string();
+        }
+    }
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let t = stem.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches(['-', '_', ' ', '.']);
+    let t = if t.trim().is_empty() { stem.as_str() } else { t };
+    let words: Vec<String> = t.split(['-', '_', ' ']).filter(|w| !w.is_empty()).map(String::from).collect();
+    let all_lower = !t.chars().any(|c| c.is_uppercase());
+    words
+        .into_iter()
+        .enumerate()
+        .map(|(i, w)| {
+            const SMALL: &[&str] = &["a", "an", "and", "the", "of", "to", "in", "on", "for", "or", "at", "by"];
+            if all_lower && i > 0 && SMALL.contains(&w.as_str()) {
+                w
+            } else if all_lower {
+                let mut c = w.chars();
+                c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+            } else {
+                w
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn walk(dir: &Path, depth: u32, group: &str, out: &mut Vec<Entry>, skip: Option<&Path>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut items: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    items.sort();
+    for p in items {
+        if Some(p.as_path()) == skip {
+            continue;
+        }
+        if p.is_dir() {
+            if depth > 0 {
+                walk(&p, depth - 1, group, out, skip);
+            }
+        } else if is_song(&p) && out.len() < 5000 {
+            let title = title(&p);
+            let folder = p.parent().and_then(|d| d.file_name()).map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
+            out.push(Entry { key: format!("{} {}", title.to_lowercase(), folder), title, group: group.to_string(), path: p });
+        }
+    }
+}
+
+/// Everything in the library, free songs first.
+pub fn scan(base: &Path, folders: &[String]) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let songs = songs_dir(base);
+    let free = songs.join(FREE_FOLDER);
+    walk(&free, 0, FREE_FOLDER, &mut out, None);
+    walk(&songs, 4, "Your songs", &mut out, Some(&free));
+    for f in folders {
+        let p = PathBuf::from(f);
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| f.clone());
+        walk(&p, 4, &name, &mut out, None);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::title;
+    use std::path::Path;
+    #[test]
+    fn titles() {
+        assert_eq!(title(Path::new("5-fur-elise.mid")), "Fur Elise");
+        assert_eq!(title(Path::new("My Song (live).mid")), "My Song (live)");
+        assert_eq!(title(Path::new("01_moonlight_sonata.midi")), "Moonlight Sonata");
+        assert_eq!(title(Path::new("ode-to-joy.mid")), "Ode to Joy");
+        assert_eq!(title(Path::new("Free songs/5-fur-elise.mid")), "F\u{fc}r Elise, opening (Beethoven)");
+        assert_eq!(title(Path::new("123.mid")), "123");
+    }
+}

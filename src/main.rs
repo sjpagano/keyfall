@@ -19,6 +19,8 @@ mod learn;
 mod export;
 mod bgvideo;
 mod updater;
+mod library;
+mod midi_ble;
 mod clips;
 mod chords;
 mod midi;
@@ -173,6 +175,7 @@ impl App {
     fn new(pending_file: Option<PathBuf>) -> Self {
         let mut mgr = SettingsManager::new();
         let fresh_install = mgr.created_config;
+        library::install_free_songs(&mgr.base_dir);
         log::init(&mgr.base_dir.join("keyfall.log"));
         let s = match mgr.load() {
             Ok(s) => s,
@@ -185,6 +188,10 @@ impl App {
         // normalise the file (adds new options, applies migrations)
         if let Err(e) = mgr.save_config(&s) {
             log!("Could not write config: {e}");
+        }
+        // show the look picked last time as picked (its settings are already in config.toml)
+        if !s.display.look.is_empty() {
+            mgr.active_preset = mgr.preset_files.iter().position(|p| p.file_name().is_some_and(|f| f.to_string_lossy() == s.display.look));
         }
         let mut audio = AudioEngine::new();
         let audio_tx = audio.sender();
@@ -370,11 +377,15 @@ impl App {
 
     /// Reload config.toml (after an outside edit).
     fn reload(&mut self) {
-        match self.mgr.load() {
+        // config.toml already holds the picked look plus your changes, so don't lay the look over it again
+        let keep = self.mgr.active_preset.take();
+        let r = self.mgr.load();
+        self.mgr.active_preset = keep;
+        match r {
             Ok(s) => {
                 self.s = s;
                 self.saved = self.s.clone();
-                self.flash(format!("loaded {}", self.mgr.preset_name()));
+                self.flash("Settings file reloaded".into());
             }
             Err(e) => {
                 log!("{e}");
@@ -398,6 +409,11 @@ impl App {
                 n.audio = self.s.audio.clone();
                 n.midi = self.s.midi.clone();
                 n.display = self.s.display.clone();
+                n.display.look = i
+                    .and_then(|i| self.mgr.preset_files.get(i))
+                    .and_then(|p| p.file_name())
+                    .map(|f| f.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 n.playback = self.s.playback.clone();
                 n.recording = self.s.recording.clone();
                 n.layout = self.s.layout.clone();
@@ -522,7 +538,15 @@ impl App {
 
     fn load_song(&mut self, path: PathBuf) {
         match Song::load(&path) {
-            Ok(song) => self.set_song(song),
+            Ok(mut song) => {
+                song.name = library::title(&path);
+                let p = path.to_string_lossy().into_owned();
+                let r = &mut self.s.library.recent;
+                r.retain(|x| x != &p);
+                r.insert(0, p);
+                r.truncate(10);
+                self.set_song(song)
+            }
             Err(e) => self.flash(format!("can't load {}: {e}", path.display())),
         }
     }
@@ -905,9 +929,17 @@ impl App {
                 d.midi = self.s.midi.clone();
                 self.s = d;
                 self.mgr.active_preset = None;
+                self.s.display.look.clear();
                 self.flash("reset to defaults".into());
             }
             UiAction::OpenMidi(p) => self.open_file(p),
+            UiAction::LearnSong(p) => {
+                self.open_file(p);
+                if let Some(pl) = self.player.as_mut() {
+                    pl.playing = false;
+                    self.flash("Press Space (or Play) when you're ready".into());
+                }
+            }
             UiAction::PlayPause => self.play_pause(),
             UiAction::StopSong => {
                 self.stop_song_sound();

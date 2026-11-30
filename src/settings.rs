@@ -33,6 +33,16 @@ pub struct Settings {
     pub playback: PlaybackCfg,
     pub recording: RecordingCfg,
     pub updates: UpdatesCfg,
+    pub library: LibraryCfg,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct LibraryCfg {
+    /// Songs opened lately, newest first.
+    pub recent: Vec<String>,
+    /// Extra folders to list songs from.
+    pub folders: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -180,6 +190,8 @@ pub struct DisplayCfg {
     pub show_stats_in_title: bool,
     /// The first-run welcome card was dismissed.
     pub welcome_done: bool,
+    /// File name of the built-in or saved look picked last (shown as picked in the menu).
+    pub look: String,
     /// Size of the settings menu.
     pub ui_scale: f32,
 }
@@ -193,6 +205,7 @@ impl Default for DisplayCfg {
             frame_latency: 1,
             show_stats_in_title: false,
             welcome_done: false,
+            look: String::new(),
             ui_scale: 1.0,
         }
     }
@@ -936,7 +949,7 @@ impl Default for UpdatesCfg {
 
 pub const CONFIG_VERSION: u32 = 10;
 /// Sections a preset never touches.
-const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "learn", "export", "clips", "metronome", "playback", "recording", "updates"];
+const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "learn", "export", "clips", "metronome", "playback", "recording", "updates", "library"];
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
 pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("1-violet-embers.toml", include_str!("../presets/1-violet-embers.toml")),
