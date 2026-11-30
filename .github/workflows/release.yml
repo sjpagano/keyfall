@@ -38,7 +38,7 @@ jobs:
         if: steps.ver.outputs.new == 'true'
         run: |
           mkdir -p dist/Keyfall/presets dist/Keyfall/soundfonts
-          cp target/x86_64-pc-windows-gnu/release/Keyfall.exe README.md CREDITS.md LICENSE config.toml dist/Keyfall/
+          cp target/x86_64-pc-windows-gnu/release/Keyfall.exe README.md CREDITS.md LICENSE dist/Keyfall/
           cp presets/*.toml dist/Keyfall/presets/
           cp assets/demo-song.mid dist/Keyfall/
           printf 'The piano sound is saved here when you click "Download piano sound".\r\nYou can also put your own .sf2 SoundFonts here; they show up in Menu > Sound.\r\n' > dist/Keyfall/soundfonts/README.txt

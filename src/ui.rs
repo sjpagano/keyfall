@@ -154,6 +154,7 @@ pub struct UiInfo {
 
 pub struct SettingsPanel {
     pub open: bool,
+    song_bar_hover: bool,
     clip_drag: Option<f64>,
     tab: Tab,
     midi_inputs: Vec<String>,
@@ -175,6 +176,7 @@ impl SettingsPanel {
     pub fn new() -> Self {
         Self {
             open: false,
+            song_bar_hover: false,
             tab: Tab::Presets,
             clip_drag: None,
             midi_inputs: vec![],
@@ -226,6 +228,7 @@ impl SettingsPanel {
         w.inactive.bg_fill = Color32::from_rgb(36, 33, 56);
         w.inactive.weak_bg_fill = Color32::from_rgb(36, 33, 56);
         w.inactive.fg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(220, 218, 235));
+        w.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(70, 64, 104));
         w.hovered.bg_fill = Color32::from_rgb(52, 46, 86);
         w.hovered.weak_bg_fill = Color32::from_rgb(52, 46, 86);
         w.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT);
@@ -334,7 +337,7 @@ impl SettingsPanel {
 
         let ctx = root.ctx().clone();
         // on-screen notes: export progress, update offer, short messages
-        egui::Area::new(egui::Id::unique("top-center")).anchor(egui::Align2::CENTER_TOP, [0.0, 14.0]).interactable(true).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique("top-center")).anchor(egui::Align2::CENTER_TOP, [if self.open { -330.0 } else { 0.0 }, 14.0]).interactable(true).show(&ctx, |ui| {
             ui.vertical_centered(|ui| {
                 if let (Some((p, msg)), false) = (&info.export, self.open) {
                     card_frame().show(ui, |ui| {
@@ -352,7 +355,10 @@ impl SettingsPanel {
                             .corner_radius(egui::CornerRadius::same(18))
                             .inner_margin(egui::Margin::symmetric(16, 7))
                             .show(ui, |ui| {
-                                ui.label(RichText::new(text).color(Color32::from_rgba_unmultiplied(235, 232, 250, (255.0 * a) as u8)));
+                                ui.add(
+                                    egui::Label::new(RichText::new(text).size(15.0).color(Color32::from_rgba_unmultiplied(235, 232, 250, (255.0 * a) as u8)))
+                                        .wrap_mode(egui::TextWrapMode::Extend),
+                                );
                             });
                     }
                 }
@@ -364,6 +370,37 @@ impl SettingsPanel {
         if !self.open {
             let recent = self.last_mouse_move.elapsed().as_secs_f32() < 2.5 || self.started.elapsed().as_secs_f32() < 6.0;
             let update = info.update.available.is_some();
+            // song controls while a MIDI file is loaded
+            if let (Some((name, pos, dur, playing)), true) = (&info.song, recent || self.song_bar_hover) {
+                let r = egui::Area::new(egui::Id::unique("song-bar")).anchor(egui::Align2::LEFT_TOP, [14.0, 14.0]).show(&ctx, |ui| {
+                    card_frame().inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+                        ui.set_width(420.0);
+                        ui.horizontal(|ui| {
+                            let label = if *playing { "Pause" } else { "Play" };
+                            if ui.add(egui::Button::new(label).min_size(egui::vec2(62.0, 26.0))).on_hover_text("Space").clicked() {
+                                acts.push(UiAction::PlayPause);
+                            }
+                            ui.vertical(|ui| {
+                                ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+                                ui.horizontal(|ui| {
+                                    ui.weak(mmss(pos.max(0.0)));
+                                    let mut p = *pos;
+                                    ui.spacing_mut().slider_width = 230.0;
+                                    let sl = ui.add(egui::Slider::new(&mut p, 0.0..=dur.max(0.1)).show_value(false));
+                                    if sl.changed() {
+                                        acts.push(UiAction::SeekTo(p));
+                                    }
+                                    ui.weak(mmss(*dur));
+                                    if ui.small_button("Stop").clicked() {
+                                        acts.push(UiAction::StopSong);
+                                    }
+                                });
+                            });
+                        });
+                    });
+                });
+                self.song_bar_hover = r.response.contains_pointer();
+            }
             if recent || update {
                 egui::Area::new(egui::Id::unique("gear")).anchor(egui::Align2::RIGHT_TOP, [-14.0, 14.0]).show(&ctx, |ui| {
                     ui.horizontal(|ui| {
@@ -385,9 +422,8 @@ impl SettingsPanel {
 
         let frame = egui::Frame::new().fill(PANEL_BG).inner_margin(egui::Margin::same(0));
         egui::Panel::right("settings")
-            .resizable(true)
-            .default_size(620.0)
-            .min_size(480.0)
+            .resizable(false)
+            .exact_size(660.0)
             .frame(frame)
             .show(root, |ui| {
                 let h = ui.available_height();
@@ -601,7 +637,7 @@ impl SettingsPanel {
             slider(ui, "Brightness", &mut b.image_brightness, 0.0..=1.5);
         }
         section(ui, "Starfield");
-        ui.add(egui::Slider::new(&mut b.stars, 0..=2000).text("Stars"));
+        nslider(ui, "Stars", &mut b.stars, 0..=2000);
         slider(ui, "Star brightness", &mut b.star_brightness, 0.0..=3.0);
         slider(ui, "Twinkle speed", &mut b.star_twinkle, 0.0..=5.0);
         section(ui, "Guide lines");
@@ -744,7 +780,7 @@ impl SettingsPanel {
             slider(ui, "Width", &mut r.width, 0.0..=1.0);
         }
         section(ui, "Voices");
-        ui.add(egui::Slider::new(&mut a.max_polyphony, 16..=256).text("Max polyphony"));
+        nslider(ui, "Max polyphony", &mut a.max_polyphony, 16..=256);
         });
     }
 
@@ -758,7 +794,7 @@ impl SettingsPanel {
         }
         section(ui, "MIDI input");
         let sel = if s.midi.input_filter.is_empty() { "All devices".to_string() } else { s.midi.input_filter.clone() };
-        egui::ComboBox::from_id_salt("midi-in").width(260.0).selected_text(sel).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("midi-in").width(ui.available_width() - 10.0).selected_text(sel).show_ui(ui, |ui| {
             ui.selectable_value(&mut s.midi.input_filter, String::new(), "All devices");
             for n in &self.midi_inputs {
                 ui.selectable_value(&mut s.midi.input_filter, n.clone(), n);
@@ -777,16 +813,17 @@ impl SettingsPanel {
         ui.checkbox(&mut s.midi.computer_keyboard, "Play notes with the computer keyboard (F2)");
         if s.midi.computer_keyboard {
             ui.weak("Z S X D C V G B H N J M play one octave, Q 2 W 3 E R 5 T 6 Y 7 U the next.\nHold Shift for the sustain pedal. Page Up / Page Down change the octave.");
-            ui.horizontal(|ui| {
+            let o = s.midi.keyboard_octave;
+            row(ui, "Octave", |ui| {
                 ui.add(egui::DragValue::new(&mut s.midi.keyboard_octave).range(0..=7));
-                ui.label(format!("Octave (Z = C{}, Q = C{})", s.midi.keyboard_octave, s.midi.keyboard_octave + 1));
+                ui.weak(format!("Z key = C{o}"));
             });
-            ui.add(egui::Slider::new(&mut s.midi.keyboard_velocity, 1..=127).text("How hard the keys play"));
+            nslider(ui, "How hard the keys play", &mut s.midi.keyboard_velocity, 1..=127);
         }
 
         section(ui, "MIDI output for file playback");
         let sel = if s.midi.playback_output.is_empty() { "None".to_string() } else { s.midi.playback_output.clone() };
-        egui::ComboBox::from_id_salt("midi-out").width(260.0).selected_text(sel).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("midi-out").width(ui.available_width() - 10.0).selected_text(sel).show_ui(ui, |ui| {
             ui.selectable_value(&mut s.midi.playback_output, String::new(), "None");
             for n in &self.midi_outputs {
                 ui.selectable_value(&mut s.midi.playback_output, n.clone(), n);
@@ -796,7 +833,7 @@ impl SettingsPanel {
 
         section(ui, "Audio output");
         let sel = if s.audio.device.is_empty() { "System default".to_string() } else { s.audio.device.clone() };
-        egui::ComboBox::from_id_salt("audio-out").width(260.0).selected_text(sel).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("audio-out").width(ui.available_width() - 10.0).selected_text(sel).show_ui(ui, |ui| {
             ui.selectable_value(&mut s.audio.device, String::new(), "System default");
             for n in &self.audio_outputs {
                 ui.selectable_value(&mut s.audio.device, n.clone(), n);
@@ -804,10 +841,12 @@ impl SettingsPanel {
         });
         let bf = s.audio.buffer_frames;
         let label = |f: u32| if f == 0 { "Device default".to_string() } else { format!("{f} samples") };
-        egui::ComboBox::from_label("Buffer").selected_text(label(bf)).show_ui(ui, |ui| {
-            for f in [64u32, 128, 256, 512, 1024, 0] {
-                ui.selectable_value(&mut s.audio.buffer_frames, f, label(f));
-            }
+        row(ui, "Buffer", |ui| {
+            egui::ComboBox::from_id_salt("buffer").width(ui.available_width() - 8.0).selected_text(label(bf)).show_ui(ui, |ui| {
+                for f in [64u32, 128, 256, 512, 1024, 0] {
+                    ui.selectable_value(&mut s.audio.buffer_frames, f, label(f));
+                }
+            });
         });
         if s.audio.buffer_frames > 0 && info.sample_rate > 0 {
             ui.weak(format!(
@@ -849,8 +888,8 @@ impl SettingsPanel {
         }
         let res = [(1280, 720, "720p"), (1920, 1080, "1080p"), (2560, 1440, "1440p"), (3840, 2160, "4K"), (1080, 1920, "Vertical 1080x1920 (Shorts)")];
         let cur = res.iter().find(|r| r.0 == e.width && r.1 == e.height).map_or(format!("{}x{}", e.width, e.height), |r| r.2.to_string());
-        ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("exres").width(200.0).selected_text(cur).show_ui(ui, |ui| {
+        row(ui, "Size", |ui| {
+            egui::ComboBox::from_id_salt("exres").width(ui.available_width() - 8.0).selected_text(cur).show_ui(ui, |ui| {
                 for (w, h, n) in res {
                     if ui.selectable_label(e.width == w && e.height == h, n).clicked() {
                         e.width = w;
@@ -858,16 +897,15 @@ impl SettingsPanel {
                     }
                 }
             });
-            ui.label("Size");
         });
-        ui.horizontal(|ui| {
+        row(ui, "Frame rate", |ui| {
             for f in [30, 60] {
                 ui.radio_value(&mut e.fps, f, format!("{f} fps"));
             }
         });
-        ui.add(egui::Slider::new(&mut e.quality, 12..=30).text("Quality (lower = sharper, bigger file)"));
-        ui.add(egui::Slider::new(&mut e.lead_in, 0.0..=8.0).text("Seconds before the first note"));
-        ui.add(egui::Slider::new(&mut e.tail, 0.0..=10.0).text("Seconds after the last note"));
+        nslider(ui, "Quality (lower is sharper)", &mut e.quality, 12..=30);
+        nslider(ui, "Seconds before the first note", &mut e.lead_in, 0.0..=8.0);
+        nslider(ui, "Seconds after the last note", &mut e.tail, 0.0..=10.0);
         ui.weak(format!(
             "Uses the current look, sound and speed ({:.0}%). Your screen keeps working while it renders.",
             s.playback.speed * 100.0
@@ -899,7 +937,7 @@ impl SettingsPanel {
         let c = &mut s.clips;
         ui.checkbox(&mut c.enabled, "Always keep what I play, so I can clip it afterwards");
         if c.enabled {
-            ui.add(egui::Slider::new(&mut c.keep_minutes, 1.0..=30.0).text("Minutes to keep").fixed_decimals(0));
+            row(ui, "Minutes to keep", |ui| ui.add(egui::Slider::new(&mut c.keep_minutes, 1.0..=10.0).fixed_decimals(0)));
         }
         let label = format!("Clip the last {:.0} minutes  (F8)", c.keep_minutes);
         if ui.add_enabled(c.enabled, egui::Button::new(RichText::new(label).strong())).clicked() {
@@ -1063,7 +1101,7 @@ impl SettingsPanel {
                 }
             }
         });
-        ui.add(egui::Slider::new(&mut s.playback.speed, 0.1..=2.0).text("Speed").fixed_decimals(2));
+        nslider(ui, "Speed", &mut s.playback.speed, 0.1..=2.0);
         metronome_section(ui, s);
         let l = &mut s.learn;
         section(ui, "Practice a section");
@@ -1088,13 +1126,13 @@ impl SettingsPanel {
         }
         ui.checkbox(&mut l.auto_speed, "Speed up a step after each good pass (up to 100%)");
         if l.auto_speed {
-            ui.add(egui::Slider::new(&mut l.auto_speed_target, 0.5..=1.0).text("Good pass = accuracy at least").custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
-            ui.add(egui::Slider::new(&mut l.auto_speed_step, 0.01..=0.2).text("Step").custom_formatter(|v, _| format!("+{:.0}%", v * 100.0)));
+            row(ui, "Good pass = accuracy of", |ui| ui.add(egui::Slider::new(&mut l.auto_speed_target, 0.5..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))));
+            row(ui, "Speed step", |ui| ui.add(egui::Slider::new(&mut l.auto_speed_step, 0.01..=0.2).custom_formatter(|v, _| format!("+{:.0}%", v * 100.0))));
         }
         section(ui, "Timing");
-        ui.add(egui::Slider::new(&mut l.perfect_ms, 20.0..=150.0).text("Perfect within (ms)"));
-        ui.add(egui::Slider::new(&mut l.good_ms, 60.0..=400.0).text("Good within (ms)"));
-        ui.add(egui::Slider::new(&mut l.offset_ms, -150.0..=150.0).text("Latency offset (ms)"))
+        nslider(ui, "Perfect within (ms)", &mut l.perfect_ms, 20.0..=150.0);
+        nslider(ui, "Good within (ms)", &mut l.good_ms, 60.0..=400.0);
+        nslider(ui, "Latency offset (ms)", &mut l.offset_ms, -150.0..=150.0)
             .on_hover_text("If you're always graded late even when on time, move this up by about that much.");
         if ui.button("Watch my last take").on_hover_text("Replays what you played over the song, with misses and wrong keys marked (Enter on the results card)").clicked() {
             acts.push(UiAction::ReviewTake);
@@ -1147,8 +1185,8 @@ impl SettingsPanel {
                 self.seek_drag = None;
             }
         }
-        ui.add(egui::Slider::new(&mut s.playback.speed, 0.1..=3.0).text("Speed").fixed_decimals(2));
-        ui.add(egui::Slider::new(&mut s.playback.lead_in, 0.0..=10.0).text("Lead-in (s)"));
+        nslider(ui, "Speed", &mut s.playback.speed, 0.1..=3.0);
+        nslider(ui, "Lead-in (s)", &mut s.playback.lead_in, 0.0..=10.0);
         ui.checkbox(&mut s.playback.loop_playback, "Loop");
         ui.checkbox(&mut s.playback.rising_notes_from_file, "Also show rising notes for file playback");
         metronome_section(ui, s);
@@ -1348,9 +1386,10 @@ fn tab_colors(ui: &mut Ui, s: &mut Settings) {
         _ => {
             color(ui, "Left hand", &mut c.left_hand);
             color(ui, "Right hand", &mut c.right_hand);
-            ui.horizontal(|ui| {
+            let n = note_name(c.split_note);
+            row(ui, "Split point", |ui| {
                 ui.add(egui::DragValue::new(&mut c.split_note).range(0..=127));
-                ui.label(format!("Split point ({})", note_name(c.split_note)));
+                ui.weak(n);
             });
         }
     }
@@ -1562,7 +1601,7 @@ fn particles(ui: &mut Ui, s: &mut Settings) {
             color(ui, "When born", &mut p.start_color);
             color(ui, "When fading out", &mut p.end_color);
         }
-        ui.add(egui::Slider::new(&mut p.burst, 0..=300).text("Burst per note"));
+        nslider(ui, "Burst per note", &mut p.burst, 0..=300);
         slider(ui, "Size", &mut p.size, 0.5..=20.0);
         slider(ui, "Brightness", &mut p.brightness, 0.0..=6.0);
         more(ui, "fx-particles", |ui| particles_more(ui, p));
@@ -1587,7 +1626,7 @@ fn particles_more(ui: &mut Ui, p: &mut crate::settings::ParticlesCfg) {
         slider(ui, "Lifetime (s)", &mut p.lifetime, 0.1..=6.0);
         slider(ui, "Size variation", &mut p.size_jitter, 0.0..=1.0);
         slider(ui, "White-hot core", &mut p.white_core, 0.0..=1.0);
-        ui.add(egui::Slider::new(&mut p.max, 1000..=200000).logarithmic(true).text("Max particles"));
+        row(ui, "Max particles", |ui| ui.add(egui::Slider::new(&mut p.max, 1000..=200000).logarithmic(true)));
     }
 }
 
@@ -1611,7 +1650,7 @@ fn finish_effects(ui: &mut Ui, s: &mut Settings) {
         more(ui, "fx-bloom", |ui| {
             slider(ui, "Threshold", &mut b.threshold, 0.0..=3.0);
             slider(ui, "Softness", &mut b.soft_knee, 0.0..=1.0);
-            ui.add(egui::Slider::new(&mut b.radius, 1..=8).text("Size"));
+            nslider(ui, "Size", &mut b.radius, 1..=8);
             slider(ui, "Wide glow amount", &mut b.scatter, 0.0..=1.0);
         });
     }
@@ -1647,7 +1686,7 @@ fn lens(ui: &mut Ui, pp: &mut crate::settings::PostCfg) {
     section(ui, "Stylize");
     slider(ui, "CRT scanlines", &mut pp.scanlines, 0.0..=1.5);
     slider(ui, "Pixel size", &mut pp.pixelate, 0.0..=16.0).on_hover_text("Chunky retro pixels. 0 = off.");
-    ui.add(egui::Slider::new(&mut pp.posterize, 0..=16).text("Color levels (0 = off)"));
+    nslider(ui, "Color levels (0 = off)", &mut pp.posterize, 0..=16);
     slider(ui, "Glitch on hits", &mut pp.glitch, 0.0..=2.0);
     slider(ui, "Duotone", &mut pp.duotone, 0.0..=1.0);
     if pp.duotone > 0.0 {
@@ -1678,8 +1717,8 @@ fn tab_video(ui: &mut Ui, s: &mut Settings, info: &UiInfo) {
                 ("auto", "Automatic"),
             ],
         );
-        ui.add(egui::Slider::new(&mut d.max_fps, 0..=1000).text("FPS cap (0 = none)"));
-        ui.add(egui::Slider::new(&mut d.frame_latency, 1..=3).text("Frames queued"));
+        nslider(ui, "FPS cap (0 = none)", &mut d.max_fps, 0..=1000);
+        nslider(ui, "Frames queued", &mut d.frame_latency, 1..=3);
         combo_str(
             ui,
             "backend",
@@ -1780,29 +1819,63 @@ fn sound_download(ui: &mut Ui, info: &UiInfo, acts: &mut Vec<UiAction>) {
     }
 }
 
+const LABEL_W: f32 = 190.0;
+
+/// One settings row: the label in a fixed column on the left, the control filling the rest.
+fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        let h = ui.spacing().interact_size.y;
+        ui.allocate_ui_with_layout(egui::vec2(LABEL_W, h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_width(LABEL_W);
+            ui.add(egui::Label::new(RichText::new(label).color(Color32::from_rgb(205, 202, 222))).truncate());
+        });
+        ui.spacing_mut().slider_width = (ui.available_width() - 78.0).max(80.0);
+        add(ui)
+    })
+    .inner
+}
+
+/// Decimals that suit a slider's range, so values read the same everywhere.
+fn decimals(lo: f64, hi: f64) -> usize {
+    let span = (hi - lo).abs();
+    if span >= 40.0 {
+        0
+    } else if span >= 4.0 {
+        1
+    } else {
+        2
+    }
+}
+
 fn slider(ui: &mut Ui, label: &str, v: &mut f32, r: RangeInclusive<f32>) -> egui::Response {
-    ui.add(egui::Slider::new(v, r).text(label))
+    let d = decimals(*r.start() as f64, *r.end() as f64);
+    row(ui, label, |ui| ui.add(egui::Slider::new(v, r).fixed_decimals(d)))
+}
+
+/// A slider for whole numbers or f64 values.
+fn nslider<N: egui::emath::Numeric>(ui: &mut Ui, label: &str, v: &mut N, r: RangeInclusive<N>) -> egui::Response {
+    let d = if N::INTEGRAL { 0 } else { decimals(r.start().to_f64(), r.end().to_f64()) };
+    row(ui, label, |ui| ui.add(egui::Slider::new(v, r).fixed_decimals(d)))
 }
 
 fn color(ui: &mut Ui, label: &str, hex: &mut String) {
-    ui.horizontal(|ui| {
+    row(ui, label, |ui| {
         let mut rgb = parse_hex(hex);
+        ui.spacing_mut().interact_size.x = 56.0;
         if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
             *hex = format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
         }
-        ui.label(label);
     });
 }
 
 fn combo_str(ui: &mut Ui, id: &str, label: &str, v: &mut String, opts: &[(&str, &str)]) {
     let cur = opts.iter().find(|o| o.0 == v.as_str()).map(|o| o.1).unwrap_or(v.as_str()).to_string();
-    ui.horizontal(|ui| {
-        egui::ComboBox::from_id_salt(id).width(200.0).selected_text(cur).show_ui(ui, |ui| {
+    row(ui, label, |ui| {
+        egui::ComboBox::from_id_salt(id).width(ui.available_width() - 8.0).selected_text(cur).show_ui(ui, |ui| {
             for (val, name) in opts {
                 ui.selectable_value(v, val.to_string(), *name);
             }
         });
-        ui.label(label);
     });
 }
 
@@ -1837,15 +1910,15 @@ fn metronome_section(ui: &mut Ui, s: &mut Settings) {
         ui.checkbox(&mut m.enabled, "Click on every beat");
         ui.checkbox(&mut m.count_in, "Count-in bar before the song");
     });
-    ui.add(egui::Slider::new(&mut m.volume, 0.0..=1.0).text("Click volume"));
-    ui.add(egui::Slider::new(&mut m.bpm, 30.0..=240.0).text("Tempo (BPM) without a song").fixed_decimals(0));
-    ui.add(egui::Slider::new(&mut m.beats_per_bar, 1..=12).text("Beats per bar"));
+    nslider(ui, "Click volume", &mut m.volume, 0.0..=1.0);
+    nslider(ui, "Tempo (BPM) without a song", &mut m.bpm, 30.0..=240.0);
+    nslider(ui, "Beats per bar", &mut m.beats_per_bar, 1..=12);
     ui.checkbox(&mut m.visual, "Flash a beat light");
     ui.weak("With a MIDI file, the clicks follow the file's own tempo and time signature (and your speed).");
 }
 
 /// "3-aurora-glass" -> "Aurora Glass"
-fn pretty_preset(name: &str) -> String {
+pub fn pretty_preset(name: &str) -> String {
     let n = name.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches(['-', '_', ' ']);
     let n = if n.is_empty() { name } else { n };
     n.split(['-', '_'])
@@ -1887,34 +1960,40 @@ fn hex32(s: &str) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-/// A clickable card: a little picture of the preset's notes over its background, and its name.
+/// A clickable card: the preset's name on a band of its colors.
 fn preset_card(ui: &mut Ui, w: f32, name: &str, sw: &[Color32], active: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 92.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 54.0), egui::Sense::click());
     let p = ui.painter_at(rect);
-    let bg = sw.first().copied().unwrap_or(Color32::BLACK);
-    let bg = Color32::from_rgb(bg.r().max(8), bg.g().max(8), bg.b().max(12));
-    p.rect_filled(rect, 10.0, bg);
-    let notes = &sw[1.min(sw.len())..];
-    let art = egui::Rect::from_min_max(rect.min + egui::vec2(10.0, 10.0), egui::pos2(rect.max.x - 10.0, rect.max.y - 34.0));
-    // little falling bars in the preset's colors
-    let n = 9;
-    for i in 0..n {
-        let c = if notes.is_empty() { Color32::WHITE } else { notes[(i * notes.len()) / n] };
-        let x = art.left() + art.width() * (i as f32 + 0.25) / n as f32;
-        let bw = art.width() / n as f32 * 0.5;
-        let h = art.height() * (0.35 + 0.6 * (((i * 7 + 3) % 5) as f32 / 4.0));
-        let y = art.bottom() - h - art.height() * 0.15 * ((i * 3 % 4) as f32 / 3.0);
-        let r = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(bw, h * 0.8));
-        p.rect_filled(r.expand(2.5), 4.0, c.gamma_multiply(0.25));
-        p.rect_filled(r, 3.0, c);
+    let notes: Vec<Color32> = if sw.len() > 1 { sw[1..].to_vec() } else { vec![ACCENT] };
+    let dim = if resp.hovered() || active { 0.78 } else { 0.62 };
+    let stops: Vec<Color32> = if notes.len() == 1 { vec![notes[0].gamma_multiply(0.7), notes[0]] } else { notes };
+    let d = |c: Color32| Color32::from_rgb((c.r() as f32 * dim) as u8, (c.g() as f32 * dim) as u8, (c.b() as f32 * dim) as u8);
+    // rounded ends in the first and last color, a gradient through all of them in between
+    let (x0, x1) = (rect.left() + 10.0, rect.right() - 10.0);
+    p.rect_filled(egui::Rect::from_min_max(rect.min, egui::pos2(x0 + 10.0, rect.bottom())), 10.0, d(stops[0]));
+    p.rect_filled(egui::Rect::from_min_max(egui::pos2(x1 - 10.0, rect.top()), rect.max), 10.0, d(stops[stops.len() - 1]));
+    let mut mesh = egui::Mesh::default();
+    for (i, c) in stops.iter().enumerate() {
+        let x = x0 + (x1 - x0) * i as f32 / (stops.len() - 1) as f32;
+        mesh.colored_vertex(egui::pos2(x, rect.top()), d(*c));
+        mesh.colored_vertex(egui::pos2(x, rect.bottom()), d(*c));
+        if i > 0 {
+            let k = (i as u32) * 2;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k, k + 1);
+        }
     }
-    p.line_segment([egui::pos2(art.left(), art.bottom() + 1.0), egui::pos2(art.right(), art.bottom() + 1.0)], egui::Stroke::new(1.5, Color32::from_rgb(210, 208, 222)));
-    p.rect_filled(
-        egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 28.0), rect.max),
-        egui::CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 },
-        Color32::from_rgba_unmultiplied(0, 0, 0, 150),
-    );
-    p.text(egui::pos2(rect.left() + 10.0, rect.bottom() - 14.0), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(13.5), Color32::WHITE);
+    p.add(egui::Shape::mesh(mesh));
+    let font = egui::FontId::proportional(15.5);
+    let pos = egui::pos2(rect.left() + 14.0, rect.center().y);
+    p.text(pos + egui::vec2(0.0, 1.0), egui::Align2::LEFT_CENTER, name, font.clone(), Color32::from_black_alpha(140));
+    p.text(pos, egui::Align2::LEFT_CENTER, name, font, Color32::WHITE);
+    if active {
+        let c = egui::pos2(rect.right() - 18.0, rect.center().y);
+        p.circle_filled(c, 8.0, Color32::WHITE);
+        p.line_segment([c + egui::vec2(-3.5, 0.0), c + egui::vec2(-1.0, 2.8)], egui::Stroke::new(2.0, Color32::from_rgb(60, 40, 140)));
+        p.line_segment([c + egui::vec2(-1.0, 2.8), c + egui::vec2(3.8, -2.8)], egui::Stroke::new(2.0, Color32::from_rgb(60, 40, 140)));
+    }
     let stroke = if active {
         egui::Stroke::new(2.0, ACCENT)
     } else if resp.hovered() {
