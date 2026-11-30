@@ -4,8 +4,8 @@
 **Already have it?** Click the Update button in the top-right corner of the app. Your settings and looks are kept.
 
 ## What's new
-- **Song library** (Menu > Songs): your recent songs, five free songs to start with (Twinkle Twinkle, Ode to Joy, Happy Birthday, Jingle Bells, the opening of Für Elise), everything in the songs folder, and any folder you add. Search by name; Learn opens a song ready to practice.
-- **Bluetooth MIDI keyboards**: pair the keyboard in Windows Bluetooth settings and it connects by itself.
-- **Installer** with a Start-menu shortcut (and an optional desktop one). Installs just for you; no admin needed.
-- The look you picked stays picked after a restart.
-- Fixed: the seek bar in the corner could jump the song to the start during the count-in.
+- **Sheet music page** (Menu > Learn > Sheet music > Printed page, or under Now playing in Songs): the song as printed music on a treble and bass staff, a few lines at a time, with a cursor at the playing position. It turns to the next line as you play. In Learn mode, missed notes turn red and the hand you aren't playing is faded.
+- **MusicXML files** (.musicxml and compressed .mxl, as exported by MuseScore and other notation apps) open like MIDI files and show exactly as written: clefs, key and time signatures, ties, tuplets and fingering.
+- **MIDI files get sheet music too**: Keyfall works out the rhythm, bars, clefs and accidentals from the file's beat grid.
+- **Finger numbers** on the sheet music (and, if you like, on the falling notes: Menu > Keyboard). They come from the file when it has them; otherwise Keyfall works out a comfortable fingering for each hand.
+- The free songs now come as MusicXML with fingering.

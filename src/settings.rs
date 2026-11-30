@@ -350,6 +350,12 @@ pub struct LearnCfg {
     pub sheet_music: bool,
     /// How many seconds ahead the staff shows.
     pub sheet_seconds: f32,
+    /// "page" (printed music, a few lines at a time) or "staff" (one scrolling grand staff).
+    pub sheet_view: String,
+    /// Share of the space above the keys the page takes (0.4 to 1).
+    pub page_height: f32,
+    /// Finger numbers on the sheet music (from the file, otherwise worked out).
+    pub fingers: bool,
 }
 impl Default for LearnCfg {
     fn default() -> Self {
@@ -373,6 +379,9 @@ impl Default for LearnCfg {
             auto_speed_step: 0.05,
             sheet_music: false,
             sheet_seconds: 5.0,
+            sheet_view: "page".into(),
+            page_height: 1.0,
+            fingers: true,
         }
     }
 }
@@ -398,6 +407,8 @@ pub struct LabelsCfg {
     pub chords: bool,
     /// Show when the sustain pedal is down (a lamp at the left, above the keys).
     pub pedal: bool,
+    /// Finger numbers on the falling notes of a song.
+    pub fingers: bool,
 }
 impl Default for LabelsCfg {
     fn default() -> Self {
@@ -410,6 +421,7 @@ impl Default for LabelsCfg {
             size: 1.0,
             chords: false,
             pedal: false,
+            fingers: false,
         }
     }
 }

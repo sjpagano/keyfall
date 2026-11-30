@@ -434,6 +434,16 @@ impl Learn {
     }
 }
 
+/// Which notes the right hand plays, told apart the automatic way (for printed music and fingering).
+pub fn auto_upper(song: &Song) -> impl Fn(&crate::song::SongNote) -> bool {
+    let split = detect_split(song, "auto");
+    move |n| match split {
+        Split::Tracks(r, l) if n.track == r || n.track == l => n.track == r,
+        Split::Channels(r, l) if n.ch == r || n.ch == l => n.ch == r,
+        _ => n.pitch >= 60,
+    }
+}
+
 fn detect_split(song: &Song, how: &str) -> Split {
     let how = how.to_lowercase();
     if how == "pitch" {
@@ -473,10 +483,10 @@ mod tests {
 
     fn song() -> Song {
         // right hand (track 1): C D E, left hand (track 2): a C3 chord under the first note
-        let n = |pitch, track, start: f64| SongNote { pitch, vel: 80, ch: 0, track, start, end: start + 0.4 };
+        let n = |pitch, track, start: f64| SongNote { pitch, vel: 80, ch: 0, track, start, end: start + 0.4, finger: 0 };
         let mut notes = vec![n(60, 1, 1.0), n(62, 1, 1.5), n(64, 1, 2.0), n(48, 2, 1.0), n(52, 2, 1.0)];
         notes.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap());
-        Song { name: "t".into(), events: Vec::new(), notes, duration: 3.0, beats: Vec::new() }
+        Song::from_parts("t".into(), Vec::new(), notes, 3.0, Vec::new())
     }
 
     fn cfg(mode: &str, hands: &str) -> LearnCfg {

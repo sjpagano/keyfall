@@ -9,9 +9,13 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import distance_transform_edt
 
-CHARS = "".join(chr(c) for c in range(33, 127)) + "\u266d\u00b7\u266f\U0001D11E\U0001D122"
-CLEF_FONT = "/usr/share/fonts/truetype/freefont/FreeSerif.ttf"  # GPL with font exception
+# music symbols drawn from FreeSerif: clefs, quarter/eighth/16th rests, black/hollow/whole note heads
 CLEFS = "\U0001D11E\U0001D122"
+SYMBOLS = CLEFS + "\U0001D13D\U0001D13E\U0001D13F\U0001D158\U0001D157\U0001D15D"
+CHARS = "".join(chr(c) for c in range(33, 127)) + "\u266d\u00b7\u266f" + SYMBOLS + "\u266e"
+# accented letters for song titles
+CHARS += "".join(chr(c) for c in range(0xC0, 0x100) if c not in (0xD7, 0xF7))
+CLEF_FONT = "/usr/share/fonts/truetype/freefont/FreeSerif.ttf"  # GPL with font exception
 LETTER_FONT = "/usr/share/fonts/opentype/inter/Inter-SemiBold.otf"
 SIGN_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 HI, CELL, SIZE = 256, 64, 160          # hi-res cell, atlas cell, font px at hi-res
@@ -24,8 +28,8 @@ lf, sf = ImageFont.truetype(LETTER_FONT, SIZE), ImageFont.truetype(SIGN_FONT, in
 table = []
 cf = ImageFont.truetype(CLEF_FONT, 400)
 for i, ch in enumerate(CHARS):
-    f = sf if ch in '\u266d\u266f' else lf
-    if ch in CLEFS:
+    f = sf if ch in '\u266d\u266e\u266f' else lf
+    if ch in SYMBOLS:
         big = Image.new("L", (900, 900), 0)
         ImageDraw.Draw(big).text((250, 600), ch, font=cf, fill=255, anchor="ls")
         big = big.crop(big.getbbox())
@@ -35,7 +39,7 @@ for i, ch in enumerate(CHARS):
         im.paste(big, ((HI - big.width) // 2, (HI - big.height) // 2))
         m = np.asarray(im) > 127
         from scipy.ndimage import binary_dilation
-        m = binary_dilation(m, iterations=3)  # thin hairlines survive the downsampling
+        m = binary_dilation(m, iterations=3 if ch in CLEFS else 1)  # thin hairlines survive the downsampling
         d = distance_transform_edt(~m) - distance_transform_edt(m)
         v = np.clip(0.5 - d / (2 * SPREAD), 0, 1)
         v = v.reshape(CELL, HI // CELL, CELL, HI // CELL).mean(axis=(1, 3))
@@ -68,7 +72,7 @@ with open("src/gfx/glyphs.rs", "w") as o:
     o.write("/// (char, advance in em). The index is the cell.\npub const GLYPHS: &[(char, f32)] = &[\n")
     for ch, adv in table:
         lit = {"'": "'\\''", "\\": "'\\\\'", "\u266d": "'\\u{266d}'", "\u00b7": "'\\u{b7}'", "\u266f": "'\\u{266f}'",
-               "\U0001D11E": "'\\u{1d11e}'", "\U0001D122": "'\\u{1d122}'"}.get(ch, "'" + ch + "'")
+               }.get(ch, "'" + ch + "'" if ord(ch) < 0x2000 else f"'\\u{{{ord(ch):x}}}'")
         o.write(f"    ({lit}, {adv:.4f}),\n")
     o.write("];\n")
 Image.fromarray(atlas).save("/tmp/glyphs.png")

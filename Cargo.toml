@@ -1,6 +1,6 @@
 [package]
 name = "keyfall"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 description = "Low-latency piano MIDI visualizer with a built-in grand piano"
 license = "MIT"
@@ -26,6 +26,8 @@ egui-wgpu = "0.37"
 egui-winit = "0.37"
 rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
+roxmltree = "0.20"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 # Bluetooth MIDI keyboards are only reachable through the WinRT MIDI API

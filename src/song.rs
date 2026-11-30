@@ -2,6 +2,7 @@
 
 use midly::{live::LiveEvent, Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
 pub struct SongEvent {
@@ -19,6 +20,8 @@ pub struct SongNote {
     pub track: u8,
     pub start: f64,
     pub end: f64,
+    /// Finger number (1 thumb .. 5 little finger), 0 when unknown.
+    pub finger: u8,
 }
 
 #[derive(Clone)]
@@ -30,10 +33,17 @@ pub struct Song {
     /// Beat times from the file's tempo map and time signature: (seconds, is the first beat
     /// of a bar). Empty when the file has no musical timing (e.g. a clip of live playing).
     pub beats: Vec<(f64, bool)>,
+    /// Printed music for the sheet-music page (None when the file has no musical timing).
+    pub score: Option<Arc<crate::score::Score>>,
+    /// The finger numbers came with the file (otherwise they were worked out).
+    pub file_fingers: bool,
 }
 
 impl Song {
     pub fn load(path: &Path) -> Result<Song, String> {
+        if crate::musicxml::is_musicxml(path) {
+            return crate::musicxml::load(path);
+        }
         let data = std::fs::read(path).map_err(|e| e.to_string())?;
         let smf = Smf::parse(&data).map_err(|e| e.to_string())?;
         // Merge all tracks into (tick, order, kind) and walk them with a shared tempo map.
@@ -56,6 +66,7 @@ impl Song {
         // tempo map (tick, seconds at that tick, seconds per tick) and time signatures (tick, num, den)
         let mut tempo: Vec<(u64, f64, f64)> = vec![(0, 0.0, sec_per_tick)];
         let mut sigs: Vec<(u64, u32, u32)> = vec![(0, 4, 4)];
+        let mut keys: Vec<(u64, i8)> = Vec::new();
         for (tick, _, kind, track) in all {
             t += (tick - last_tick) as f64 * sec_per_tick;
             last_tick = tick;
@@ -69,6 +80,10 @@ impl Song {
                 TrackEventKind::Meta(MetaMessage::TimeSignature(num, den_pow, _, _)) if num > 0 => {
                     sigs.retain(|x| x.0 != tick);
                     sigs.push((tick, num as u32, 1u32 << den_pow.min(5)));
+                }
+                TrackEventKind::Meta(MetaMessage::KeySignature(sf, _minor)) => {
+                    keys.retain(|x| x.0 != tick);
+                    keys.push((tick, sf));
                 }
                 TrackEventKind::Midi { channel, message } => {
                     let mut buf = Vec::with_capacity(3);
@@ -87,6 +102,14 @@ impl Song {
         let mut song = Song::from_events(name, events, t);
         if let Some(ppq) = metrical_ppq {
             song.beats = beat_grid(ppq as u64, &tempo, &sigs, last_tick);
+            // printed music and fingering, worked out from the beat grid
+            let clock = crate::score::Clock::from_map(tempo.iter().map(|&(tk, s, spt)| (tk as f64 / ppq, s, spt * ppq)).collect());
+            let sigs_q: Vec<(f64, u32, u32)> = sigs.iter().map(|&(tk, n, d)| (tk as f64 / ppq, n, d)).collect();
+            let keys_q: Vec<(f64, i8)> = keys.iter().map(|&(tk, k)| (tk as f64 / ppq, k)).collect();
+            let upper = crate::learn::auto_upper(&song);
+            let title = crate::library::title(path);
+            song.score = crate::score::from_midi(&title, &song.notes, &clock, &sigs_q, &keys_q, &upper).map(Arc::new);
+            crate::fingering::auto(&mut song.notes, &upper);
         }
         Ok(song)
     }
@@ -106,7 +129,7 @@ impl Song {
                 0x80 | 0x90 => {
                     if !open[idx].is_empty() {
                         let (s, v, track) = open[idx].remove(0);
-                        notes.push(SongNote { pitch: d1, vel: v, ch, track, start: s, end: e.t.max(s + 0.02) });
+                        notes.push(SongNote { pitch: d1, vel: v, ch, track, start: s, end: e.t.max(s + 0.02), finger: 0 });
                     }
                 }
                 _ => {}
@@ -114,11 +137,15 @@ impl Song {
         }
         for (idx, o) in open.iter().enumerate() {
             for &(s, v, track) in o {
-                notes.push(SongNote { pitch: (idx % 128) as u8, vel: v, ch: (idx / 128) as u8, track, start: s, end: t.max(s + 0.1) });
+                notes.push(SongNote { pitch: (idx % 128) as u8, vel: v, ch: (idx / 128) as u8, track, start: s, end: t.max(s + 0.1), finger: 0 });
             }
         }
         notes.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap());
-        Song { name, events, notes, duration: t, beats: Vec::new() }
+        Song::from_parts(name, events, notes, t, Vec::new())
+    }
+
+    pub fn from_parts(name: String, events: Vec<SongEvent>, notes: Vec<SongNote>, duration: f64, beats: Vec<(f64, bool)>) -> Song {
+        Song { name, events, notes, duration, beats, score: None, file_fingers: false }
     }
 }
 

@@ -27,6 +27,10 @@ mod midi;
 mod scene;
 mod settings;
 mod song;
+mod score;
+mod musicxml;
+mod fingering;
+mod page;
 mod ui;
 
 use std::path::{Path, PathBuf};
@@ -539,7 +543,10 @@ impl App {
     fn load_song(&mut self, path: PathBuf) {
         match Song::load(&path) {
             Ok(mut song) => {
-                song.name = library::title(&path);
+                // a MusicXML file names its own piece
+                if !musicxml::is_musicxml(&path) || song.name.is_empty() || library::free_title(&path).is_some() {
+                    song.name = library::title(&path);
+                }
                 let p = path.to_string_lossy().into_owned();
                 let r = &mut self.s.library.recent;
                 r.retain(|x| x != &p);

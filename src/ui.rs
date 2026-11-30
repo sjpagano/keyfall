@@ -271,7 +271,7 @@ impl SettingsPanel {
             let d = rfd::FileDialog::new();
             let d = match what {
                 Pick::Soundfont => d.add_filter("SoundFont", &["sf2"]).set_title("Choose a SoundFont"),
-                Pick::Midi => d.add_filter("MIDI file", &["mid", "midi"]).set_title("Open a MIDI file"),
+                Pick::Midi => d.add_filter("Song (MIDI or MusicXML)", &["mid", "midi", "kar", "musicxml", "mxl", "xml"]).set_title("Open a song"),
                 Pick::Image => d
                     .add_filter("Picture or video", &["png", "jpg", "jpeg", "webp", "bmp", "mp4", "mov", "m4v", "webm", "mkv", "avi", "gif", "wmv"])
                     .set_title("Background picture or video"),
@@ -1077,11 +1077,7 @@ impl SettingsPanel {
         ui.radio_value(&mut l.mode, "play".to_string(), "Play along: notes keep falling, every note is scored on timing");
         ui.radio_value(&mut l.mode, "wait".to_string(), "Wait for me: the song stops until you press the right keys");
         section(ui, "Sheet music");
-        ui.checkbox(&mut l.sheet_music, "Scrolling grand staff at the top")
-            .on_hover_text("The song's notes on a treble and bass staff, sliding toward a playhead. Right hand on top.");
-        if l.sheet_music {
-            slider(ui, "Seconds shown ahead", &mut l.sheet_seconds, 1.0..=15.0);
-        }
+        sheet_music_rows(ui, l);
         section(ui, "Your part");
         ui.horizontal(|ui| {
             ui.radio_value(&mut l.hands, "both".to_string(), "Both hands");
@@ -1200,7 +1196,7 @@ impl SettingsPanel {
             ui.weak("No songs match.");
         }
         if lib.iter().all(|e| e.group == crate::library::FREE_FOLDER) && q.is_empty() {
-            ui.weak("Put your own MIDI files in the songs folder, or add a folder you keep them in.");
+            ui.weak("Put your own MIDI or MusicXML files in the songs folder, or add a folder you keep them in.");
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button("Open a file...").clicked() {
@@ -1231,7 +1227,7 @@ impl SettingsPanel {
                 self.library = None;
             }
         }
-        ui.weak("You can also drag a MIDI file onto the window.");
+        ui.weak("You can also drag a MIDI or MusicXML file onto the window.");
         if let Some((p, learn)) = open {
             acts.push(if learn { UiAction::LearnSong(p) } else { UiAction::OpenMidi(p) });
             if learn {
@@ -1266,6 +1262,9 @@ impl SettingsPanel {
                 let p = seek_bar(ui, *pos, *dur, &mut self.seek_drag, acts);
                 ui.label(format!("{} / {}", mmss(p), mmss(*dur)));
             });
+            ui.add_space(4.0);
+            ui.label(RichText::new("Sheet music").strong());
+            sheet_music_rows(ui, &mut s.learn);
         }
         self.song_library(ui, s, info, acts);
         section(ui, "Playback");
@@ -1483,10 +1482,47 @@ fn tab_colors(ui: &mut Ui, s: &mut Settings) {
     });
 }
 
+/// Sheet music: off, the printed page or the scrolling staff, with its options.
+fn sheet_music_rows(ui: &mut Ui, l: &mut crate::settings::LearnCfg) {
+    let mut view = if !l.sheet_music { "off".to_string() } else if l.sheet_view == "staff" { "staff".into() } else { "page".into() };
+    combo_str(
+        ui,
+        "sheetview",
+        "Show",
+        &mut view,
+        &[("off", "Off"), ("page", "Printed page"), ("staff", "Scrolling staff")],
+    );
+    l.sheet_music = view != "off";
+    if l.sheet_music {
+        l.sheet_view = view.clone();
+    }
+    match view.as_str() {
+        "page" => {
+            ui.weak("The song as printed music, a few lines at a time, with a cursor where it's playing.");
+            let mut pct = (l.page_height * 100.0).round();
+            row(ui, "Page height", |ui| {
+                if ui.add(egui::Slider::new(&mut pct, 30.0..=100.0).suffix("%").fixed_decimals(0)).changed() {
+                    l.page_height = pct / 100.0;
+                }
+            });
+        }
+        "staff" => {
+            ui.weak("The notes on a treble and bass staff, sliding toward a playhead.");
+            slider(ui, "Seconds shown ahead", &mut l.sheet_seconds, 1.0..=15.0);
+        }
+        _ => {}
+    }
+    if l.sheet_music {
+        ui.checkbox(&mut l.fingers, "Finger numbers (1 is the thumb)")
+            .on_hover_text("From the file when it has them; otherwise Keyfall works out a comfortable fingering.");
+    }
+}
+
 fn tab_keyboard(ui: &mut Ui, s: &mut Settings) {
     section(ui, "Note names (for learning)");
     let lb = &mut s.labels;
     ui.checkbox(&mut lb.on_notes, "On the falling notes");
+    ui.checkbox(&mut lb.fingers, "Finger numbers on a song's falling notes (1 is the thumb)");
     combo_str(
         ui,
         "lbkeys",
