@@ -25,6 +25,7 @@ splits repeated notes of the same key, even when the key never goes dark between
     video2midi.bat "https://youtu.be/..." --start 0:15 --end 3:40   only read part of the video
     video2midi.bat song.mp4 --lowest-key C2       if the notes come out an octave off, name the leftmost key
     video2midi.bat song.mp4 --sensitivity 1.5     notes missed? raise it. Extra notes? lower it (0.7)
+    video2midi.bat song.mp4 --mode notes        read only the falling notes (or --mode keys: only the lit keys)
     video2midi.bat song.mp4 --one-track           don't split the hands
     video2midi.bat song.mp4 --keep-start          keep the video's timing (default: first note at 0.5 s)
     video2midi.bat song.mp4 --debug               also save _keys.png showing where each key is read
@@ -32,7 +33,9 @@ splits repeated notes of the same key, even when the key never goes dark between
 ## Limits
 - The whole keyboard should be visible and not move. Full 88-key keyboards are named automatically.
   For smaller keyboards it guesses the octave from the middle, so check it and use `--lowest-key` if needed.
-- The keys have to light up when played (nearly every tutorial does this).
+- It needs either keys that light up or falling notes that land on the keyboard top (it picks per video).
+  Videos with the pianist's real hands over the keys work, but expect some missed or extra notes.
+- Hands are split by note colour. When both hands use the same colours you get one track.
 - Volume (velocity) isn't in the video, so every note gets the same velocity.
 - Timing is to the nearest video frame (1/30 s for most YouTube videos). It's not snapped to a beat grid.
 - Cuts to a different camera, or a pianist's hands covering the keys, can drop or add a few notes.
