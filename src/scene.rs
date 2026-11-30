@@ -40,7 +40,7 @@ fn hsv(h: f32, s: f32, v: f32) -> [f32; 3] {
     [srgb(r), srgb(g), srgb(b)]
 }
 
-fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+pub(crate) fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
 
@@ -640,8 +640,9 @@ impl Scene {
         }
 
         // notes (and where their name labels go, drawn later on top of the bloom)
-        let mut note_labels: Vec<(u8, f32, f32, [f32; 3], f32)> = Vec::new();
-        let want_labels = s.labels.on_notes;
+        // (pitch, near end, far end, color, alpha, finger)
+        let mut note_labels: Vec<(u8, f32, f32, [f32; 3], f32, u8)> = Vec::new();
+        let want_labels = s.labels.on_notes || s.labels.fingers;
         if s.notes.enabled {
             let n = &s.notes;
             let speed = n.speed.max(1.0);
@@ -691,7 +692,7 @@ impl Scene {
                     let sounding = if playing { 1.0 } else { 0.0 };
                     self.push_note(out, s, lay, sn.pitch, d0, d1, col, k, 1.0, 1.0, [anchor, seed, sounding]);
                     if want_labels {
-                        note_labels.push((sn.pitch, d0, d1, scale3(col, k), 1.0));
+                        note_labels.push((sn.pitch, d0, d1, scale3(col, k), 1.0, sn.finger));
                     }
                 }
             }
@@ -714,7 +715,7 @@ impl Scene {
                 let sounding = if sp.end.is_none() { 1.0 } else { 0.0 };
                 self.push_note(out, s, lay, sp.pitch, d0, d1c, col, n.emissive * flash, a_near, a_far, [anchor, seed, sounding]);
                 if want_labels {
-                    note_labels.push((sp.pitch, d0, d1c, scale3(col, n.emissive), a_near.min(a_far.max(0.3))));
+                    note_labels.push((sp.pitch, d0, d1c, scale3(col, n.emissive), a_near.min(a_far.max(0.3)), 0));
                 }
             }
         }
@@ -914,21 +915,42 @@ impl Scene {
             out.begin_overlay(Blend::Alpha);
             let ww = lay.w / 52.0;
             let gap = s.notes.gap.max(0.0);
-            for &(p, d0, d1, col, a) in &note_labels {
+            for &(p, d0, d1, col, a, finger) in &note_labels {
                 let bw = (lay.key_w[p as usize] - 2.0 * gap).max(1.0);
-                let name = note_name(p, &s.labels);
+                let finger = if s.labels.fingers { finger } else { 0 };
+                let name = if s.labels.on_notes { note_name(p, &s.labels) } else { String::new() };
+                if name.is_empty() && finger == 0 {
+                    continue;
+                }
                 let mut size = (bw * 0.62).min(ww * 0.52) * s.labels.size.clamp(0.3, 3.0);
                 let tw = text_width(&name, size);
                 if tw > bw * 0.92 {
                     size *= bw * 0.92 / tw;
                 }
-                if size < 6.0 || d1 - d0 < size * 1.5 {
+                let lines = (!name.is_empty()) as usize + (finger > 0) as usize;
+                if size < 6.0 || d1 - d0 < size * (0.5 + lines as f32) {
                     continue;
                 }
-                let y = lay.edge + lay.away() * (d0 + size * 0.95);
+                let mut y = lay.edge + lay.away() * (d0 + size * 0.95);
                 // white letters with a soft dark halo read on every note color, even under bloom
                 let _ = col;
-                push_text(out, &name, lay.center(p), y, size, [1.4, 1.4, 1.4], a, 0.55);
+                if !name.is_empty() {
+                    push_text(out, &name, lay.center(p), y, size, [1.4, 1.4, 1.4], a, 0.55);
+                    y += lay.away() * size * 1.15;
+                }
+                if finger > 0 {
+                    // the finger number in a dark circle, so it isn't mistaken for a note name
+                    let fs = size.max(9.0) * 1.05;
+                    let r = (fs * 0.62).min(bw * 0.5);
+                    out.push(Quad {
+                        rect: [lay.center(p) - r, y - r, r * 2.0, r * 2.0],
+                        color: [0.02, 0.02, 0.03, 0.55 * a],
+                        params: [r, 0.0, K_RECT, 0.0],
+                        extra: [1.0, 1.0, 0.0, 0.0],
+                        ..Default::default()
+                    });
+                    push_text(out, &finger.to_string(), lay.center(p), y, fs, [1.4, 1.4, 1.4], a, 0.3);
+                }
             }
         }
 
@@ -1250,7 +1272,10 @@ impl Scene {
                 let k = (1.0 - age / 0.3).powi(2) * if down { 1.4 } else { 0.8 };
                 let c = if down { [1.0, 0.75, 0.35] } else { [0.5, 0.75, 1.0] };
                 let r = 16.0 * u;
-                let top = if lay.bottom { sheet_height(s, lay, player) } else { lay.kb_h };
+                let sh = sheet_height(s, lay, player);
+                // over the page when it fills the note area
+                let sh = if sh > lay.area - 80.0 * u { 0.0 } else { sh };
+                let top = if lay.bottom { sh } else { lay.kb_h };
                 out.push(Quad {
                     rect: [28.0 * u - r, top + 28.0 * u - r, r * 2.0, r * 2.0],
                     color: [c[0] * k, c[1] * k, c[2] * k, 1.0],
@@ -1286,8 +1311,15 @@ impl Scene {
             push_text(out, "Ped", x + w * 0.5, y + h * 0.5, 14.0 * u, tc, 0.95, 0.0);
         }
         if let Some(pl) = player {
-            if sheet_height(s, lay, player) > 0.0 {
-                draw_sheet(s, lay, pl, learn, out);
+            let h = sheet_height(s, lay, player);
+            if h > 0.0 {
+                match pl.song.score.as_deref().filter(|_| page_view(s, pl)) {
+                    Some(sc) => {
+                        let top = if lay.bottom { 0.0 } else { lay.h - h };
+                        crate::page::draw(s, lay, pl, sc, learn, top, top + h, out);
+                    }
+                    None => draw_sheet(s, lay, pl, learn, out),
+                }
             }
         }
         if let (Some(l), Some(pl)) = (learn, player) {
@@ -1321,11 +1353,30 @@ impl Scene {
         let pct = |v: f32| format!("{:.0}%", (v * 100.0).clamp(0.0, 100.0));
         let speed = s.playback.speed;
         let wait = l.mode == crate::learn::Mode::Wait;
-        let top = if lay.bottom { 0.0 } else { lay.kb_h } + sheet_height(s, lay, Some(pl)) * if lay.bottom { 1.0 } else { 0.0 };
+        let sheet = sheet_height(s, lay, Some(pl));
+        // the printed page can fill the note area: then the score sits on the page, on a dark card
+        let on_page = lay.area - sheet < 200.0 * u;
+        let (top, room) = if on_page {
+            (if lay.bottom { 0.0 } else { lay.h - sheet }, sheet)
+        } else {
+            (if lay.bottom { sheet } else { lay.kb_h }, lay.area - sheet)
+        };
         if s.learn.show_score && !l.results {
             // top-right corner, small and quiet
             let x = lay.w - 150.0 * u;
             let mut y = top + 74.0 * u;
+            if on_page {
+                let lines = 3.0 + l.review as u8 as f32 + (wait && l.waiting) as u8 as f32;
+                let h = 62.0 * u + (lines - 2.0) * 22.0 * u;
+                y = top + 34.0 * u;
+                out.push(Quad {
+                    rect: [x - 110.0 * u, y - 26.0 * u, 220.0 * u, h],
+                    color: [0.02, 0.022, 0.035, 0.86],
+                    params: [12.0 * u, 0.0, K_RECT, 0.0],
+                    extra: [1.0, 1.0, 0.0, 0.0],
+                    ..Default::default()
+                });
+            }
             let white = [1.15, 1.15, 1.2];
             let dim = [0.7, 0.72, 0.78];
             push_text(out, &pct(t.accuracy()), x, y, 30.0 * u, white, 0.95, 0.5);
@@ -1352,13 +1403,24 @@ impl Scene {
             let age = (now - t0) as f32;
             if age < 2.5 && !l.results {
                 let a = (1.0 - ((age - 2.0) / 0.5).max(0.0)).min(age * 6.0).clamp(0.0, 1.0);
-                push_text(out, msg, lay.w * 0.5, top + lay.area * 0.3, 22.0 * u, [1.2, 1.2, 1.25], a, 0.6);
+                let y = top + room * 0.3;
+                if on_page {
+                    let w = text_width(msg, 22.0 * u) + 40.0 * u;
+                    out.push(Quad {
+                        rect: [lay.w * 0.5 - w * 0.5, y - 22.0 * u, w, 44.0 * u],
+                        color: [0.02, 0.022, 0.035, 0.86 * a],
+                        params: [12.0 * u, 0.0, K_RECT, 0.0],
+                        extra: [1.0, 1.0, 0.0, 0.0],
+                        ..Default::default()
+                    });
+                }
+                push_text(out, msg, lay.w * 0.5, y, 22.0 * u, [1.2, 1.2, 1.25], a, 0.6);
             }
         }
         if l.results {
             // end of song: a quiet card in the middle of the note area
             let cx = lay.w * 0.5;
-            let cy = top + lay.area * 0.45;
+            let cy = top + room * 0.45;
             let (cw, ch) = (420.0 * u, 250.0 * u);
             out.push(Quad {
                 rect: [cx - cw * 0.5, cy - ch * 0.5, cw, ch],
@@ -1546,10 +1608,16 @@ pub fn note_name(p: u8, l: &crate::settings::LabelsCfg) -> String {
 
 /// Height of the sheet-music strip (0 when off or no song is loaded).
 pub fn sheet_height(s: &Settings, lay: &Layout, player: Option<&Player>) -> f32 {
-    if !s.learn.sheet_music || player.is_none() {
-        return 0.0;
+    let Some(pl) = player.filter(|_| s.learn.sheet_music) else { return 0.0 };
+    if page_view(s, pl) {
+        return (lay.area * s.learn.page_height.clamp(0.3, 1.0)).round();
     }
     sheet_space(lay) * 18.5
+}
+
+/// The printed page (rather than the scrolling staff), when the song has printed music.
+fn page_view(s: &Settings, pl: &Player) -> bool {
+    s.learn.sheet_view != "staff" && pl.song.score.as_ref().is_some_and(|sc| !sc.measures.is_empty())
 }
 
 /// Distance between two staff lines.
@@ -1684,11 +1752,20 @@ fn draw_sheet(s: &Settings, lay: &Layout, pl: &Player, learn: Option<&Learn>, ou
             let g = if acc > 0 { "\u{266f}" } else { "\u{266d}" };
             push_text(out, g, x - sp * 1.35, y - sp * 0.25, sp * 1.9, lerp3(head, [1.0; 3], 0.2), ha, 0.0);
         }
+        if s.learn.fingers && n.finger > 0 {
+            let fy = if right { y - sp * 1.3 } else { y.max(staff_bottom) + sp * 1.2 };
+            push_text(out, &n.finger.to_string(), x, fy, sp * 1.3, [0.62, 0.76, 1.0], ha, 0.0);
+        }
     }
 }
 
 /// A clef from the glyph atlas, `height` px tall, centered on (cx, cy).
 fn push_clef(out: &mut DrawList, ch: char, cx: f32, cy: f32, height: f32, col: [f32; 3]) {
+    push_sym(out, ch, cx, cy, height, col, 0.95);
+}
+
+/// A music symbol from the glyph atlas (clef, rest, note head), `height` px tall, centered on (cx, cy).
+pub(crate) fn push_sym(out: &mut DrawList, ch: char, cx: f32, cy: f32, height: f32, col: [f32; 3], alpha: f32) {
     use crate::gfx::glyphs::{ATLAS_H, ATLAS_W, CELL, COLS, SPREAD_EM, CELL_EM};
     let Some((i, frac)) = glyph(ch) else { return };
     let cell = height / frac.max(0.05);
@@ -1698,24 +1775,24 @@ fn push_clef(out: &mut DrawList, ch: char, cx: f32, cy: f32, height: f32, col: [
     let aa = 0.32 / (SPREAD_EM * cell / CELL_EM).max(0.5);
     out.push(Quad {
         rect: [cx - cell * 0.5, cy - cell * 0.5, cell, cell],
-        color: [col[0], col[1], col[2], 0.95],
+        color: [col[0], col[1], col[2], alpha],
         params: [aa, 0.0, K_GLYPH, 0.0],
         extra: [col_i * cu, row_i * cv, cu, cv],
         ..Default::default()
     });
 }
 
-fn glyph(ch: char) -> Option<(usize, f32)> {
+pub(crate) fn glyph(ch: char) -> Option<(usize, f32)> {
     crate::gfx::glyphs::GLYPHS.iter().position(|g| g.0 == ch).map(|i| (i, crate::gfx::glyphs::GLYPHS[i].1))
 }
 
 /// Width in px of a label at this font size.
-fn text_width(text: &str, size: f32) -> f32 {
+pub(crate) fn text_width(text: &str, size: f32) -> f32 {
     text.chars().map(|c| glyph(c).map_or(0.3, |g| g.1)).sum::<f32>() * size
 }
 
 /// Draw a label centered on (cx, cy). size = font size in px; halo darkens behind the letters.
-fn push_text(out: &mut DrawList, text: &str, cx: f32, cy: f32, size: f32, col: [f32; 3], alpha: f32, halo: f32) {
+pub(crate) fn push_text(out: &mut DrawList, text: &str, cx: f32, cy: f32, size: f32, col: [f32; 3], alpha: f32, halo: f32) {
     use crate::gfx::glyphs::{ATLAS_H, ATLAS_W, CELL, CELL_EM, COLS, ORIGIN_EM, SPREAD_EM};
     let mut pen = cx - text_width(text, size) * 0.5;
     let base = cy + size * 0.36; // cap height is about 0.72 em

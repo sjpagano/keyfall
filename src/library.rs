@@ -3,13 +3,14 @@
 
 use std::path::{Path, PathBuf};
 
-/// Public domain melodies in easy two-hand arrangements (made by tools/gen_songs.py).
+/// Public domain melodies in easy two-hand arrangements, as MusicXML with fingering (made by
+/// tools/gen_songs.py).
 pub const FREE_SONGS: &[(&str, &str, &[u8])] = &[
-    ("1-twinkle-twinkle.mid", "Twinkle, Twinkle, Little Star", include_bytes!("../assets/songs/1-twinkle-twinkle.mid")),
-    ("2-ode-to-joy.mid", "Ode to Joy (Beethoven)", include_bytes!("../assets/songs/2-ode-to-joy.mid")),
-    ("3-happy-birthday.mid", "Happy Birthday", include_bytes!("../assets/songs/3-happy-birthday.mid")),
-    ("4-jingle-bells.mid", "Jingle Bells", include_bytes!("../assets/songs/4-jingle-bells.mid")),
-    ("5-fur-elise.mid", "F\u{fc}r Elise, opening (Beethoven)", include_bytes!("../assets/songs/5-fur-elise.mid")),
+    ("1-twinkle-twinkle.musicxml", "Twinkle, Twinkle, Little Star", include_bytes!("../assets/songs/1-twinkle-twinkle.musicxml")),
+    ("2-ode-to-joy.musicxml", "Ode to Joy (Beethoven)", include_bytes!("../assets/songs/2-ode-to-joy.musicxml")),
+    ("3-happy-birthday.musicxml", "Happy Birthday", include_bytes!("../assets/songs/3-happy-birthday.musicxml")),
+    ("4-jingle-bells.musicxml", "Jingle Bells", include_bytes!("../assets/songs/4-jingle-bells.musicxml")),
+    ("5-fur-elise.musicxml", "F\u{fc}r Elise, opening (Beethoven)", include_bytes!("../assets/songs/5-fur-elise.musicxml")),
 ];
 
 pub const FREE_FOLDER: &str = "Free songs";
@@ -29,13 +30,26 @@ pub fn install_free_songs(base: &Path) {
         if !p.exists() {
             let _ = std::fs::write(&p, data);
         }
+        // 1.1 put MIDI versions here; the MusicXML ones replace them
+        let old = p.with_extension("mid");
+        if old.exists() {
+            let _ = std::fs::remove_file(old);
+        }
     }
+}
+
+/// The title of one of the free songs.
+pub fn free_title(p: &Path) -> Option<&'static str> {
+    if !p.parent().and_then(|d| d.file_name()).is_some_and(|d| d == FREE_FOLDER) {
+        return None;
+    }
+    FREE_SONGS.iter().find(|f| p.file_name().is_some_and(|n| n.to_string_lossy() == f.0)).map(|f| f.1)
 }
 
 pub fn is_song(p: &Path) -> bool {
     p.extension().is_some_and(|e| {
         let e = e.to_string_lossy().to_lowercase();
-        matches!(e.as_str(), "mid" | "midi" | "kar")
+        matches!(e.as_str(), "mid" | "midi" | "kar" | "musicxml" | "mxl")
     })
 }
 
@@ -57,10 +71,8 @@ impl Entry {
 
 /// A readable title from a file name: "05_fur-elise.mid" -> "Fur Elise".
 pub fn title(p: &Path) -> String {
-    if p.parent().and_then(|d| d.file_name()).is_some_and(|d| d == FREE_FOLDER) {
-        if let Some((_, t, _)) = FREE_SONGS.iter().find(|f| p.file_name().is_some_and(|n| n.to_string_lossy() == f.0)) {
-            return t.to_string();
-        }
+    if let Some(t) = free_title(p) {
+        return t.to_string();
     }
     let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let t = stem.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches(['-', '_', ' ', '.']);
@@ -130,7 +142,7 @@ mod tests {
         assert_eq!(title(Path::new("My Song (live).mid")), "My Song (live)");
         assert_eq!(title(Path::new("01_moonlight_sonata.midi")), "Moonlight Sonata");
         assert_eq!(title(Path::new("ode-to-joy.mid")), "Ode to Joy");
-        assert_eq!(title(Path::new("Free songs/5-fur-elise.mid")), "F\u{fc}r Elise, opening (Beethoven)");
+        assert_eq!(title(Path::new("Free songs/5-fur-elise.musicxml")), "F\u{fc}r Elise, opening (Beethoven)");
         assert_eq!(title(Path::new("123.mid")), "123");
     }
 }

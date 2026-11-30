@@ -24,6 +24,7 @@ pub const K_STAR: f32 = 11.0;
 pub const K_CONFETTI: f32 = 12.0;
 pub const K_INK: f32 = 13.0;
 pub const K_GLYPH: f32 = 14.0;
+pub const K_INKSHAPE: f32 = 15.0;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable, Default)]

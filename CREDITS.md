@@ -9,9 +9,12 @@ https://creativecommons.org/licenses/by/3.0/
 It is downloaded separately (it is not part of the program) and is used unmodified.
 
 ## Libraries
-wgpu, winit, midir, midly, cpal, rustysynth (vendored and modified, MIT, see vendor/rustysynth/LICENSE), serde, toml, bytemuck, pollster, egui, image, serde_json (MIT / Apache-2.0). Downloads use the curl and tar that come with Windows 10 and 11.
+wgpu, winit, midir, midly, cpal, rustysynth (vendored and modified, MIT, see vendor/rustysynth/LICENSE), serde, toml, bytemuck, pollster, egui, image, serde_json, roxmltree, zip (MIT / Apache-2.0). Downloads use the curl and tar that come with Windows 10 and 11.
+
+The free songs (Twinkle Twinkle, Ode to Joy, Happy Birthday, Jingle Bells, the opening of Für Elise) are
+public domain melodies in arrangements made for Keyfall.
 
 Note-name labels use glyphs from the Inter typeface (SIL Open Font License 1.1, by Rasmus Andersson)
-and the sharp and flat signs from DejaVu Sans (Bitstream Vera / DejaVu license). The treble and bass
-clefs on the sheet-music staff come from GNU FreeSerif (GPL with the font exception). They are baked into
+and the sharp, flat and natural signs from DejaVu Sans (Bitstream Vera / DejaVu license). The clefs,
+rests and note heads on the sheet music come from GNU FreeSerif (GPL with the font exception). They are baked into
 src/gfx/glyphs.r8 by tools/gen_glyphs.py.

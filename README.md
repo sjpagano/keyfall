@@ -5,7 +5,7 @@
 <p align="center">A glowing, low-latency piano visualizer for Windows, with a built-in concert grand.</p>
 
 Play your MIDI keyboard and watch every note fall, glow and burst into light as you play it, or drop
-in a MIDI file and learn it with falling notes, sheet music and scoring. Keyfall is a small native
+in a MIDI or MusicXML file and learn it with falling notes, printed sheet music, finger numbers and scoring. Keyfall is a small native
 app (no browser, no game engine), so what you play shows up and sounds right away.
 
 ![Keyfall](docs/screenshot.png)
@@ -36,17 +36,24 @@ clips are kept.
 - **Open the menu** with **Tab** or the Menu button in the top-right corner.
 - **Pick a look** under Looks. Every part of a look (notes, colors, keyboard, effects, background) can
   be changed, and you can save your own.
-- **Play a song**: pick one in Menu > Songs (a few free songs are included), or drag a `.mid` file onto
-  the window. Put your own MIDI files in the `songs` folder, or add the folder you keep them in.
-- **Learn a song**: open a MIDI file, then go to Menu > Learn.
+- **Play a song**: pick one in Menu > Songs (a few free songs are included), or drag a MIDI (`.mid`)
+  or MusicXML (`.musicxml`, `.mxl`) file onto the window. Put your own songs in the `songs` folder, or
+  add the folder you keep them in. MusicXML is what notation apps such as MuseScore export.
+- **Learn a song**: press Learn next to it in Menu > Songs, or open it and go to Menu > Learn.
+- **Read the music**: Menu > Learn > Sheet music shows the song as a printed page with a cursor.
 
 ## What it can do
 
 - **15 built-in looks** with glowing notes, flares, embers, sparks, smoke, ripples, light beams and
   animated backgrounds, all running on the GPU. Pressed keys light up with the note colors.
 - **Learn mode**: *Play along* grades every note Perfect, Good or Miss and gives you a score at the end.
-  *Wait for me* pauses at each note until you play it. Practice only one hand, loop a section, speed up
-  as you improve, and follow a scrolling sheet-music staff above the notes.
+  *Wait for me* pauses at each note until you play it. Practice only one hand, loop a section and speed up
+  as you improve.
+- **Sheet music**: the song as a printed page (treble and bass staff, a few lines at a time, turning as
+  it plays), or a scrolling staff above the falling notes. MusicXML files show exactly as written;
+  for MIDI files Keyfall works out the rhythm, bars, clefs and accidentals.
+- **Finger numbers** on the sheet music and the falling notes: from the file when it has them,
+  otherwise Keyfall works out a comfortable fingering for each hand.
 - **Note names** on the falling notes and the keys, chord names, and a sustain pedal light.
 - **Instant replay**: press **F8** to save the last stretch of what you played as a clip, then trim
   it, play it back, practice it or export it.

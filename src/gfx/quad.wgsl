@@ -61,7 +61,7 @@ fn vs_main(v: VIn) -> VOut {
     let local = (corner * 2.0 - 1.0) * (half_size + vec2<f32>(margin));
     var p = v.rect.xy + half_size + local;
     let vk = i32(v.params.z + 0.5);
-    if ((vk == 9 || vk == 11 || vk == 12) && dot(v.extra.xy, v.extra.xy) > 1e-6) {
+    if ((vk == 9 || vk == 11 || vk == 12 || vk == 15) && dot(v.extra.xy, v.extra.xy) > 1e-6) {
         // streak / star: rotate so local +x points along extra.xy
         let d = v.extra.xy;
         p = v.rect.xy + half_size + vec2<f32>(local.x * d.x - local.y * d.y, local.x * d.y + local.y * d.x);
@@ -495,6 +495,26 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
         // ease the vertical fade so it reads as glow rather than a linear ramp
         let fade = pow(mix(v.extra.x, v.extra.y, uv.y), 2.2);
         return vec4<f32>(c.rgb * across * fade * c.a, 0.0);
+    }
+
+    // 15: printed-music ink, alpha-blended, rotated so local +x points along extra.xy.
+    // extra.z < 0.5: a box (params.x = corner radius). Otherwise a tie: an arc across the rect that
+    // touches the bottom at both ends and the top in the middle, extra.w thick at the middle.
+    if (kind == 15) {
+        var a = 0.0;
+        if (v.extra.z < 0.5) {
+            let d = sd_box(v.local, hs, min(v.params.x, min(hs.x, hs.y)));
+            a = 1.0 - smoothstep(-0.6, 0.6, d);
+        } else {
+            let u = clamp(v.local.x / hs.x, -1.0, 1.0);
+            let k = 1.0 - u * u;
+            let th = max(v.extra.w, 0.8);
+            let yc = hs.y - th * 0.5 - (2.0 * hs.y - th) * k;
+            let t = mix(th * 0.3, th, sqrt(k));
+            let d = max(abs(v.local.y - yc) - t * 0.5, abs(v.local.x) - hs.x);
+            a = 1.0 - smoothstep(-0.6, 0.6, d);
+        }
+        return vec4<f32>(c.rgb * a * c.a, a * c.a);
     }
 
     let r = min(v.params.x, min(hs.x, hs.y));
