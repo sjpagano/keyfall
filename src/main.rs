@@ -111,6 +111,8 @@ struct App {
     metro_prev: f64,
     metro_target: Option<f64>,
     metro_free: Option<(Instant, i64)>,
+    /// no config.toml existed when the app started: a new install
+    fresh_install: bool,
     /// on-screen message and when it was shown
     toast: Option<(String, Instant)>,
     update_rx: Option<Receiver<Result<Option<updater::Release>, String>>>,
@@ -170,6 +172,7 @@ impl Demo {
 impl App {
     fn new(pending_file: Option<PathBuf>) -> Self {
         let mut mgr = SettingsManager::new();
+        let fresh_install = mgr.created_config;
         log::init(&mgr.base_dir.join("keyfall.log"));
         let s = match mgr.load() {
             Ok(s) => s,
@@ -250,6 +253,7 @@ impl App {
             metro_prev: f64::NEG_INFINITY,
             metro_target: None,
             metro_free: None,
+            fresh_install,
             toast: None,
             update_rx: None,
             update_manual: false,
@@ -401,7 +405,7 @@ impl App {
                 if let Some(g) = self.gfx.as_mut() {
                     g.reset_effects();
                 }
-                self.flash(format!("preset {}", self.mgr.preset_name()));
+                self.flash(ui::pretty_preset(&self.mgr.preset_name()));
             }
             Err(e) => {
                 log!("{e}");
@@ -1121,7 +1125,7 @@ impl App {
             present_mode: self.gfx.as_ref().map(|g| format!("{:?}", g.present_mode())).unwrap_or_default(),
             fps: self.fps_last,
             latency_ms: self.lat_last,
-            song: self.player.as_ref().map(|p| (p.song.name.clone(), p.pos, p.song.duration, p.playing)),
+            song: self.player.as_ref().map(|p| (p.song.name.trim_end_matches(".midi").trim_end_matches(".mid").to_string(), p.pos, p.song.duration, p.playing)),
             last_song: self.last_song.as_ref().map(|s| s.name.clone()),
             clip: self.clip.as_ref().map(|c| ui::ClipView { notes: c.notes.clone(), length: c.length, sel: c.sel }),
             clip_msg: self.clip_msg.clone(),
@@ -1147,7 +1151,7 @@ impl App {
         let mut acts = Vec::new();
         let panel = &mut self.panel;
         let s = &mut self.s;
-        let out = self.ui_ctx.run_ui(raw, |ui| acts = panel.draw(ui, s, &info));
+        let out = self.ui_ctx.run_ui(raw, |ui| acts.extend(panel.draw(ui, s, &info)));
         self.ui_state.as_mut()?.handle_platform_output(&window, out.platform_output);
         for a in acts {
             self.handle_action(a);
@@ -1238,7 +1242,7 @@ impl App {
                 r.push(ev.t, ev.bytes, ev.len);
             }
             if self.s.clips.enabled {
-                self.clip_buf.push(ev.t, ev.bytes, ev.len, self.s.clips.keep_minutes.clamp(0.5, 60.0) * 60.0);
+                self.clip_buf.push(ev.t, ev.bytes, ev.len, self.s.clips.keep_minutes.clamp(0.5, 10.0) * 60.0);
             }
             if (ev.bytes[0] & 0xF0) == 0x90 {
                 oldest = Some(oldest.map_or(ev.t, |o: Instant| o.min(ev.t)));
@@ -1250,7 +1254,7 @@ impl App {
             for b in evs {
                 self.scene.midi(b, now, false, &self.s);
                 if self.s.clips.enabled {
-                    self.clip_buf.push(Instant::now(), b, 3, self.s.clips.keep_minutes.clamp(0.5, 60.0) * 60.0);
+                    self.clip_buf.push(Instant::now(), b, 3, self.s.clips.keep_minutes.clamp(0.5, 10.0) * 60.0);
                 }
                 if self.play_live.load(Ordering::Relaxed) {
                     self.audio_tx.midi(b);
@@ -1610,6 +1614,11 @@ fn main() {
     // daily update check (skipped for the test/preview modes)
     if !args.iter().any(|a| a.starts_with("--")) {
         app.check_updates(false);
+    }
+    if app.fresh_install {
+        // new users start on the first built-in look
+        app.apply_preset(Some(0));
+        app.toast = None;
     }
     if let Some(i) = args.iter().position(|a| a == "--preset") {
         if let Some(n) = args.get(i + 1).and_then(|v| v.parse::<usize>().ok()) {

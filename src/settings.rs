@@ -1065,6 +1065,8 @@ pub struct SettingsManager {
     pub config_path: PathBuf,
     pub presets_dir: PathBuf,
     pub preset_files: Vec<PathBuf>,
+    /// config.toml didn't exist yet (a new install)
+    pub created_config: bool,
     pub active_preset: Option<usize>,
     last_mtime: Option<SystemTime>,
     last_check: std::time::Instant,
@@ -1081,7 +1083,8 @@ impl SettingsManager {
         let base_dir = if cwd.join("config.toml").exists() { cwd } else { exe_dir };
         let config_path = base_dir.join("config.toml");
         let presets_dir = base_dir.join("presets");
-        if !config_path.exists() {
+        let created_config = !config_path.exists();
+        if created_config {
             let _ = std::fs::write(&config_path, DEFAULT_CONFIG);
         }
         // Install any built-in preset that isn't there yet (new versions add presets).
@@ -1111,6 +1114,7 @@ impl SettingsManager {
             config_path,
             presets_dir,
             preset_files: vec![],
+            created_config,
             active_preset: None,
             last_mtime: None,
             last_check: std::time::Instant::now(),
@@ -1362,6 +1366,7 @@ mod tests {
             config_path: dir.join("config.toml"),
             presets_dir: dir.join("presets"),
             preset_files: vec![],
+            created_config: false,
             active_preset: None,
             last_mtime: None,
             last_check: std::time::Instant::now(),
