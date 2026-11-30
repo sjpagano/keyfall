@@ -13,10 +13,10 @@ echo Paste a YouTube link to a falling-notes piano tutorial and press Enter.
 echo (Or drag a video file onto video2midi.bat instead.)
 echo.
 set /p "SRC=Link: "
-uv run --python 3.12 "%~dp0video2midi.py" "%SRC%"
+uv run "%~dp0video2midi.py" "%SRC%"
 goto done
 :withargs
-uv run --python 3.12 "%~dp0video2midi.py" %*
+uv run "%~dp0video2midi.py" %*
 :done
 echo.
 pause

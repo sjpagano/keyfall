@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.10,<3.14"
 # dependencies = [
 #   "opencv-python-headless>=4.8",
 #   "numpy>=1.24",
@@ -231,11 +231,17 @@ def detect_keyboard(frames: list[np.ndarray], lowest_key: int | None) -> Keyboar
     # white key band: below the black keys, bright, until it stops being bright
     xs = slice(int(max(0, centers[0] - ww * 2)), int(min(W, centers[-1] + ww * 2)))
     y2 = y1
-    white_level = np.percentile(gray[y1:min(H, y1 + 3 * (y1 - y0) + 5), xs], 75) if y1 < H else 255
-    for y in range(y1, H):
-        if np.median(gray[y, xs]) < 0.6 * white_level:
+    # (the white part below the black keys is shorter than the black keys on every keyboard
+    # style we've seen, so don't look further than that: below it there are often hands, a
+    # reflection or a lit-up floor)
+    bh = y1 - y0
+    y_lim = min(H, y1 + int(1.1 * bh) + 2)
+    row_med = np.array([np.median(gray[y, xs]) for y in range(y1, y_lim)]) if y1 < H else np.array([255.0])
+    white_level = float(np.percentile(row_med[: max(3, len(row_med) // 3)], 75))
+    for i, v in enumerate(row_med):
+        if v < 0.6 * white_level and (i + 1 >= len(row_med) or row_med[i + 1] < 0.6 * white_level):
             break
-        y2 = y + 1
+        y2 = y1 + i + 1
     if y2 - y1 < 3:
         y2 = min(H, y1 + max(4, (y1 - y0) // 2))
 
@@ -485,9 +491,7 @@ def detect_notes(keyv, ld_rows, kb: Keyboard, fps: float, sensitivity: float, de
 
     cols = np.array([keyv[s:e, k].mean(axis=0) for k, s, e in notes]) if notes else np.zeros((0, 3))
     if debug_dir:
-        np.save(debug_dir / "kd.npy", kd)
-        np.save(debug_dir / "ld.npy", ld)
-        np.save(debug_dir / "ldrows.npy", ld_rows.astype(np.float16))
+        pass
     return notes, cols
 
 
