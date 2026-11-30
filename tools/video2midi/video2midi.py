@@ -359,9 +359,20 @@ def scan_video(path: Path, kb: Keyboard, f0: int, f1: int, ref_frames):
     kb.lane_rows_y = ltop + (edges[:-1] + edges[1:]) / 2
     # lane background from the sample frames (falling notes move, the background mostly doesn't)
     lref = np.median(np.stack([lane_values(f, ltop, lbot, lrects, edges) for f in ref_frames]), axis=0)
+    # the same strip at a finer horizontal resolution, to see where each falling bar actually is
+    W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    ww = np.median(np.diff([(p[0] + p[2]) / 2 for p, n in zip(kb.pts, kb.keys) if not is_black(n)]))
+    nb = int(max(16, min(W, W / max(1.0, ww / 6))))
+    kb.col_x = (np.arange(nb) + 0.5) * W / nb
+    kb.white_w = float(ww)
+
+    def colbins(fr):
+        return to_lab(cv2.resize(fr[ltop:lbot], (nb, LANE_ROWS), interpolation=cv2.INTER_AREA))
+
+    cref = np.median(np.stack([colbins(f) for f in ref_frames]), axis=0)
     cap.set(cv2.CAP_PROP_POS_FRAMES, f0)
     K = len(kb.keys)
-    keyv, laned, lanec = [], [], []
+    keyv, laned, lanec, cold = [], [], [], []
     total = f1 - f0
     for k in range(total):
         ok, fr = cap.read()
@@ -375,10 +386,12 @@ def scan_video(path: Path, kb: Keyboard, f0: int, f1: int, ref_frames):
         lv = lane_values(fr, ltop, lbot, lrects, edges)
         laned.append(np.linalg.norm(lv - lref, axis=2).astype(np.float16))
         lanec.append(lv[:, LANE_ROWS // 2].astype(np.float16))
+        cold.append(np.linalg.norm(colbins(fr) - cref, axis=2).astype(np.float16))
         if k % 600 == 0:
             log(f"  reading frames... {100 * k // max(1, total)}%")
     cap.release()
-    return np.array(keyv), np.array(laned, np.float32), np.array(lanec, np.float32)
+    return (np.array(keyv), np.array(laned, np.float32), np.array(lanec, np.float32),
+            np.array(cold))
 
 
 def level_threshold(sample: np.ndarray, floor_min: float):
@@ -392,7 +405,7 @@ def segments(mask: np.ndarray):
     return [(int(a), int(b)) for a, b in runs(mask)]
 
 
-def detect_notes(keyv, ld_rows, lanec, kb: Keyboard, fps: float, sensitivity: float, mode: str = "auto"):
+def detect_notes(keyv, ld_rows, lanec, cold, kb: Keyboard, fps: float, sensitivity: float, mode: str = "auto"):
     F, K, _ = keyv.shape
     kref = np.median(keyv, axis=0)                      # resting colour of each key
     kd = np.linalg.norm(keyv - kref[None], axis=2)      # F x K colour change
@@ -422,7 +435,7 @@ def detect_notes(keyv, ld_rows, lanec, kb: Keyboard, fps: float, sensitivity: fl
     R = ld_rows.shape[2]
     ys = kb.lane_rows_y
     y_key = kb.black_band[0]
-    row_on = (ld_rows > lthr) & ~bad[:, None, None]
+    row_on = assign_bars(cold, kb, lthr) & ~bad[:, None, None]
     speed, corr_peak = estimate_speed(ld_rows, bad, ys, fps)
     use_lane = corr_peak > 0.5 and speed > 0
     if mode == "keys":
@@ -435,19 +448,6 @@ def detect_notes(keyv, ld_rows, lanec, kb: Keyboard, fps: float, sensitivity: fl
         if L < F:
             aligned[L:] += row_on[:F - L, :, j]
     lane_present = aligned / R > 0.5
-    # A white key's falling bar is wide and overlaps the lanes of the black keys beside it. If a
-    # black lane is "on" together with a neighbouring white lane, it's that white bar, unless the
-    # black key itself lit up.
-    L = int(row_lag[LANE_ROWS // 2])
-    for k, n in enumerate(kb.keys):
-        if not is_black(n):
-            continue
-        for nb in (k - 1, k + 1):
-            if 0 <= nb < K and not is_black(kb.keys[nb]):
-                both = lane_present[:, k] & lane_present[:, nb]
-                lane_present[:, k] &= ~(both & ~kon[:, k])
-    log(f"  falling notes: {speed * fps:.0f} px/s, lane match {corr_peak * 100:.0f}%"
-        f"{'' if use_lane else ' (not clear enough, not using them)'}")
     best_lag = int(np.median(row_lag))
 
     # Which signal to trust per key colour. When the falling notes are clear but the lit keys only
@@ -531,6 +531,41 @@ def detect_notes(keyv, ld_rows, lanec, kb: Keyboard, fps: float, sensitivity: fl
             cols.append(keyv[s:e, k].mean(axis=0))
     cols = np.array(cols) if cols else np.zeros((0, 3))
     return notes, cols
+
+
+def assign_bars(cold: np.ndarray, kb, lthr: float) -> np.ndarray:
+    """F x K x rows: which key each falling bar belongs to, from where the bar actually is.
+    A bar is a horizontal run of changed pixels in a lane row; it belongs to the key whose
+    centre is nearest the run's centre (so a white key's wide bar doesn't also count for the
+    black key beside it). Runs as wide as several keys (adjacent bars touching) go to every
+    key whose centre they cover."""
+    F, R, NB = cold.shape
+    K = len(kb.keys)
+    cx = np.array([(p[0] + p[2]) / 2 for p in kb.pts])
+    blk = np.array([is_black(n) for n in kb.keys])
+    xs = kb.col_x
+    step = xs[1] - xs[0]
+    ww = kb.white_w
+    out = np.zeros((F, K, R), bool)
+    on_all = cold > lthr
+    for f in range(F):
+        for r in range(R):
+            row = on_all[f, r]
+            if not row.any():
+                continue
+            for a, b in runs(row):
+                x0, x1 = xs[a] - step / 2, xs[b - 1] + step / 2
+                width = x1 - x0
+                if width < 0.25 * ww:
+                    continue  # specks, sparkles
+                if width <= 1.4 * ww:
+                    k = int(np.argmin(np.abs(cx - (x0 + x1) / 2)))
+                    out[f, k, r] = True
+                else:
+                    inside = (cx > x0 + 0.3 * ww) & (cx < x1 - 0.3 * ww)
+                    pick = inside & ~blk if (inside & ~blk).any() else inside
+                    out[f, pick, r] = True
+    return out
 
 
 def estimate_speed(ld_rows, bad, ys, fps):
@@ -735,8 +770,8 @@ def main():
         cv2.imwrite(str(out.with_name(out.stem + "_keys.png")), dbg)
 
     log("Watching the keys...")
-    keyv, ld_rows, lanec = scan_video(video, kb, f0, f1, frames)
-    notes, cols = detect_notes(keyv, ld_rows, lanec, kb, fps, args.sensitivity, args.mode)
+    keyv, ld_rows, lanec, cold = scan_video(video, kb, f0, f1, frames)
+    notes, cols = detect_notes(keyv, ld_rows, lanec, cold, kb, fps, args.sensitivity, args.mode)
     if not notes:
         raise SystemExit("No notes found. Try --sensitivity 2, or check the _keys.png from --debug.")
     hands, n_tracks = ([0] * len(notes), 1) if args.one_track else split_hands(notes, cols, kb)
