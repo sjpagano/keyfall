@@ -361,7 +361,7 @@ def scan_video(path: Path, kb: Keyboard, f0: int, f1: int, ref_frames):
     lref = np.median(np.stack([lane_values(f, ltop, lbot, lrects, edges) for f in ref_frames]), axis=0)
     cap.set(cv2.CAP_PROP_POS_FRAMES, f0)
     K = len(kb.keys)
-    keyv, laned = [], []
+    keyv, laned, lanec = [], [], []
     total = f1 - f0
     for k in range(total):
         ok, fr = cap.read()
@@ -374,10 +374,11 @@ def scan_video(path: Path, kb: Keyboard, f0: int, f1: int, ref_frames):
         keyv.append(kv)
         lv = lane_values(fr, ltop, lbot, lrects, edges)
         laned.append(np.linalg.norm(lv - lref, axis=2).astype(np.float16))
+        lanec.append(lv[:, LANE_ROWS // 2].astype(np.float16))
         if k % 600 == 0:
             log(f"  reading frames... {100 * k // max(1, total)}%")
     cap.release()
-    return np.array(keyv), np.array(laned, np.float32)
+    return np.array(keyv), np.array(laned, np.float32), np.array(lanec, np.float32)
 
 
 def level_threshold(sample: np.ndarray, floor_min: float):
@@ -391,7 +392,7 @@ def segments(mask: np.ndarray):
     return [(int(a), int(b)) for a, b in runs(mask)]
 
 
-def detect_notes(keyv, ld_rows, kb: Keyboard, fps: float, sensitivity: float, debug_dir: Path | None):
+def detect_notes(keyv, ld_rows, lanec, kb: Keyboard, fps: float, sensitivity: float, mode: str = "auto"):
     F, K, _ = keyv.shape
     kref = np.median(keyv, axis=0)                      # resting colour of each key
     kd = np.linalg.norm(keyv - kref[None], axis=2)      # F x K colour change
@@ -416,31 +417,17 @@ def detect_notes(keyv, ld_rows, kb: Keyboard, fps: float, sensitivity: float, de
 
     kon = (kd > thr_k[None]) & ~bad[:, None]
     lon = (ld > lthr) & ~bad[:, None]
-    # each lane row sees a falling note some frames before the key lights up; find that delay per row
+    # How fast do the notes fall? Compare the top and bottom rows of the lanes: the bottom row
+    # sees the same bars some frames later. (Independent of the keys, which hands can cover.)
     R = ld_rows.shape[2]
     ys = kb.lane_rows_y
     y_key = kb.black_band[0]
-    nk = max(1, kon.sum())
     row_on = (ld_rows > lthr) & ~bad[:, None, None]
-    lags, agrees = [], []
-    for j in range(R):
-        best = (0, 0.0)
-        for lag in range(0, int(fps * 1.5) + 1):
-            agree = (kon[lag:] & row_on[:F - lag, :, j]).sum() / nk
-            if agree > best[1]:
-                best = (lag, agree)
-        lags.append(best[0])
-        agrees.append(best[1])
-    lags, agrees = np.array(lags, float), np.array(agrees)
-    # notes fall at a constant speed: lag grows linearly with the distance above the keys
-    good = agrees > 0.5
-    if good.sum() >= 3:
-        dist_px = y_key - ys[good]
-        speed = float(np.sum(dist_px * dist_px) / max(1e-6, np.sum(dist_px * lags[good])))  # px/frame
-        row_lag = np.round((y_key - ys) / max(speed, 0.1)).astype(int)
-        use_lane = bool(np.median(agrees) > 0.5) and speed > 0
-    else:
-        speed, row_lag, use_lane = 1.0, np.zeros(R, int), False
+    speed, corr_peak = estimate_speed(ld_rows, bad, ys, fps)
+    use_lane = corr_peak > 0.5 and speed > 0
+    if mode == "keys":
+        use_lane = False
+    row_lag = np.round((y_key - ys) / max(speed, 0.1)).astype(int) if use_lane else np.zeros(R, int)
     # note bar present at key time f: majority of lane rows, each read at its own delay
     aligned = np.zeros((F, K), np.float32)
     for j in range(R):
@@ -448,12 +435,56 @@ def detect_notes(keyv, ld_rows, kb: Keyboard, fps: float, sensitivity: float, de
         if L < F:
             aligned[L:] += row_on[:F - L, :, j]
     lane_present = aligned / R > 0.5
-    log(f"  falling notes reach the keys at {speed * fps:.0f} px/s "
-        f"({np.median(agrees) * 100:.0f}% agreement){'' if use_lane else ', not using them'}")
+    # A white key's falling bar is wide and overlaps the lanes of the black keys beside it. If a
+    # black lane is "on" together with a neighbouring white lane, it's that white bar, unless the
+    # black key itself lit up.
+    L = int(row_lag[LANE_ROWS // 2])
+    for k, n in enumerate(kb.keys):
+        if not is_black(n):
+            continue
+        for nb in (k - 1, k + 1):
+            if 0 <= nb < K and not is_black(kb.keys[nb]):
+                both = lane_present[:, k] & lane_present[:, nb]
+                lane_present[:, k] &= ~(both & ~kon[:, k])
+    log(f"  falling notes: {speed * fps:.0f} px/s, lane match {corr_peak * 100:.0f}%"
+        f"{'' if use_lane else ' (not clear enough, not using them)'}")
     best_lag = int(np.median(row_lag))
+
+    # Which signal to trust per key colour. When the falling notes are clear but the lit keys only
+    # catch a small part of them (real hands covering the keys, faint key light), read the notes
+    # from the falling bars alone.
+    lane_mode = np.zeros(K, bool)
+    if mode == "notes" and not use_lane:
+        log("  --mode notes: the falling notes weren't clear enough here, reading the keys instead")
+    if use_lane:
+        for mask, name in ((~blk, "white"), (blk, "black")):
+            if not mask.any():
+                continue
+            lp = lane_present[:, mask] & ~bad[:, None]
+            ko = kon[:, mask]
+            recall = (lp & ko).sum() / max(1, lp.sum())        # falling notes that lit their key
+            precision = (lp & ko).sum() / max(1, ko.sum())     # lit keys that had a falling note
+            if mode == "notes" or (mode == "auto" and lp.sum() > 5 * fps and (recall < 0.6 or precision < 0.5)):
+                lane_mode[mask] = True
+                if mode == "auto":
+                    log(f"  {name} keys: lighting matches the falling notes poorly "
+                        f"({recall * 100:.0f}% / {precision * 100:.0f}%), reading them from the falling notes")
 
     notes = []
     for k in range(K):
+        if lane_mode[k]:
+            for s, e in segments(lane_present[:, k] & ~bad):
+                if e - s < 2:
+                    continue
+                cut = [s]
+                for t in gap_times(ld_rows[:, k], s, e, lthr, speed, kb):
+                    if t - cut[-1] >= 2 and e - t >= 2:
+                        cut.append(t)
+                cut.append(e)
+                for a, b in zip(cut, cut[1:]):
+                    if b - a >= 2:
+                        notes.append((k, a, b))
+            continue
         d = kd[:, k]
         thr, lit = thr_k[k], lit_k[k]
         lo_thr = thr * 0.6
@@ -489,10 +520,44 @@ def detect_notes(keyv, ld_rows, kb: Keyboard, fps: float, sensitivity: float, de
                 if b - a >= 2 or d[a:b].max() > thr * 1.5:
                     notes.append((k, a, b))
 
-    cols = np.array([keyv[s:e, k].mean(axis=0) for k, s, e in notes]) if notes else np.zeros((0, 3))
-    if debug_dir:
-        pass
+    # note colours for the hand split: the falling bar's colour when the bars are readable
+    # (that's the colour the video gives each hand), else the lit key's colour
+    mid_lag = int(row_lag[LANE_ROWS // 2])
+    cols = []
+    for k, s, e in notes:
+        if use_lane and s - mid_lag >= 0:
+            cols.append(lanec[max(0, s - mid_lag):max(1, e - mid_lag), k].mean(axis=0))
+        else:
+            cols.append(keyv[s:e, k].mean(axis=0))
+    cols = np.array(cols) if cols else np.zeros((0, 3))
     return notes, cols
+
+
+def estimate_speed(ld_rows, bad, ys, fps):
+    """Falling speed in px/frame from the delay between the top and bottom lane rows."""
+    F = ld_rows.shape[0]
+    good = ~bad
+    top = ld_rows[good, :, 0].astype(np.float32)
+    bot = ld_rows[good, :, -1].astype(np.float32)
+    top = (top - top.mean(0)) / (top.std(0) + 1e-3)
+    bot = (bot - bot.mean(0)) / (bot.std(0) + 1e-3)
+    active = (ld_rows[good, :, 0].std(0) > 1.0)
+    if active.sum() < 3 or top.shape[0] < 10:
+        return 0.0, 0.0
+    top, bot = top[:, active], bot[:, active]
+    max_lag = min(int(fps * 3), top.shape[0] // 3)
+    cs = np.array([(top[:len(top) - L] * bot[L:]).mean() for L in range(max_lag + 1)])
+    L = int(np.argmax(cs))
+    peak = float(cs[L])
+    if L == 0:
+        return 0.0, peak
+    if 0 < L < max_lag:  # sub-frame refinement
+        a, b, c = cs[L - 1], cs[L], cs[L + 1]
+        den = a - 2 * b + c
+        Lf = L + (0.5 * (a - c) / den if den != 0 else 0.0)
+    else:
+        Lf = float(L)
+    return float((ys[-1] - ys[0]) / Lf), peak
 
 
 def gap_times(rows: np.ndarray, s: int, e: int, lthr: float, speed: float, kb, lag: int = 0):
@@ -623,6 +688,8 @@ def main():
                     help="name of the leftmost key shown, if the octave comes out wrong (e.g. A0, C2)")
     ap.add_argument("--sensitivity", type=float, default=1.0,
                     help="raise (e.g. 1.5) if notes are missed, lower (0.7) if extra notes appear")
+    ap.add_argument("--mode", choices=["auto", "keys", "notes"], default="auto",
+                    help="read the lit keys, the falling notes, or decide per video (default)")
     ap.add_argument("--one-track", action="store_true", help="don't split left/right hand")
     ap.add_argument("--keep-start", action="store_true",
                     help="keep the video's timing (default: the first note starts at 0.5 s)")
@@ -668,8 +735,8 @@ def main():
         cv2.imwrite(str(out.with_name(out.stem + "_keys.png")), dbg)
 
     log("Watching the keys...")
-    keyv, ld_rows = scan_video(video, kb, f0, f1, frames)
-    notes, cols = detect_notes(keyv, ld_rows, kb, fps, args.sensitivity, out.parent if args.debug else None)
+    keyv, ld_rows, lanec = scan_video(video, kb, f0, f1, frames)
+    notes, cols = detect_notes(keyv, ld_rows, lanec, kb, fps, args.sensitivity, args.mode)
     if not notes:
         raise SystemExit("No notes found. Try --sensitivity 2, or check the _keys.png from --debug.")
     hands, n_tracks = ([0] * len(notes), 1) if args.one_track else split_hands(notes, cols, kb)
