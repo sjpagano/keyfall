@@ -29,7 +29,7 @@ jobs:
         if: steps.ver.outputs.new == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y mingw-w64 zip
+          sudo apt-get install -y mingw-w64 zip nsis
           rustup target add x86_64-pc-windows-gnu
       - name: Build
         if: steps.ver.outputs.new == 'true'
@@ -42,6 +42,8 @@ jobs:
           cp presets/*.toml dist/Keyfall/presets/
           cp assets/demo-song.mid dist/Keyfall/
           printf 'The piano sound is saved here when you click "Download piano sound".\r\nYou can also put your own .sf2 SoundFonts here; they show up in Menu > Sound.\r\n' > dist/Keyfall/soundfonts/README.txt
+          v="${{ steps.ver.outputs.tag }}"
+          (cd installer && makensis -V2 -DVERSION="${v#v}" -DSRC=../dist/Keyfall -DOUT=../dist/Keyfall-setup.exe keyfall.nsi)
           cd dist && zip -qr Keyfall-windows.zip Keyfall
       - name: Publish
         if: steps.ver.outputs.new == 'true'
@@ -49,6 +51,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${{ steps.ver.outputs.tag }}"
-          gh release create "$tag" dist/Keyfall-windows.zip --target "$GITHUB_SHA" --latest \
+          gh release create "$tag" dist/Keyfall-setup.exe dist/Keyfall-windows.zip --target "$GITHUB_SHA" --latest \
             --title "Keyfall ${tag#v}" \
             --notes-file docs/release-notes.md

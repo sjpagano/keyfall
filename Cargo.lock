@@ -1337,7 +1337,7 @@ dependencies = [
 
 [[package]]
 name = "keyfall"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "bytemuck",
  "cpal",
@@ -1354,6 +1354,7 @@ dependencies = [
  "serde_json",
  "toml",
  "wgpu",
+ "windows",
  "winit",
 ]
 

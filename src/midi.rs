@@ -71,7 +71,21 @@ fn scan_loop(
 ) {
     let mut conns: Vec<MidiInputConnection<()>> = Vec::new();
     let mut connected: Vec<String> = Vec::new();
+    let mut winmm_names: Vec<String> = Vec::new();
+    // Bluetooth inputs (Windows): the same keyboard can't come through twice
+    let dedup = Arc::new(crate::midi_ble::Dedup::default());
+    let ble_on = Arc::new(AtomicBool::new(false));
+    #[cfg(windows)]
+    let mut ble = crate::midi_ble::Ble::new();
+    #[cfg(windows)]
+    let mut ble_names: Vec<String> = Vec::new();
+    #[cfg_attr(not(windows), allow(unused))]
+    let mut tick = 0u32;
     loop {
+        #[cfg_attr(not(windows), allow(unused_assignments))]
+        {
+            tick += 1;
+        }
         let f = filter.lock().unwrap().clone();
         let wanted: Vec<String> = match MidiInput::new("piano-viz-scan") {
             Ok(mi) => mi
@@ -95,6 +109,8 @@ fn scan_loop(
                 let tx = tx.clone();
                 let audio = audio.clone();
                 let play_live = play_live.clone();
+                let dedup = dedup.clone();
+                let ble_on = ble_on.clone();
                 let res = mi.connect(
                     &port,
                     "piano-viz-in",
@@ -105,6 +121,9 @@ fn scan_loop(
                         }
                         let mut bytes = [0u8; 3];
                         bytes[..msg.len()].copy_from_slice(msg);
+                        if ble_on.load(Ordering::Relaxed) && !dedup.first(t, bytes, 0) {
+                            return;
+                        }
                         let ev = RawMidi { t, bytes, len: msg.len() as u8 };
                         if play_live.load(Ordering::Relaxed) {
                             audio.midi(bytes); // audio first: it is what you hear
@@ -130,8 +149,42 @@ fn scan_loop(
                 crate::log!("MIDI inputs: {}", names.join(", "));
             }
             connected = wanted;
+            winmm_names = names.clone();
             *status.lock().unwrap() = names;
+            #[cfg(windows)]
+            {
+                ble_names.clear();
+            }
         }
+        #[cfg(windows)]
+        if tick % 2 == 1 {
+            let make = || -> Box<dyn Fn(&[u8]) + Send + Sync> {
+                let (tx, audio, play_live, dedup) = (tx.clone(), audio.clone(), play_live.clone(), dedup.clone());
+                Box::new(move |msg: &[u8]| {
+                    let t = Instant::now();
+                    let mut bytes = [0u8; 3];
+                    bytes[..msg.len()].copy_from_slice(msg);
+                    if bytes[0] < 0x80 || bytes[0] >= 0xF0 || !dedup.first(t, bytes, 1) {
+                        return; // running status, sysex, clock and sensing are not used
+                    }
+                    if play_live.load(Ordering::Relaxed) {
+                        audio.midi(bytes);
+                    }
+                    let _ = tx.send(RawMidi { t, bytes, len: msg.len() as u8 });
+                })
+            };
+            let skip: Vec<String> = connected.clone();
+            ble.scan(&skip, &f, &make);
+            let now = ble.names();
+            ble_on.store(!now.is_empty(), Ordering::Relaxed);
+            if now != ble_names {
+                let mut all = winmm_names.clone();
+                all.extend(now.iter().cloned());
+                *status.lock().unwrap() = all;
+                ble_names = now;
+            }
+        }
+        let _ = (&winmm_names, &ble_on);
         std::thread::sleep(Duration::from_millis(2000));
     }
 }
