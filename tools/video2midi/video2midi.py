@@ -636,6 +636,10 @@ def split_hands(notes, cols, kb: Keyboard):
         return [0] * len(notes), 1
     pitch = np.array([kb.keys[k] for k, _, _ in notes])
     mean_pitch = [pitch[lab == c].mean() for c in (0, 1)]
+    # real hands: the two colours sit in clearly different registers. If not, the colour
+    # difference is something else (a gradient, lighting), so keep one track.
+    if abs(mean_pitch[0] - mean_pitch[1]) < 7:
+        return [0] * len(notes), 1
     right = int(np.argmax(mean_pitch))
     return [1 if c == right else 0 for c in lab], 2
 
