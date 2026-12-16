@@ -77,6 +77,10 @@ pub fn title(p: &Path) -> String {
     let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let t = stem.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches(['-', '_', ' ', '.']);
     let t = if t.trim().is_empty() { stem.as_str() } else { t };
+    // a name already written with spaces ("Married Life (Up)") is kept as it is
+    if t.contains(' ') && t.chars().any(|c| c.is_uppercase()) {
+        return t.trim().to_string();
+    }
     let words: Vec<String> = t.split(['-', '_', ' ']).filter(|w| !w.is_empty()).map(String::from).collect();
     let all_lower = !t.chars().any(|c| c.is_uppercase());
     words
@@ -117,13 +121,61 @@ fn walk(dir: &Path, depth: u32, group: &str, out: &mut Vec<Entry>, skip: Option<
     }
 }
 
+/// Add a song pack (a .zip of MIDI or MusicXML files) as its own folder in songs/.
+/// Returns the pack's name and how many songs it added.
+pub fn install_pack(base: &Path, zip_path: &Path) -> Result<(String, usize), String> {
+    let f = std::fs::File::open(zip_path).map_err(|e| e.to_string())?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| format!("not a zip file ({e})"))?;
+    // name it after the folder inside the zip when there is one, else after the zip itself
+    let names: Vec<String> = (0..z.len()).filter_map(|i| z.by_index(i).ok().map(|e| e.name().to_string())).collect();
+    let tops: std::collections::BTreeSet<&str> = names.iter().filter(|n| n.contains('/')).filter_map(|n| n.split('/').next()).collect();
+    let stem = zip_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Song pack".into());
+    let name = if tops.len() == 1 && names.iter().all(|n| n.contains('/')) { tops.into_iter().next().unwrap_or_default().to_string() } else { stem };
+    let name: String = name.chars().filter(|c| !r#"<>:"/\|?*"#.contains(*c)).collect::<String>().trim().to_string();
+    if name.is_empty() || name == FREE_FOLDER {
+        return Err("this pack needs another name".into());
+    }
+    let dir = songs_dir(base).join(&name);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut n = 0;
+    for i in 0..z.len() {
+        let mut e = z.by_index(i).map_err(|e| e.to_string())?;
+        if e.is_dir() {
+            continue;
+        }
+        let file = e.name().rsplit('/').next().unwrap_or_default().to_string();
+        let file: String = file.chars().filter(|c| !r#"<>:"/\|?*"#.contains(*c)).collect();
+        if file.starts_with('.') || !is_song(Path::new(&file)) {
+            continue;
+        }
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut e, &mut data).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join(&file), data).map_err(|e| e.to_string())?;
+        n += 1;
+    }
+    if n == 0 {
+        let _ = std::fs::remove_dir(&dir);
+        return Err("no MIDI or MusicXML files in it".into());
+    }
+    Ok((name, n))
+}
+
 /// Everything in the library, free songs first.
 pub fn scan(base: &Path, folders: &[String]) -> Vec<Entry> {
     let mut out = Vec::new();
     let songs = songs_dir(base);
     let free = songs.join(FREE_FOLDER);
     walk(&free, 0, FREE_FOLDER, &mut out, None);
-    walk(&songs, 4, "Your songs", &mut out, Some(&free));
+    // each folder inside songs/ (a song pack) gets its own heading; loose files are "Your songs"
+    let mut packs: Vec<PathBuf> = std::fs::read_dir(&songs)
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir() && *p != free).collect())
+        .unwrap_or_default();
+    packs.sort();
+    walk(&songs, 0, "Your songs", &mut out, None);
+    for p in packs {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        walk(&p, 3, &name, &mut out, None);
+    }
     for f in folders {
         let p = PathBuf::from(f);
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| f.clone());
@@ -138,6 +190,8 @@ mod tests {
     use std::path::Path;
     #[test]
     fn titles() {
+        assert_eq!(title(Path::new("Practice pack/08 Married Life (Up).mid")), "Married Life (Up)");
+        assert_eq!(title(Path::new("12-my-song.mid")), "My Song");
         assert_eq!(title(Path::new("5-fur-elise.mid")), "Fur Elise");
         assert_eq!(title(Path::new("My Song (live).mid")), "My Song (live)");
         assert_eq!(title(Path::new("01_moonlight_sonata.midi")), "Moonlight Sonata");

@@ -14,6 +14,7 @@
 mod log;
 mod appinfo;
 mod glass;
+mod thumbs;
 mod audio;
 mod gfx;
 mod learn;
@@ -72,6 +73,7 @@ struct App {
     ui_ctx: egui::Context,
     ui_state: Option<egui_winit::State>,
     panel: SettingsPanel,
+    thumbs: thumbs::Thumbs,
     scene: Scene,
     list: DrawList,
     audio: AudioEngine,
@@ -223,6 +225,7 @@ impl App {
             ui_ctx,
             ui_state: None,
             panel: SettingsPanel::new(),
+            thumbs: thumbs::Thumbs::default(),
             scene: Scene::new(),
             list: DrawList::default(),
             audio,
@@ -537,6 +540,13 @@ impl App {
             "png" | "jpg" | "jpeg" | "webp" | "bmp" => {
                 self.s.background.image = path.to_string_lossy().into_owned();
             }
+            "zip" => match library::install_pack(&self.mgr.base_dir, &path) {
+                Ok((name, n)) => {
+                    self.panel.rescan_library();
+                    self.flash(format!("Added {n} songs: Songs > {name}"));
+                }
+                Err(e) => self.flash(format!("Couldn't add that song pack: {e}")),
+            },
             _ => self.load_song(path),
         }
     }
@@ -1163,6 +1173,7 @@ impl App {
         };
         let info = UiInfo {
             free,
+            thumbs: self.thumbs.textures(),
             presets: self.mgr.preset_names(),
             active_preset: self.mgr.active_preset,
             midi_connected: self.hub.status.lock().map(|v| v.clone()).unwrap_or_default(),
@@ -1205,7 +1216,9 @@ impl App {
             self.handle_action(a);
         }
         let prims = self.ui_ctx.tessellate(out.shapes, out.pixels_per_point);
-        Some(UiPaint { prims, textures: out.textures_delta, ppp: out.pixels_per_point })
+        let k = out.pixels_per_point;
+        let glass = self.panel.glass.iter().map(|(r, rad)| [r.left() * k, r.top() * k, r.right() * k, r.bottom() * k, rad * k]).collect();
+        Some(UiPaint { prims, textures: out.textures_delta, ppp: out.pixels_per_point, glass })
     }
 
     fn frame(&mut self) {
@@ -1419,6 +1432,10 @@ impl App {
         let gfx = self.gfx.as_mut().unwrap();
         self.list.dt = dt;
         gfx.render(frame, &self.list, &self.s, now as f32, ui_paint);
+        // look previews for the gallery, one per frame, after this frame is out
+        if self.panel.open && self.panel.want_thumbs {
+            self.thumbs.step(gfx, &self.ui_ctx, &self.mgr.preset_files, &self.mgr.base_dir.join("cache").join("looks"));
+        }
         self.poll_export();
         self.poll_downloads();
 

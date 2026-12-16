@@ -77,6 +77,7 @@ fn tab_name(t: Tab) -> &'static str {
 
 #[derive(Clone, Copy)]
 enum Pick {
+    Pack,
     Soundfont,
     Midi,
     Image,
@@ -140,6 +141,8 @@ pub struct ClipView {
 pub struct UiInfo {
     /// top and bottom of the window area that the keyboard leaves free, in points
     pub free: (f32, f32),
+    /// preview pictures of the looks
+    pub thumbs: std::collections::HashMap<PathBuf, egui::TextureId>,
     pub presets: Vec<String>,
     pub active_preset: Option<usize>,
     pub midi_connected: Vec<String>,
@@ -176,6 +179,10 @@ pub struct UiInfo {
 
 pub struct SettingsPanel {
     pub open: bool,
+    /// where the frosted-glass areas are this frame (rect, corner radius), for the renderer to blur
+    pub glass: Vec<(egui::Rect, f32)>,
+    /// the look gallery is on screen (so its previews should be made)
+    pub want_thumbs: bool,
     song_bar_hover: bool,
     library: Option<Vec<crate::library::Entry>>,
     lib_query: String,
@@ -201,6 +208,8 @@ impl SettingsPanel {
     pub fn new() -> Self {
         Self {
             open: false,
+            glass: Vec::new(),
+            want_thumbs: false,
             song_bar_hover: false,
             library: None,
             lib_query: String::new(),
@@ -228,6 +237,11 @@ impl SettingsPanel {
         if let Some((t, _)) = TABS.iter().find(|(_, l)| l.to_lowercase().starts_with(&n)) {
             self.tab = *t;
         }
+    }
+
+    /// Read the song folders again (after a pack was added).
+    pub fn rescan_library(&mut self) {
+        self.library = None;
     }
 
     pub fn mouse_moved(&mut self) {
@@ -307,6 +321,7 @@ impl SettingsPanel {
                     .add_filter("Picture or video", &["png", "jpg", "jpeg", "webp", "bmp", "mp4", "mov", "m4v", "webm", "mkv", "avi", "gif", "wmv"])
                     .set_title("Background picture or video"),
                 Pick::Folder => d.set_title("Add a folder of songs"),
+                Pick::Pack => d.add_filter("Song pack", &["zip"]).set_title("Add a song pack"),
             };
             let picked = if matches!(what, Pick::Folder) { d.pick_folder() } else { d.pick_file() };
             let _ = tx.send((what, picked));
@@ -360,6 +375,8 @@ impl SettingsPanel {
     pub fn draw(&mut self, root: &mut Ui, s: &mut Settings, info: &UiInfo) -> Vec<UiAction> {
         let _ = &info.base_dir;
         let mut acts = Vec::new();
+        self.glass.clear();
+        self.want_thumbs = false;
 
         // finished file dialogs
         if let Some(rx) = &self.pick_rx {
@@ -369,7 +386,7 @@ impl SettingsPanel {
                     let ps = p.to_string_lossy().into_owned();
                     match what {
                         Pick::Soundfont => set_soundfont(s, &ps),
-                        Pick::Midi => acts.push(UiAction::OpenMidi(p)),
+                        Pick::Midi | Pick::Pack => acts.push(UiAction::OpenMidi(p)),
                         Pick::Image => s.background.image = ps,
                         Pick::Folder => {
                             if !s.library.folders.contains(&ps) {
@@ -392,17 +409,18 @@ impl SettingsPanel {
         egui::Area::new(egui::Id::unique("top-center")).anchor(egui::Align2::CENTER_TOP, [shift, 18.0]).interactable(false).show(&ctx, |ui| {
             ui.vertical_centered(|ui| {
                 if let (Some((p, msg)), false) = (&info.export, self.open) {
-                    glass::glass_frame(16).inner_margin(egui::Margin::same(16)).show(ui, |ui| {
+                    let r = glass::glass_frame(16).inner_margin(egui::Margin::same(16)).show(ui, |ui| {
                         ui.set_width(360.0);
                         ui.label(RichText::new("Exporting video").font(glass::semibold(15.0)).color(glass::INK));
                         ui.add(egui::ProgressBar::new(*p).show_percentage().fill(glass::ACCENT));
                         ui.label(RichText::new(msg).color(glass::DIM));
                     });
+                    self.glass.push((r.response.rect, 16.0));
                 }
                 if let Some((text, age)) = &info.toast {
                     let a = (1.0 - (age - 2.2).max(0.0) / 0.4).clamp(0.0, 1.0);
                     if a > 0.0 {
-                        egui::Frame::new()
+                        let r = egui::Frame::new()
                             .fill(Color32::from_rgba_unmultiplied(20, 17, 46, (235.0 * a) as u8))
                             .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, (30.0 * a) as u8)))
                             .corner_radius(egui::CornerRadius::same(20))
@@ -413,6 +431,9 @@ impl SettingsPanel {
                                         .wrap_mode(egui::TextWrapMode::Extend),
                                 );
                             });
+                        if a > 0.5 {
+                            self.glass.push((r.response.rect, 20.0));
+                        }
                     }
                 }
             });
@@ -421,7 +442,8 @@ impl SettingsPanel {
             self.welcome(&ctx, s, info, &mut acts);
         }
         let recent = self.last_mouse_move.elapsed().as_secs_f32() < 2.5 || self.started.elapsed().as_secs_f32() < 6.0;
-        if let Some(song) = &info.song {
+        let welcome = info.show_welcome && !self.open;
+        if let (Some(song), false) = (&info.song, welcome) {
             if recent || self.song_bar_hover || !song.3 || self.open {
                 self.play_dock(&ctx, scr, panel, s, info, &mut acts);
             } else {
@@ -437,13 +459,18 @@ impl SettingsPanel {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
                         if let Some((v, _)) = &info.update.available {
-                            if glass::pill_button(ui, None, &format!("Update to {v}"), true).on_hover_text("A new version is ready to download").clicked() {
+                            let b = glass::pill_button(ui, None, &format!("Update to {v}"), true);
+                            if b.clone().on_hover_text("A new version is ready to download").clicked() {
                                 self.open = true;
                                 self.tab = Tab::About;
                             }
                         }
-                        if recent && glass::pill_button(ui, Some(Icon::Menu), "Menu", false).on_hover_text("Tab").clicked() {
-                            self.open = true;
+                        if recent {
+                            let b = glass::pill_button(ui, Some(Icon::Menu), "Menu", false);
+                            self.glass.push((b.rect, 20.0));
+                            if b.on_hover_text("Tab").clicked() {
+                                self.open = true;
+                            }
                         }
                     });
                 });
@@ -453,13 +480,12 @@ impl SettingsPanel {
 
         egui::Area::new(egui::Id::unique("glass-panel")).fixed_pos(panel.min).constrain(false).show(&ctx, |ui| {
             let (r, _) = ui.allocate_exact_size(panel.size(), egui::Sense::click_and_drag());
+            self.glass.push((r, 20.0));
             let p = ui.painter();
-            p.add(egui::Shadow { offset: [0, 16], blur: 44, spread: 0, color: Color32::from_black_alpha(130) }.as_shape(r, egui::CornerRadius::same(20)));
-            p.rect_filled(r, 20.0, glass::glass_fill());
-            p.rect_stroke(r, 20.0, glass::glass_stroke(), egui::StrokeKind::Inside);
+            glass::paint_glass(p, r, 20.0);
             // icon rail
             let rail = egui::Rect::from_min_size(r.min, egui::vec2(RAIL_W, r.height()));
-            p.rect_filled(rail, egui::CornerRadius { nw: 20, sw: 20, ne: 0, se: 0 }, Color32::from_black_alpha(46));
+            p.rect_filled(rail, egui::CornerRadius { nw: 20, sw: 20, ne: 0, se: 0 }, Color32::from_black_alpha(28));
             p.vline(rail.right(), rail.y_range(), egui::Stroke::new(1.0, glass::tint(14)));
             p.text(egui::pos2(rail.center().x, rail.bottom() - 16.0), egui::Align2::CENTER_CENTER, format!("v{}", crate::appinfo::VERSION), egui::FontId::proportional(11.0), glass::FAINT);
             let mut y = rail.top() + 14.0;
@@ -560,10 +586,9 @@ impl SettingsPanel {
         let min = egui::pos2(scr.left() + (avail - w) / 2.0, bottom - h);
         let r = egui::Area::new(egui::Id::unique("play-dock")).fixed_pos(min).constrain(false).show(ctx, |ui| {
             let (r, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click_and_drag());
+            self.glass.push((r, 32.0));
             let p = ui.painter();
-            p.add(egui::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(120) }.as_shape(r, egui::CornerRadius::same(32)));
-            p.rect_filled(r, 32.0, glass::glass_fill());
-            p.rect_stroke(r, 32.0, glass::glass_stroke(), egui::StrokeKind::Inside);
+            glass::paint_glass(p, r, 32.0);
             // play / pause
             let pc = egui::pos2(r.left() + 34.0, r.center().y);
             let pr = egui::Rect::from_center_size(pc, egui::vec2(44.0, 44.0));
@@ -595,13 +620,13 @@ impl SettingsPanel {
             let sr = egui::Rect::from_min_size(egui::pos2(x - sw, r.center().y - 15.0), egui::vec2(sw, 30.0));
             x = sr.left() - 10.0;
             let label = format!("{}×", trim_num(sp));
-            let sb = ui.put(sr, |ui: &mut Ui| glass::chip(ui, &label, false)).on_hover_text("Speed: click to change");
+            let sb = ui.put(sr, |ui: &mut Ui| glass::chip(ui, &label, false)).on_hover_text("Speed: click for faster, right-click for slower");
+            const STEPS: [f64; 7] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
             if sb.clicked() {
-                const STEPS: [f64; 5] = [0.5, 0.75, 1.0, 1.25, 1.5];
-                s.playback.speed = STEPS.iter().copied().find(|v| *v > sp + 0.001).unwrap_or(STEPS[0]);
+                s.playback.speed = STEPS.iter().copied().find(|v| *v > sp + 0.001).unwrap_or(STEPS[STEPS.len() - 1]);
             }
             if sb.secondary_clicked() {
-                s.playback.speed = 1.0;
+                s.playback.speed = STEPS.iter().rev().copied().find(|v| *v < sp - 0.001).unwrap_or(STEPS[0]);
             }
             // title, time and progress
             let tx = r.left() + 68.0;
@@ -650,7 +675,7 @@ impl SettingsPanel {
 
     /// First start: what the app does and how to begin.
     fn welcome(&mut self, ctx: &egui::Context, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
-        egui::Window::new("welcome")
+        let shown = egui::Window::new("welcome")
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
@@ -707,18 +732,23 @@ impl SettingsPanel {
                 });
                 let _ = s;
             });
+        if let Some(r) = shown {
+            self.glass.push((r.response.rect, 22.0));
+        }
     }
 
     fn tab_presets(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
         ui.label(RichText::new("Pick a look. Your keyboard, sound and learning settings stay as they are.").color(glass::DIM));
         ui.add_space(8.0);
+        self.want_thumbs = true;
         let cols = ((ui.available_width() + 12.0) / 200.0).floor().clamp(1.0, 3.0) as usize;
         let w = (ui.available_width() - 12.0 * (cols as f32 - 1.0)) / cols as f32;
         egui::Grid::new("preset-cards").spacing([12.0, 12.0]).show(ui, |ui| {
             for (i, name) in info.presets.iter().enumerate() {
                 let path = info.preset_paths.get(i).cloned().unwrap_or_default();
                 let sw = self.swatches.entry(path.clone()).or_insert_with(|| preset_swatch(&path)).clone();
-                if preset_card(ui, w, &pretty_preset(name), &sw, info.active_preset == Some(i)).clicked() {
+                let thumb = info.thumbs.get(&path).copied();
+                if preset_card(ui, w, &pretty_preset(name), &sw, thumb, info.active_preset == Some(i)).clicked() {
                     acts.push(UiAction::ApplyPreset(i));
                 }
                 if (i + 1) % cols == 0 {
@@ -1352,6 +1382,9 @@ impl SettingsPanel {
             }
             if ui.button("Add a folder...").clicked() {
                 self.pick(Pick::Folder);
+            }
+            if ui.button("Add a song pack (.zip)...").on_hover_text("Its songs get their own section here. You can also drop the .zip on the window.").clicked() {
+                self.pick(Pick::Pack);
             }
             if ui.button("Rescan").clicked() {
                 self.library = None;
@@ -2028,7 +2061,7 @@ fn tab_about(ui: &mut Ui, info: &UiInfo, s: &mut Settings, acts: &mut Vec<UiActi
     toggle(ui, &mut s.updates.check_automatically, "Check for updates when the app starts");
     section(ui, "Credits");
     ui.weak("Piano sound: Yamaha C5 Grand SoundFont, based on the Salamander Grand Piano samples by Alexander Holm, SoundFont by John Nebauer (CC-BY 3.0).");
-    ui.weak("Text: Inter (OFL), DejaVu Sans, GNU FreeSerif clefs. Full list in CREDITS.md.");
+    ui.weak("Text: Onest and Inter (OFL), DejaVu Sans, GNU FreeSerif clefs. Full list in CREDITS.md.");
     section(ui, "Files");
     ui.weak(format!("Settings folder: {}", info.base_dir.display()));
     if ui.button("Open settings folder").clicked() {
@@ -2275,68 +2308,33 @@ fn hex32(s: &str) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-/// A clickable card: a little live preview of the look's notes falling onto keys, and its name.
-fn preset_card(ui: &mut Ui, w: f32, name: &str, sw: &[Color32], active: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 124.0), egui::Sense::click());
+/// A clickable card: the look's preview picture (drawn by the app itself) and its name.
+fn preset_card(ui: &mut Ui, w: f32, name: &str, sw: &[Color32], thumb: Option<egui::TextureId>, active: bool) -> egui::Response {
+    let pw = w - 12.0;
+    let ph = (pw * crate::thumbs::H as f32 / crate::thumbs::W as f32).round();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ph + 12.0 + 34.0), egui::Sense::click());
     if !ui.is_rect_visible(rect) {
         return resp;
     }
     let hot = resp.hovered();
     let p = ui.painter();
-    p.rect_filled(rect, 16.0, if hot { glass::tint(16) } else { glass::tint(8) });
-    // preview
-    let pv = egui::Rect::from_min_max(rect.min + egui::vec2(6.0, 6.0), egui::pos2(rect.right() - 6.0, rect.bottom() - 36.0));
-    let bg = sw.first().copied().unwrap_or(Color32::BLACK);
-    let notes: Vec<Color32> = if sw.len() > 1 { sw[1..].to_vec() } else { vec![glass::ACCENT] };
-    let pp = ui.painter_at(pv);
-    {
-        let top = Color32::from_rgb(bg.r() / 3 + 4, bg.g() / 3 + 3, bg.b() / 3 + 10);
-        let bot = Color32::from_rgb(bg.r().saturating_add(10), bg.g().saturating_add(8), bg.b().saturating_add(22));
-        pp.add(egui::Shape::mesh(rounded_gradient(pv, 10.0, top, bot)));
-    }
-    let keys_h = 12.0;
-    let kb_top = pv.bottom() - keys_h - 4.0;
-    let lanes = 14usize;
-    let kx = pv.left() + 5.0;
-    let lw = (pv.width() - 10.0) / lanes as f32;
-    let seed = name.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
-    let t = ui.input(|i| i.time) as f32;
-    let speed = 26.0;
-    let span = kb_top - pv.top();
-    let mut lit: Vec<(usize, Color32)> = vec![];
-    for i in 0..9u32 {
-        let h = seed.wrapping_mul(2654435761).wrapping_add(i.wrapping_mul(40503)) ^ (i * 7919);
-        let lane = (h % lanes as u32) as usize;
-        let len = 12.0 + (h >> 8) as f32 % 26.0;
-        let period = span + len + 30.0;
-        let off = (i as f32 * 37.0 + (h >> 16) as f32 % 50.0) % period;
-        let y_bot = (t * speed + off) % period - 10.0;
-        let y1 = pv.top() + y_bot;
-        let y0 = y1 - len;
-        let col = notes[(i as usize + (seed as usize)) % notes.len()];
-        let x0 = kx + lane as f32 * lw + 2.0;
-        let nr = egui::Rect::from_min_max(egui::pos2(x0, y0.max(pv.top() - 40.0)), egui::pos2(x0 + lw - 4.0, y1.min(kb_top)));
-        if nr.height() <= 0.5 {
-            continue;
+    p.rect_filled(rect, 16.0, if hot { glass::tint(18) } else { glass::tint(8) });
+    let pv = egui::Rect::from_min_size(rect.min + egui::vec2(6.0, 6.0), egui::vec2(pw, ph));
+    match thumb {
+        Some(id) => {
+            egui::Image::new((id, pv.size())).corner_radius(10).paint_at(ui, pv);
         }
-        let glow = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 50);
-        pp.rect_filled(nr.expand(3.0), 5.0, glow);
-        pp.rect_filled(nr, 3.0, col);
-        if y1 >= kb_top - 1.0 {
-            lit.push((lane, col));
-        }
-    }
-    // the keys
-    for k in 0..lanes {
-        let kr = egui::Rect::from_min_size(egui::pos2(kx + k as f32 * lw + 0.5, kb_top + 1.0), egui::vec2(lw - 1.0, keys_h));
-        let on = lit.iter().find(|l| l.0 == k).map(|l| l.1);
-        pp.rect_filled(kr, 1.5, on.unwrap_or(Color32::from_rgb(226, 224, 236)));
-        if let Some(c) = on {
-            pp.rect_filled(egui::Rect::from_min_max(egui::pos2(kr.left() - 2.0, kb_top - 6.0), egui::pos2(kr.right() + 2.0, kb_top + 1.0)), 3.0, Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 90));
+        None => {
+            // still being drawn: the look's colors, gently pulsing
+            let bg = sw.first().copied().unwrap_or(Color32::BLACK);
+            let c = sw.get(1).copied().unwrap_or(glass::ACCENT);
+            let t = (ui.input(|i| i.time) * 2.0).sin() as f32 * 0.5 + 0.5;
+            let top = Color32::from_rgb(bg.r() / 2, bg.g() / 2, bg.b() / 2);
+            let bot = glass::lerp_color(bg, c, 0.10 + 0.10 * t);
+            p.add(egui::Shape::mesh(glass::rounded_gradient(pv, 10.0, top, bot, false)));
         }
     }
     p.rect_stroke(pv, 10.0, egui::Stroke::new(1.0, glass::tint(18)), egui::StrokeKind::Inside);
-    // name
     let ny = rect.bottom() - 18.0;
     p.text(egui::pos2(rect.left() + 14.0, ny), egui::Align2::LEFT_CENTER, name, glass::semibold(14.0), glass::INK);
     if active {
@@ -2353,27 +2351,4 @@ fn preset_card(ui: &mut Ui, w: f32, name: &str, sw: &[Color32], active: bool) ->
     };
     p.rect_stroke(rect, 16.0, stroke, egui::StrokeKind::Inside);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// A rounded rectangle filled with a top-to-bottom gradient.
-fn rounded_gradient(r: egui::Rect, rad: f32, top: Color32, bot: Color32) -> egui::Mesh {
-    let mut pts = vec![];
-    let corners = [(r.right() - rad, r.bottom() - rad, 0.0f32), (r.left() + rad, r.bottom() - rad, 90.0), (r.left() + rad, r.top() + rad, 180.0), (r.right() - rad, r.top() + rad, 270.0)];
-    for (cx, cy, a0) in corners {
-        for i in 0..=6 {
-            let a = (a0 + 90.0 * i as f32 / 6.0).to_radians();
-            pts.push(egui::pos2(cx + a.cos() * rad, cy + a.sin() * rad));
-        }
-    }
-    let col = |y: f32| glass::lerp_color(top, bot, ((y - r.top()) / r.height()).clamp(0.0, 1.0));
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(r.center(), col(r.center().y));
-    for p in &pts {
-        mesh.colored_vertex(*p, col(p.y));
-    }
-    let n = pts.len() as u32;
-    for i in 0..n {
-        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
-    }
-    mesh
 }

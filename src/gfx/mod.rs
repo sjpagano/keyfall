@@ -162,11 +162,16 @@ struct PostParams {
     fx2: [f32; 4],
     duo_lo: [f32; 4],
     duo_hi: [f32; 4],
+    /// composite: frosted-glass panels (x0, y0, x1, y1 in pixels)
+    glass: [[f32; 4]; 6],
+    /// their corner radii (six), then the number of panels
+    glass_r: [[f32; 4]; 2],
 }
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const MAX_MIPS: usize = 8;
 const STREAK_PASSES: usize = 3;
+const GLASS_LEVELS: usize = 3;
 
 struct Targets {
     scene: wgpu::TextureView,
@@ -183,6 +188,9 @@ struct Targets {
     shafts: wgpu::TextureView,
     bg_shafts: wgpu::BindGroup,
     bg_composite: wgpu::BindGroup,
+    /// the scene at 1/2, 1/4 and 1/8 size, blurred, for frosted-glass menus
+    glass: Vec<(wgpu::TextureView, (u32, u32))>,
+    bg_glass: Vec<wgpu::BindGroup>,
 }
 
 /// An off-screen render target for video export.
@@ -203,6 +211,8 @@ pub struct UiPaint {
     pub prims: Vec<egui::ClippedPrimitive>,
     pub textures: egui::TexturesDelta,
     pub ppp: f32,
+    /// frosted-glass areas under the menus: x0, y0, x1, y1, corner radius (pixels)
+    pub glass: Vec<[f32; 5]>,
 }
 
 pub struct Gfx {
@@ -235,6 +245,7 @@ pub struct Gfx {
     dirt: wgpu::TextureView,
     u_bright: wgpu::Buffer,
     u_down: Vec<wgpu::Buffer>,
+    u_glass: Vec<wgpu::Buffer>,
     u_up: Vec<wgpu::Buffer>,
     u_streak: Vec<wgpu::Buffer>,
     u_composite: wgpu::Buffer,
@@ -445,6 +456,7 @@ impl Gfx {
                 tex_entry(4),
                 tex_entry(5),
                 tex_entry(6),
+                tex_entry(7),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -532,6 +544,7 @@ impl Gfx {
         let u_composite = ubuf("u-composite");
         let u_image = ubuf("u-image");
         let u_shafts = ubuf("u-shafts");
+        let u_glass: Vec<_> = (0..GLASS_LEVELS).map(|_| ubuf("u-glass")).collect();
         let dirt = make_dirt(&device, &queue);
 
         let targets = make_targets(
@@ -544,6 +557,7 @@ impl Gfx {
             &u_streak,
             &u_composite,
             &u_shafts,
+            &u_glass,
             &dirt,
             config.width,
             config.height,
@@ -575,6 +589,7 @@ impl Gfx {
             p_streak,
             p_shafts,
             u_shafts,
+            u_glass,
             dirt,
             u_bright,
             u_down,
@@ -626,6 +641,7 @@ impl Gfx {
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: self.u_image.as_entire_binding() },
             ],
@@ -733,6 +749,7 @@ impl Gfx {
             &self.u_streak,
             &self.u_composite,
             &self.u_shafts,
+            &self.u_glass,
             &self.dirt,
             w,
             h,
@@ -795,12 +812,20 @@ impl Gfx {
             &self.u_streak,
             &self.u_composite,
             &self.u_shafts,
+            &self.u_glass,
             &self.dirt,
             w,
             h,
         );
         let bgra = matches!(self.config.format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
         Offscreen { w, h, tex, view, buf, row, targets: Some(targets), fluid: None, bgra }
+    }
+
+    /// Render a look's preview picture: like `render_offscreen`, without the user's background picture.
+    pub fn render_preview(&mut self, off: &mut Offscreen, list: &DrawList, s: &Settings, time: f32, out: &mut Vec<u8>) {
+        let bg = self.bg_image.take();
+        self.render_offscreen(off, list, s, time, out);
+        self.bg_image = bg;
     }
 
     /// Render one frame off screen and read it back as tightly packed 4-byte pixels
@@ -904,6 +929,21 @@ impl Gfx {
         };
         comp.duo_lo = [dlo[0], dlo[1], dlo[2], 1.0];
         comp.duo_hi = [dhi[0], dhi[1], dhi[2], 1.0];
+        let glass_n = ui.as_ref().map_or(0, |u| u.glass.len().min(6));
+        if let Some(u) = &ui {
+            for (i, g) in u.glass.iter().take(6).enumerate() {
+                comp.glass[i] = [g[0], g[1], g[2], g[3]];
+                comp.glass_r[i / 4][i % 4] = g[4];
+            }
+        }
+        comp.glass_r[1][2] = glass_n as f32;
+        if glass_n > 0 {
+            for i in 0..GLASS_LEVELS {
+                let (sw, sh) = if i == 0 { (w, h) } else { self.targets.glass[i - 1].1 };
+                let pg = PostParams { texel: [1.0 / sw as f32, 1.0 / sh as f32], ..Default::default() };
+                self.queue.write_buffer(&self.u_glass[i], 0, bytemuck::bytes_of(&pg));
+            }
+        }
         comp.pad2 = [if shafts_on { s.post.light_shafts * 1.5 } else { 0.0 }, if bloom_on { s.post.lens_dirt.max(0.0) } else { 0.0 }];
         if bloom_on {
             let mut p = base;
@@ -1038,6 +1078,11 @@ impl Gfx {
             });
             self.draw_batches(&mut pass, &list.batches[split..]);
         }
+        if glass_n > 0 {
+            for i in 0..GLASS_LEVELS {
+                fullscreen(&mut enc, &self.targets.glass[i].0, &self.p_down, &self.targets.bg_glass[i], "glass-blur");
+            }
+        }
         fullscreen(&mut enc, view, &self.p_composite, &self.targets.bg_composite, "composite");
         let mut extra_cmds = Vec::new();
         if let Some(ui) = &ui {
@@ -1145,6 +1190,7 @@ fn make_targets(
     u_streak: &[wgpu::Buffer],
     u_composite: &wgpu::Buffer,
     u_shafts: &wgpu::Buffer,
+    u_glass: &[wgpu::Buffer],
     dirt: &wgpu::TextureView,
     w: u32,
     h: u32,
@@ -1164,11 +1210,20 @@ fn make_targets(
     let streak = [make_tex(device, streak_size.0, streak_size.1, "streak-a"), make_tex(device, streak_size.0, streak_size.1, "streak-b")];
     let shafts_size = mips.get(1).map(|m| m.1).unwrap_or(mips[0].1);
     let shafts = make_tex(device, shafts_size.0, shafts_size.1, "shafts");
+    let mut glass = Vec::new();
+    let (mut gw, mut gh) = (w, h);
+    for _ in 0..GLASS_LEVELS {
+        gw = (gw / 2).max(1);
+        gh = (gh / 2).max(1);
+        glass.push((make_tex(device, gw, gh, "glass"), (gw, gh)));
+    }
+    let glass_last = &glass[GLASS_LEVELS - 1].0;
     let bg5 = |a: &wgpu::TextureView,
                b: &wgpu::TextureView,
                c: &wgpu::TextureView,
                d: &wgpu::TextureView,
                e: &wgpu::TextureView,
+               g: &wgpu::TextureView,
                u: &wgpu::Buffer| {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("post"),
@@ -1179,12 +1234,13 @@ fn make_targets(
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(c) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(d) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(e) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(g) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: u.as_entire_binding() },
             ],
         })
     };
-    let bg = |a: &wgpu::TextureView, b: &wgpu::TextureView, c: &wgpu::TextureView, u: &wgpu::Buffer| bg5(a, b, c, a, a, u);
+    let bg = |a: &wgpu::TextureView, b: &wgpu::TextureView, c: &wgpu::TextureView, u: &wgpu::Buffer| bg5(a, b, c, a, a, a, u);
     let n = mips.len();
     let bg_down = (0..n.saturating_sub(1)).map(|i| bg(&mips[i].0, &mips[i].0, &mips[i].0, &u_down[i])).collect();
     let bg_up = (0..n.saturating_sub(1)).map(|i| bg(&mips[i + 1].0, &mips[i + 1].0, &mips[i + 1].0, &u_up[i])).collect();
@@ -1196,10 +1252,19 @@ fn make_targets(
         })
         .collect();
     // after STREAK_PASSES passes writing streak[(i+1)%2], the last result is in streak[STREAK_PASSES % 2]
-    let bg_composite = bg5(&scene, &mips[0].0, &streak[STREAK_PASSES % 2], &shafts, dirt, u_composite);
+    let bg_composite = bg5(&scene, &mips[0].0, &streak[STREAK_PASSES % 2], &shafts, dirt, glass_last, u_composite);
     let bg_shafts = bg(src, src, src, u_shafts);
+    let bg_glass = (0..GLASS_LEVELS)
+        .map(|i| {
+            let from = if i == 0 { &scene } else { &glass[i - 1].0 };
+            bg(from, from, from, &u_glass[i])
+        })
+        .collect();
+    let bg_bright = bg(&scene, &scene, &scene, u_bright);
     Targets {
-        bg_bright: bg(&scene, &scene, &scene, u_bright),
+        glass,
+        bg_glass,
+        bg_bright,
         mips,
         bg_down,
         bg_up,

@@ -39,6 +39,8 @@ clips are kept.
 - **Play a song**: pick one in Menu > Songs (a few free songs are included), or drag a MIDI (`.mid`)
   or MusicXML (`.musicxml`, `.mxl`) file onto the window. Put your own songs in the `songs` folder, or
   add the folder you keep them in. MusicXML is what notation apps such as MuseScore export.
+  A song pack (a `.zip` of songs) can be added from Menu > Songs or dropped on the window; it gets its
+  own section in the library.
 - **Learn a song**: press Learn next to it in Menu > Songs, or open it and go to Menu > Learn.
 - **Read the music**: Menu > Learn > Sheet music shows the song as a printed page with a cursor.
 
