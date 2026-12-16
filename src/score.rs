@@ -154,6 +154,33 @@ pub fn spell(pitch: u8, fifths: i8) -> (i32, i8) {
     ((pitch as i32 / 12 - 1) * 7 + deg, alter)
 }
 
+/// The key `k` semitones away from `fifths`, as few sharps or flats as possible.
+pub fn transpose_key(fifths: i8, k: i32) -> i8 {
+    let pc = (fifths as i32 * 7 + k).rem_euclid(12);
+    (-7i32..=7)
+        .filter(|f| (f * 7).rem_euclid(12) == pc)
+        .min_by_key(|f| (f.abs(), if k < 0 { *f } else { -*f }))
+        .unwrap_or(0) as i8
+}
+
+/// The same music `k` semitones higher (or lower), spelled for the new key.
+pub fn transpose(sc: &Score, k: i32) -> Score {
+    let mut out = sc.clone();
+    for m in &mut out.measures {
+        m.fifths = transpose_key(m.fifths, k);
+        for it in &mut m.items {
+            for h in &mut it.heads {
+                h.pitch = (h.pitch as i32 + k).clamp(0, 127) as u8;
+                let (step, alter) = spell(h.pitch, m.fifths);
+                h.step = step;
+                h.alter = alter;
+            }
+        }
+    }
+    finish(&mut out);
+    out
+}
+
 /// Alteration the key signature gives each letter (C = 0 ... B = 6).
 pub fn key_alters(fifths: i8) -> [i8; 7] {
     const SHARPS: [usize; 7] = [3, 0, 4, 1, 5, 2, 6];
@@ -435,6 +462,16 @@ pub fn from_midi(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn transposed_keys() {
+        use super::transpose_key;
+        assert_eq!(transpose_key(0, 2), 2); // C -> D
+        assert_eq!(transpose_key(0, -2), -2); // C -> Bb
+        assert_eq!(transpose_key(-3, 3), 6); // Eb -> F#
+        assert_eq!(transpose_key(1, -1), -6); // G -> Gb
+        assert_eq!(transpose_key(0, 12), 0);
+    }
+
     use super::*;
 
     #[test]

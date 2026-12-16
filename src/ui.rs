@@ -78,6 +78,7 @@ fn tab_name(t: Tab) -> &'static str {
 #[derive(Clone, Copy)]
 enum Pick {
     Pack,
+    LearnFile,
     Soundfont,
     Midi,
     Image,
@@ -117,6 +118,8 @@ pub enum UiAction {
     OpenUrl(String),
     /// open a song for learning: loaded and paused, ready to start
     LearnSong(PathBuf),
+    /// open a song to listen to (learning off)
+    ListenSong(PathBuf),
 }
 
 /// Update / download state for the menu.
@@ -183,6 +186,8 @@ pub struct SettingsPanel {
     pub glass: Vec<(egui::Rect, f32)>,
     /// the look gallery is on screen (so its previews should be made)
     pub want_thumbs: bool,
+    /// the keyboard shortcuts card is open
+    pub show_keys: bool,
     song_bar_hover: bool,
     library: Option<Vec<crate::library::Entry>>,
     lib_query: String,
@@ -210,6 +215,7 @@ impl SettingsPanel {
             open: false,
             glass: Vec::new(),
             want_thumbs: false,
+            show_keys: false,
             song_bar_hover: false,
             library: None,
             lib_query: String::new(),
@@ -316,7 +322,7 @@ impl SettingsPanel {
             let d = rfd::FileDialog::new();
             let d = match what {
                 Pick::Soundfont => d.add_filter("SoundFont", &["sf2"]).set_title("Choose a SoundFont"),
-                Pick::Midi => d.add_filter("Song (MIDI or MusicXML)", &["mid", "midi", "kar", "musicxml", "mxl", "xml"]).set_title("Open a song"),
+                Pick::Midi | Pick::LearnFile => d.add_filter("Song (MIDI or MusicXML)", &["mid", "midi", "kar", "musicxml", "mxl", "xml"]).set_title("Open a song"),
                 Pick::Image => d
                     .add_filter("Picture or video", &["png", "jpg", "jpeg", "webp", "bmp", "mp4", "mov", "m4v", "webm", "mkv", "avi", "gif", "wmv"])
                     .set_title("Background picture or video"),
@@ -386,7 +392,9 @@ impl SettingsPanel {
                     let ps = p.to_string_lossy().into_owned();
                     match what {
                         Pick::Soundfont => set_soundfont(s, &ps),
-                        Pick::Midi | Pick::Pack => acts.push(UiAction::OpenMidi(p)),
+                        Pick::Midi => acts.push(UiAction::ListenSong(p)),
+                        Pick::Pack => acts.push(UiAction::OpenMidi(p)),
+                        Pick::LearnFile => acts.push(UiAction::LearnSong(p)),
                         Pick::Image => s.background.image = ps,
                         Pick::Folder => {
                             if !s.library.folders.contains(&ps) {
@@ -441,8 +449,11 @@ impl SettingsPanel {
         if info.show_welcome && !self.open {
             self.welcome(&ctx, s, info, &mut acts);
         }
+        if self.show_keys {
+            self.keys_card(&ctx, shift);
+        }
         let recent = self.last_mouse_move.elapsed().as_secs_f32() < 2.5 || self.started.elapsed().as_secs_f32() < 6.0;
-        let welcome = info.show_welcome && !self.open;
+        let welcome = (info.show_welcome && !self.open) || self.show_keys;
         if let (Some(song), false) = (&info.song, welcome) {
             if recent || self.song_bar_hover || !song.3 || self.open {
                 self.play_dock(&ctx, scr, panel, s, info, &mut acts);
@@ -488,6 +499,16 @@ impl SettingsPanel {
             p.rect_filled(rail, egui::CornerRadius { nw: 20, sw: 20, ne: 0, se: 0 }, Color32::from_black_alpha(28));
             p.vline(rail.right(), rail.y_range(), egui::Stroke::new(1.0, glass::tint(14)));
             p.text(egui::pos2(rail.center().x, rail.bottom() - 16.0), egui::Align2::CENTER_CENTER, format!("v{}", crate::appinfo::VERSION), egui::FontId::proportional(11.0), glass::FAINT);
+            {
+                let kr = egui::Rect::from_center_size(egui::pos2(rail.center().x, rail.bottom() - 50.0), egui::vec2(34.0, 34.0));
+                let kb = ui.interact(kr, ui.scope_id().with("keys-help"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Keyboard shortcuts (?)");
+                let p = ui.painter();
+                p.circle_stroke(kr.center(), 13.0, egui::Stroke::new(1.5, if kb.hovered() { glass::INK } else { glass::DIM }));
+                p.text(kr.center(), egui::Align2::CENTER_CENTER, "?", glass::semibold(15.0), if kb.hovered() { glass::INK } else { glass::DIM });
+                if kb.clicked() {
+                    self.show_keys = !self.show_keys;
+                }
+            }
             let mut y = rail.top() + 14.0;
             for (name, ic, tabs) in GROUPS {
                 let ir = egui::Rect::from_min_size(egui::pos2(rail.left() + 8.0, y), egui::vec2(RAIL_W - 16.0, 60.0));
@@ -631,25 +652,11 @@ impl SettingsPanel {
             // title, time and progress
             let tx = r.left() + 68.0;
             let title_w = ((x - tx) * 0.36).clamp(90.0, 190.0);
-            let p = ui.painter();
-            let g = p.layout(name.clone(), glass::semibold(14.5), glass::INK, f32::INFINITY);
+            let mut job = egui::text::LayoutJob::single_section(name.clone(), egui::TextFormat::simple(glass::semibold(14.5), glass::INK));
+            job.wrap = egui::text::TextWrapping { max_width: title_w, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+            let g = ui.fonts_mut(|f| f.layout_job(job));
             let shown = self.bar_seek_drag.unwrap_or(pos.clamp(0.0, dur.max(0.1)));
-            let clip = egui::Rect::from_min_max(egui::pos2(tx, r.top()), egui::pos2(tx + title_w, r.bottom()));
-            ui.painter_at(clip).galley(egui::pos2(tx, r.center().y - 18.0), g, glass::INK);
-            if name.len() > 1 && clip.width() < 190.0 {
-                // fade long titles out instead of cutting them
-                let fade = egui::Rect::from_min_max(egui::pos2(clip.right() - 18.0, r.center().y - 18.0), egui::pos2(clip.right(), r.center().y));
-                let mut mesh = egui::Mesh::default();
-                let c0 = Color32::TRANSPARENT;
-                let c1 = Color32::from_rgb(22, 19, 48);
-                mesh.colored_vertex(fade.left_top(), c0);
-                mesh.colored_vertex(fade.right_top(), c1);
-                mesh.colored_vertex(fade.left_bottom(), c0);
-                mesh.colored_vertex(fade.right_bottom(), c1);
-                mesh.add_triangle(0, 1, 2);
-                mesh.add_triangle(1, 2, 3);
-                ui.painter().add(egui::Shape::mesh(mesh));
-            }
+            ui.painter().galley(egui::pos2(tx, r.center().y - 18.0), g, glass::INK);
             ui.painter().text(egui::pos2(tx, r.center().y + 10.0), egui::Align2::LEFT_CENTER, format!("{} / {}", mmss(shown), mmss(*dur)), egui::FontId::proportional(12.5), glass::DIM);
             let bar_x = tx + title_w + 10.0;
             let bar = egui::Rect::from_min_max(egui::pos2(bar_x, r.center().y - 14.0), egui::pos2(x, r.center().y + 14.0));
@@ -671,6 +678,61 @@ impl SettingsPanel {
             }
         });
         self.song_bar_hover = r.response.contains_pointer() || r.response.hovered();
+    }
+
+    /// Every keyboard shortcut on one card (the ? key).
+    fn keys_card(&mut self, ctx: &egui::Context, shift: f32) {
+        const KEYS: [(&str, &str); 13] = [
+            ("Space", "Play or pause the song"),
+            ("Left / Right", "Back or forward 5 seconds"),
+            ("Home", "Back to the start of the song"),
+            ("Up / Down", "Faster or slower falling notes"),
+            ("Tab or F1", "Open or close the menu"),
+            ("Esc", "Close the menu, this card, or fullscreen"),
+            ("F11 or Alt+Enter", "Fullscreen"),
+            ("F8", "Save the last stretch of your playing as a clip"),
+            ("Enter", "Watch your last Learn take (on the results card)"),
+            ("F2", "Computer keyboard plays notes on or off"),
+            ("Z S X D C ...", "Lower octave of notes (computer keyboard on)"),
+            ("Q 2 W 3 E ...", "Upper octave; Shift is the sustain pedal"),
+            ("Page Up / Down", "Move the computer keyboard an octave"),
+        ];
+        let shown = egui::Window::new("keys")
+            .title_bar(false)
+            .resizable(false)
+            .collapsible(false)
+            .anchor(egui::Align2::CENTER_TOP, [shift, 40.0])
+            .fixed_size([540.0, 0.0])
+            .frame(glass::glass_frame(22).fill(Color32::from_rgba_unmultiplied(24, 20, 54, 238)).inner_margin(egui::Margin::same(24)))
+            .show(ctx, |ui| {
+                ui.set_width(540.0);
+                ui.spacing_mut().item_spacing.y = 5.0;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Keyboard shortcuts").font(glass::semibold(22.0)).color(glass::INK));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if glass::icon_button(ui, Icon::Close, 32.0, "Close (Esc)").clicked() {
+                            self.show_keys = false;
+                        }
+                    });
+                });
+                ui.add_space(10.0);
+                for (k, what) in KEYS {
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(egui::vec2(150.0, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.set_min_width(150.0);
+                            egui::Frame::new().fill(glass::tint(18)).corner_radius(7).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
+                                ui.label(RichText::new(k).font(glass::semibold(13.0)).color(glass::INK));
+                            });
+                        });
+                        ui.label(RichText::new(what).color(glass::DIM));
+                    });
+                }
+                ui.add_space(4.0);
+                ui.label(RichText::new("Press ? to show or hide this card.").size(12.5).color(glass::FAINT));
+            });
+        if let Some(r) = shown {
+            self.glass.push((r.response.rect, 22.0));
+        }
     }
 
     /// First start: what the app does and how to begin.
@@ -1242,13 +1304,24 @@ impl SettingsPanel {
                     acts.push(UiAction::SeekTo(-s.playback.lead_in));
                 }
             }
-            if ui.button("Open a song...").clicked() {
-                self.pick(Pick::Midi);
+            if ui.button("Open a file...").clicked() {
+                self.pick(Pick::LearnFile);
             }
+        });
+        // pick a song to practice
+        let list_h = if info.song.is_some() { 220.0 } else { 320.0 };
+        egui::Frame::new().fill(Color32::from_black_alpha(40)).corner_radius(14).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::ScrollArea::vertical().id_salt("learn-songs").max_height(list_h).auto_shrink([false, true]).show(ui, |ui| {
+                ui.set_width(ui.available_width() - 10.0);
+                self.song_library(ui, s, info, acts, true);
+            });
         });
         let l = &mut s.learn;
         section(ui, "Mode");
-        glass::segmented(ui, &mut l.mode, &[("off", "Watch"), ("play", "Play along"), ("wait", "Wait for me")]);
+        if glass::segmented(ui, &mut l.mode, &[("off", "Watch"), ("play", "Play along"), ("wait", "Wait for me")]).changed() && l.mode != "off" {
+            l.last_mode = l.mode.clone();
+        }
         ui.label(RichText::new(match l.mode.as_str() {
             "play" => "Notes keep falling and every note is scored on timing.",
             "wait" => "The song stops until you press the right keys.",
@@ -1287,6 +1360,7 @@ impl SettingsPanel {
             }
         });
         nslider(ui, "Speed", &mut s.playback.speed, 0.1..=2.0);
+        transpose_row(ui, s);
         metronome_section(ui, s);
         let l = &mut s.learn;
         section(ui, "Practice a section");
@@ -1325,53 +1399,91 @@ impl SettingsPanel {
         ui.weak("Tip: turn on note names under Looks > Keys to see the letters while you learn.");
     }
 
-    fn song_library(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
-        section(ui, "Song library");
+    /// The song list. In Songs a click plays the song to listen to; in Learn (`learn`) it opens it
+    /// for practice. Sections fold up; starred songs are listed first.
+    fn song_library(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>, learn: bool) {
         if self.library.is_none() {
             self.library = Some(crate::library::scan(&info.base_dir, &s.library.folders));
         }
-        ui.add(egui::TextEdit::singleline(&mut self.lib_query).hint_text("Search songs").desired_width(ui.available_width() - 10.0));
+        ui.add(egui::TextEdit::singleline(&mut self.lib_query).hint_text("Search songs").desired_width(ui.available_width()));
         ui.add_space(4.0);
         let q = self.lib_query.trim().to_lowercase();
         let mut open: Option<(PathBuf, bool)> = None;
-        if q.is_empty() && !s.library.recent.is_empty() {
-            ui.label(RichText::new("Recent").size(12.5).color(Color32::from_rgb(160, 150, 200)));
-            let mut gone = Vec::new();
-            for r in s.library.recent.iter().take(6) {
-                let p = PathBuf::from(r);
-                if !p.is_file() {
-                    gone.push(r.clone());
-                    continue;
-                }
-                if let Some(learn) = song_row(ui, &crate::library::title(&p), "") {
-                    open = Some((p, learn));
-                }
+        let mut star: Option<String> = None;
+        let lib = self.library.clone().unwrap_or_default();
+        let title_of = |p: &Path| lib.iter().find(|e| e.path == p).map(|e| e.title.clone()).unwrap_or_else(|| crate::library::title(p));
+        // (heading, songs) in order: favorites, recent, then each folder
+        let mut groups: Vec<(String, Vec<(PathBuf, String)>)> = Vec::new();
+        if q.is_empty() {
+            s.library.favorites.retain(|f| Path::new(f).is_file());
+            s.library.recent.retain(|r| Path::new(r).is_file());
+            let favs: Vec<(PathBuf, String)> = s.library.favorites.iter().map(|f| (PathBuf::from(f), title_of(Path::new(f)))).collect();
+            if !favs.is_empty() {
+                groups.push(("Favorites".into(), favs));
             }
-            s.library.recent.retain(|r| !gone.contains(r));
-            ui.add_space(6.0);
+            let rec: Vec<(PathBuf, String)> = s.library.recent.iter().take(6).map(|r| (PathBuf::from(r), title_of(Path::new(r)))).collect();
+            if !rec.is_empty() {
+                groups.push(("Recent".into(), rec));
+            }
         }
-        let lib = self.library.as_deref().unwrap_or_default();
-        let mut group = "";
         let mut shown = 0;
         for e in lib.iter().filter(|e| q.is_empty() || e.matches(&q)) {
-            if shown >= 300 {
-                ui.weak("More songs match; type to narrow the list.");
+            if shown >= 400 {
                 break;
             }
-            if e.group != group {
-                group = &e.group;
-                ui.label(RichText::new(group).size(12.5).color(Color32::from_rgb(160, 150, 200)));
-            }
-            if let Some(learn) = song_row(ui, &e.title, "") {
-                open = Some((e.path.clone(), learn));
+            match groups.last_mut() {
+                Some(g) if g.0 == e.group && !(g.0 == "Favorites" || g.0 == "Recent") => g.1.push((e.path.clone(), e.title.clone())),
+                _ => groups.push((e.group.clone(), vec![(e.path.clone(), e.title.clone())])),
             }
             shown += 1;
         }
-        if shown == 0 && !q.is_empty() {
-            ui.weak("No songs match.");
+        for (name, songs) in &groups {
+            let folded = q.is_empty() && s.library.collapsed.contains(name);
+            if group_header(ui, name, songs.len(), folded) && q.is_empty() {
+                if folded {
+                    s.library.collapsed.retain(|c| c != name);
+                } else {
+                    s.library.collapsed.push(name.clone());
+                }
+            }
+            if folded {
+                continue;
+            }
+            for (path, title) in songs {
+                let ps = path.to_string_lossy().into_owned();
+                let fav = s.library.favorites.contains(&ps);
+                match song_row(ui, title, fav, learn, (name.as_str(), ps.as_str())) {
+                    Some(RowAct::Open) => open = Some((path.clone(), learn)),
+                    Some(RowAct::Learn) => open = Some((path.clone(), true)),
+                    Some(RowAct::Star) => star = Some(ps),
+                    None => {}
+                }
+            }
+            ui.add_space(4.0);
         }
-        if lib.iter().all(|e| e.group == crate::library::FREE_FOLDER) && q.is_empty() {
-            ui.weak("Put your own MIDI or MusicXML files in the songs folder, or add a folder you keep them in.");
+        if shown == 0 && !q.is_empty() {
+            ui.label(RichText::new("No songs match.").color(glass::DIM));
+        }
+        if let Some(f) = star {
+            if s.library.favorites.contains(&f) {
+                s.library.favorites.retain(|x| x != &f);
+            } else {
+                s.library.favorites.push(f);
+            }
+        }
+        if let Some((p, learn_it)) = open {
+            acts.push(if learn_it { UiAction::LearnSong(p) } else { UiAction::ListenSong(p) });
+            if learn_it {
+                self.tab = Tab::Learn;
+            }
+        }
+    }
+
+    /// Adding songs: files, folders, packs.
+    fn song_sources(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
+        let lib = self.library.as_deref().unwrap_or_default();
+        if lib.iter().all(|e| e.group == crate::library::FREE_FOLDER) {
+            ui.label(RichText::new("Put your own MIDI or MusicXML files in the songs folder, or add a folder you keep them in.").color(glass::DIM));
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button("Open a file...").clicked() {
@@ -1394,7 +1506,7 @@ impl SettingsPanel {
             let mut remove = None;
             for (i, f) in s.library.folders.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.weak(f);
+                    ui.label(RichText::new(f).color(glass::DIM));
                     if ui.small_button("Remove").clicked() {
                         remove = Some(i);
                     }
@@ -1405,16 +1517,7 @@ impl SettingsPanel {
                 self.library = None;
             }
         }
-        ui.weak("You can also drag a MIDI or MusicXML file onto the window.");
-        if let Some((p, learn)) = open {
-            acts.push(if learn { UiAction::LearnSong(p) } else { UiAction::OpenMidi(p) });
-            if learn {
-                if s.learn.mode == "off" {
-                    s.learn.mode = "play".into();
-                }
-                self.tab = Tab::Learn;
-            }
-        }
+        ui.label(RichText::new("You can also drag a MIDI or MusicXML file onto the window.").color(glass::DIM));
     }
 
     fn tab_playback(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
@@ -1443,9 +1546,13 @@ impl SettingsPanel {
             ui.label(RichText::new("Sheet music").strong());
             sheet_music_rows(ui, &mut s.learn);
         }
-        self.song_library(ui, s, info, acts);
+        section(ui, "Song library");
+        ui.label(RichText::new("Click a song to listen to it, or Learn to practice it. Click a heading to fold it up.").color(glass::DIM));
+        self.song_library(ui, s, info, acts, false);
+        self.song_sources(ui, s, info, acts);
         section(ui, "Playback");
         nslider(ui, "Speed", &mut s.playback.speed, 0.1..=3.0);
+        transpose_row(ui, s);
         nslider(ui, "Lead-in (s)", &mut s.playback.lead_in, 0.0..=10.0);
         toggle(ui, &mut s.playback.loop_playback, "Loop");
         toggle(ui, &mut s.playback.rising_notes_from_file, "Also show rising notes for file playback");
@@ -2199,31 +2306,62 @@ fn note_name(n: u8) -> String {
     format!("{}{}", N[(n % 12) as usize], n as i32 / 12 - 1)
 }
 
-/// One song in the library: click to play, or the Learn button. Some(true) = learn it.
-fn song_row(ui: &mut Ui, title: &str, detail: &str) -> Option<bool> {
+enum RowAct {
+    Open,
+    Learn,
+    Star,
+}
+
+/// A library section's heading; click to fold or unfold. Returns true when clicked.
+fn group_header(ui: &mut Ui, name: &str, n: usize, folded: bool) -> bool {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::click());
+    let p = ui.painter();
+    let col = if resp.hovered() { glass::INK } else { Color32::from_rgb(176, 168, 220) };
+    let c = egui::pos2(rect.left() + 9.0, rect.center().y);
+    let pts = if folded {
+        vec![c + egui::vec2(-2.5, -4.5), c + egui::vec2(2.5, 0.0), c + egui::vec2(-2.5, 4.5)]
+    } else {
+        vec![c + egui::vec2(-4.5, -2.0), c + egui::vec2(0.0, 2.5), c + egui::vec2(4.5, -2.0)]
+    };
+    p.add(egui::Shape::line(pts, egui::Stroke::new(1.8, col)));
+    p.text(egui::pos2(rect.left() + 22.0, rect.center().y), egui::Align2::LEFT_CENTER, name, glass::semibold(13.5), col);
+    p.text(egui::pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, n.to_string(), egui::FontId::proportional(12.5), glass::FAINT);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// One song in the library: a star, its title (click to open) and, in Songs, a Learn button.
+fn song_row(ui: &mut Ui, title: &str, fav: bool, learn_tab: bool, salt: (&str, &str)) -> Option<RowAct> {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 38.0), egui::Sense::click());
     let learn_rect = egui::Rect::from_min_size(egui::pos2(rect.right() - 70.0, rect.top() + 4.0), egui::vec2(64.0, 30.0));
-    let hot = resp.hovered() || ui.rect_contains_pointer(learn_rect);
+    let star_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 18.0, rect.center().y), egui::vec2(30.0, 30.0));
+    let hot = resp.hovered() || (!learn_tab && ui.rect_contains_pointer(learn_rect));
     if hot {
         ui.painter().rect_filled(rect, 10.0, glass::tint(12));
     }
-    let learn = ui.put(learn_rect, |ui: &mut Ui| glass::chip(ui, "Learn", false)).on_hover_text("Open it in the Learn page");
-    let p = ui.painter_at(rect);
-    let pl = egui::pos2(rect.left() + 12.0, rect.center().y);
-    let mut right = learn_rect.left() - 10.0;
-    if !detail.is_empty() {
-        let g = p.layout_no_wrap(detail.to_string(), egui::FontId::proportional(12.5), glass::FAINT);
-        right -= g.size().x;
-        p.galley(egui::pos2(right, rect.center().y - g.size().y / 2.0), g, glass::FAINT);
-        right -= 10.0;
-    }
+    let sb = ui.interact(star_rect, ui.scope_id().with(("star", salt)), egui::Sense::click());
+    let sb = sb.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if fav { "Remove from favorites" } else { "Add to favorites" });
+    let col = if fav {
+        Color32::from_rgb(255, 205, 90)
+    } else if sb.hovered() {
+        glass::INK
+    } else if hot {
+        glass::DIM
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 46)
+    };
+    glass::star(ui.painter(), star_rect.center(), 7.5, fav, col);
+    let learn = if learn_tab { None } else { Some(ui.put(learn_rect, |ui: &mut Ui| glass::chip(ui, "Learn", false)).on_hover_text("Practice it in Learn")) };
+    let right = if learn_tab { rect.right() - 10.0 } else { learn_rect.left() - 10.0 };
     let tp = ui.painter_at(egui::Rect::from_min_max(rect.min, egui::pos2(right, rect.bottom())));
-    tp.text(pl, egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(14.5), glass::INK);
-    if learn.clicked() {
-        Some(true)
+    tp.text(egui::pos2(rect.left() + 38.0, rect.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(14.5), glass::INK);
+    if sb.clicked() {
+        Some(RowAct::Star)
+    } else if learn.is_some_and(|l| l.clicked()) {
+        Some(RowAct::Learn)
     } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-        Some(false)
+        Some(RowAct::Open)
     } else {
         None
     }
@@ -2251,6 +2389,29 @@ fn seek_bar(ui: &mut Ui, pos: f64, dur: f64, drag: &mut Option<f64>, acts: &mut 
 fn mmss(t: f64) -> String {
     let t = t.max(0.0) as u64;
     format!("{}:{:02}", t / 60, t % 60)
+}
+
+/// Move the song up or down by semitones.
+fn transpose_row(ui: &mut Ui, s: &mut Settings) {
+    let t = &mut s.playback.transpose;
+    row(ui, "Transpose", |ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if glass::chip(ui, "  −  ", false).on_hover_text("Down a semitone").clicked() {
+            *t = (*t - 1).max(-12);
+        }
+        let label = match *t {
+            0 => "Original key".to_string(),
+            k if k > 0 => format!("+{k} semitone{}", if k == 1 { "" } else { "s" }),
+            k => format!("{k} semitone{}", if k == -1 { "" } else { "s" }),
+        };
+        ui.add_sized([118.0, 30.0], egui::Label::new(RichText::new(label).color(glass::INK)));
+        if glass::chip(ui, "  +  ", false).on_hover_text("Up a semitone").clicked() {
+            *t = (*t + 1).min(12);
+        }
+        if *t != 0 && glass::chip(ui, "Reset", false).clicked() {
+            *t = 0;
+        }
+    });
 }
 
 fn metronome_section(ui: &mut Ui, s: &mut Settings) {

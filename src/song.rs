@@ -144,6 +144,27 @@ impl Song {
         Song::from_parts(name, events, notes, t, Vec::new())
     }
 
+    /// The song `k` semitones higher (or lower). Notes pushed off the keyboard are dropped.
+    pub fn transposed(&self, k: i32) -> Song {
+        if k == 0 {
+            return self.clone();
+        }
+        let mut out = self.clone();
+        let ok = |p: u8| (0..=127).contains(&(p as i32 + k));
+        out.events.retain(|e| !matches!(e.bytes[0] & 0xF0, 0x80 | 0x90 | 0xA0) || ok(e.bytes[1]));
+        for e in &mut out.events {
+            if matches!(e.bytes[0] & 0xF0, 0x80 | 0x90 | 0xA0) {
+                e.bytes[1] = (e.bytes[1] as i32 + k) as u8;
+            }
+        }
+        // keep note indices (the sheet music points at them): park unplayable notes out of the way
+        for n in &mut out.notes {
+            n.pitch = (n.pitch as i32 + k).clamp(0, 127) as u8;
+        }
+        out.score = self.score.as_ref().map(|sc| Arc::new(crate::score::transpose(sc, k)));
+        out
+    }
+
     pub fn from_parts(name: String, events: Vec<SongEvent>, notes: Vec<SongNote>, duration: f64, beats: Vec<(f64, bool)>) -> Song {
         Song { name, events, notes, duration, beats, score: None, file_fingers: false }
     }
