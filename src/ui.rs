@@ -2,6 +2,7 @@
 //! next frame; the app auto-saves them to config.toml.
 
 use crate::audio::AudioEngine;
+use crate::glass::{self, toggle, Icon};
 use crate::settings::Settings;
 use egui::{Color32, RichText, Ui};
 use std::ops::RangeInclusive;
@@ -42,17 +43,33 @@ const TABS: [(Tab, &str); 13] = [
     (Tab::About, "About"),
 ];
 
-/// Navigation groups: (heading, tabs)
-const NAV: [(&str, &[Tab]); 3] = [
-    ("LOOK", &[Tab::Presets, Tab::Notes, Tab::Colors, Tab::Keyboard, Tab::Effects, Tab::Background]),
-    ("PLAY", &[Tab::Playback, Tab::Learn, Tab::Clips]),
-    ("SETUP", &[Tab::Sound, Tab::Devices, Tab::Video, Tab::About]),
+/// The menu's rail: (name, icon, its pages). Pages after the first show as tabs under the title.
+const GROUPS: [(&str, Icon, &[Tab]); 6] = [
+    ("Looks", Icon::Look, &[Tab::Presets, Tab::Notes, Tab::Colors, Tab::Keyboard, Tab::Effects, Tab::Background]),
+    ("Songs", Icon::Song, &[Tab::Playback]),
+    ("Learn", Icon::Learn, &[Tab::Learn]),
+    ("Clips", Icon::Clip, &[Tab::Clips]),
+    ("Sound", Icon::Sound, &[Tab::Sound, Tab::Devices]),
+    ("Settings", Icon::Gear, &[Tab::Video, Tab::About]),
 ];
+const PANEL_W: f32 = 560.0;
+const RAIL_W: f32 = 80.0;
 
-pub const ACCENT: Color32 = Color32::from_rgb(150, 120, 255);
-const ACCENT_SOFT: Color32 = Color32::from_rgb(190, 175, 255);
+fn chip_name(t: Tab) -> &'static str {
+    match t {
+        Tab::Presets => "Gallery",
+        Tab::Keyboard => "Keys",
+        _ => tab_name(t),
+    }
+}
+
+/// 1.0 -> "1", 0.75 -> "0.75"
+fn trim_num(v: f64) -> String {
+    let s = format!("{v:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 const PANEL_BG: Color32 = Color32::from_rgb(13, 12, 22);
-const CARD_BG: Color32 = Color32::from_rgb(24, 22, 38);
 
 fn tab_name(t: Tab) -> &'static str {
     TABS.iter().find(|x| x.0 == t).map_or("", |x| x.1)
@@ -121,6 +138,8 @@ pub struct ClipView {
 }
 
 pub struct UiInfo {
+    /// top and bottom of the window area that the keyboard leaves free, in points
+    pub free: (f32, f32),
     pub presets: Vec<String>,
     pub active_preset: Option<usize>,
     pub midi_connected: Vec<String>,
@@ -216,48 +235,60 @@ impl SettingsPanel {
     }
 
     pub fn style(ctx: &egui::Context) {
+        glass::install_fonts(ctx);
         let mut v = egui::Visuals::dark();
         v.panel_fill = PANEL_BG;
-        v.window_fill = Color32::from_rgb(20, 19, 32);
-        v.window_stroke = egui::Stroke::new(1.0, Color32::from_rgb(52, 48, 80));
-        v.window_corner_radius = egui::CornerRadius::same(12);
-        v.menu_corner_radius = egui::CornerRadius::same(8);
-        v.extreme_bg_color = Color32::from_rgb(12, 11, 20);
-        v.faint_bg_color = CARD_BG;
-        v.selection.bg_fill = Color32::from_rgb(92, 70, 200);
-        v.selection.stroke = egui::Stroke::new(1.0, ACCENT_SOFT);
-        v.hyperlink_color = ACCENT_SOFT;
+        v.window_fill = Color32::from_rgb(28, 24, 58);
+        v.window_stroke = glass::glass_stroke();
+        v.window_corner_radius = egui::CornerRadius::same(14);
+        v.window_shadow = egui::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(110) };
+        v.popup_shadow = v.window_shadow;
+        v.menu_corner_radius = egui::CornerRadius::same(12);
+        v.extreme_bg_color = Color32::from_rgba_unmultiplied(6, 4, 20, 150);
+        v.faint_bg_color = glass::tint(8);
+        v.selection.bg_fill = Color32::from_rgb(98, 80, 220);
+        v.selection.stroke = egui::Stroke::new(1.0, glass::ACCENT_LIGHT);
+        v.hyperlink_color = glass::ACCENT_LIGHT;
         v.slider_trailing_fill = true;
-        let r = egui::CornerRadius::same(7);
+        v.text_cursor.stroke = egui::Stroke::new(2.0, glass::ACCENT_LIGHT);
+        let r = egui::CornerRadius::same(10);
         let w = &mut v.widgets;
-        w.noninteractive.bg_fill = CARD_BG;
-        w.noninteractive.weak_bg_fill = CARD_BG;
-        w.noninteractive.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(40, 37, 60));
-        w.noninteractive.fg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(200, 198, 215));
-        w.inactive.bg_fill = Color32::from_rgb(36, 33, 56);
-        w.inactive.weak_bg_fill = Color32::from_rgb(36, 33, 56);
-        w.inactive.fg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(220, 218, 235));
-        w.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(70, 64, 104));
-        w.hovered.bg_fill = Color32::from_rgb(52, 46, 86);
-        w.hovered.weak_bg_fill = Color32::from_rgb(52, 46, 86);
-        w.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT);
-        w.active.bg_fill = Color32::from_rgb(78, 62, 150);
-        w.active.weak_bg_fill = Color32::from_rgb(78, 62, 150);
-        w.open.weak_bg_fill = Color32::from_rgb(52, 46, 86);
+        let none = egui::Stroke::NONE;
+        w.noninteractive.bg_fill = glass::tint(8);
+        w.noninteractive.weak_bg_fill = glass::tint(8);
+        w.noninteractive.bg_stroke = egui::Stroke::new(1.0, glass::tint(16));
+        w.noninteractive.fg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(206, 203, 230));
+        w.inactive.bg_fill = glass::tint(26);
+        w.inactive.weak_bg_fill = glass::tint(18);
+        w.inactive.fg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(232, 230, 250));
+        w.inactive.bg_stroke = none;
+        w.hovered.bg_fill = glass::tint(40);
+        w.hovered.weak_bg_fill = glass::tint(30);
+        w.hovered.bg_stroke = egui::Stroke::new(1.0, glass::tint(40));
+        w.hovered.fg_stroke = egui::Stroke::new(1.5, Color32::WHITE);
+        w.active.bg_fill = Color32::from_rgba_unmultiplied(139, 123, 255, 120);
+        w.active.weak_bg_fill = Color32::from_rgba_unmultiplied(139, 123, 255, 90);
+        w.active.bg_stroke = egui::Stroke::new(1.0, glass::ACCENT);
+        w.open.weak_bg_fill = glass::tint(30);
+        w.open.bg_stroke = egui::Stroke::new(1.0, glass::tint(40));
         for x in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
             x.corner_radius = r;
+            x.expansion = 0.0;
         }
         ctx.set_visuals(v);
         ctx.global_style_mut(|st| {
-            st.spacing.item_spacing = egui::vec2(8.0, 7.0);
-            st.spacing.button_padding = egui::vec2(10.0, 5.0);
-            st.spacing.interact_size.y = 24.0;
+            st.spacing.item_spacing = egui::vec2(8.0, 8.0);
+            st.spacing.button_padding = egui::vec2(14.0, 7.0);
+            st.spacing.interact_size.y = 30.0;
             st.spacing.slider_width = 190.0;
+            st.spacing.combo_height = 320.0;
+            st.spacing.scroll = egui::style::ScrollStyle { bar_width: 6.0, floating: true, ..egui::style::ScrollStyle::floating() };
             use egui::{FontId, TextStyle};
-            st.text_styles.insert(TextStyle::Body, FontId::proportional(14.0));
-            st.text_styles.insert(TextStyle::Button, FontId::proportional(14.0));
-            st.text_styles.insert(TextStyle::Heading, FontId::proportional(20.0));
-            st.text_styles.insert(TextStyle::Small, FontId::proportional(11.5));
+            st.text_styles.insert(TextStyle::Body, FontId::proportional(14.5));
+            st.text_styles.insert(TextStyle::Button, FontId::proportional(14.5));
+            st.text_styles.insert(TextStyle::Heading, glass::semibold(22.0));
+            st.text_styles.insert(TextStyle::Small, FontId::proportional(12.0));
+            st.text_styles.insert(TextStyle::Monospace, FontId::monospace(12.5));
         });
     }
 
@@ -353,27 +384,32 @@ impl SettingsPanel {
         }
 
         let ctx = root.ctx().clone();
+        let _ = root;
+        let scr = ctx.content_rect();
+        let panel = self.panel_rect(scr, info);
         // on-screen notes: export progress, update offer, short messages
-        egui::Area::new(egui::Id::unique("top-center")).anchor(egui::Align2::CENTER_TOP, [if self.open { -330.0 } else { 0.0 }, 14.0]).interactable(true).show(&ctx, |ui| {
+        let shift = if self.open { -(scr.right() - panel.left()) / 2.0 } else { 0.0 };
+        egui::Area::new(egui::Id::unique("top-center")).anchor(egui::Align2::CENTER_TOP, [shift, 18.0]).interactable(false).show(&ctx, |ui| {
             ui.vertical_centered(|ui| {
                 if let (Some((p, msg)), false) = (&info.export, self.open) {
-                    card_frame().show(ui, |ui| {
+                    glass::glass_frame(16).inner_margin(egui::Margin::same(16)).show(ui, |ui| {
                         ui.set_width(360.0);
-                        ui.label(RichText::new("Exporting video").strong());
-                        ui.add(egui::ProgressBar::new(*p).show_percentage());
-                        ui.weak(msg);
+                        ui.label(RichText::new("Exporting video").font(glass::semibold(15.0)).color(glass::INK));
+                        ui.add(egui::ProgressBar::new(*p).show_percentage().fill(glass::ACCENT));
+                        ui.label(RichText::new(msg).color(glass::DIM));
                     });
                 }
                 if let Some((text, age)) = &info.toast {
                     let a = (1.0 - (age - 2.2).max(0.0) / 0.4).clamp(0.0, 1.0);
                     if a > 0.0 {
                         egui::Frame::new()
-                            .fill(Color32::from_rgba_unmultiplied(20, 18, 34, (225.0 * a) as u8))
-                            .corner_radius(egui::CornerRadius::same(18))
-                            .inner_margin(egui::Margin::symmetric(16, 7))
+                            .fill(Color32::from_rgba_unmultiplied(20, 17, 46, (235.0 * a) as u8))
+                            .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, (30.0 * a) as u8)))
+                            .corner_radius(egui::CornerRadius::same(20))
+                            .inner_margin(egui::Margin::symmetric(18, 9))
                             .show(ui, |ui| {
                                 ui.add(
-                                    egui::Label::new(RichText::new(text).size(15.0).color(Color32::from_rgba_unmultiplied(235, 232, 250, (255.0 * a) as u8)))
+                                    egui::Label::new(RichText::new(text).size(15.0).color(Color32::from_rgba_unmultiplied(236, 235, 255, (255.0 * a) as u8)))
                                         .wrap_mode(egui::TextWrapMode::Extend),
                                 );
                             });
@@ -384,47 +420,29 @@ impl SettingsPanel {
         if info.show_welcome && !self.open {
             self.welcome(&ctx, s, info, &mut acts);
         }
-        if !self.open {
-            let recent = self.last_mouse_move.elapsed().as_secs_f32() < 2.5 || self.started.elapsed().as_secs_f32() < 6.0;
-            let update = info.update.available.is_some();
-            // song controls while a MIDI file is loaded
-            if let (Some((name, pos, dur, playing)), true) = (&info.song, recent || self.song_bar_hover) {
-                let r = egui::Area::new(egui::Id::unique("song-bar")).anchor(egui::Align2::LEFT_TOP, [14.0, 14.0]).show(&ctx, |ui| {
-                    card_frame().inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
-                        ui.set_width(420.0);
-                        ui.horizontal(|ui| {
-                            let label = if *playing { "Pause" } else { "Play" };
-                            if ui.add(egui::Button::new(label).min_size(egui::vec2(62.0, 26.0))).on_hover_text("Space").clicked() {
-                                acts.push(UiAction::PlayPause);
-                            }
-                            ui.vertical(|ui| {
-                                ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
-                                ui.horizontal(|ui| {
-                                    ui.weak(mmss(pos.max(0.0)));
-                                    ui.spacing_mut().slider_width = 230.0;
-                                    seek_bar(ui, *pos, *dur, &mut self.bar_seek_drag, &mut acts);
-                                    ui.weak(mmss(*dur));
-                                    if ui.small_button("Stop").clicked() {
-                                        acts.push(UiAction::StopSong);
-                                    }
-                                });
-                            });
-                        });
-                    });
-                });
-                self.song_bar_hover = r.response.contains_pointer();
+        let recent = self.last_mouse_move.elapsed().as_secs_f32() < 2.5 || self.started.elapsed().as_secs_f32() < 6.0;
+        if let Some(song) = &info.song {
+            if recent || self.song_bar_hover || !song.3 || self.open {
+                self.play_dock(&ctx, scr, panel, s, info, &mut acts);
+            } else {
+                self.song_bar_hover = false;
             }
+        } else {
+            self.song_bar_hover = false;
+        }
+        if !self.open {
+            let update = info.update.available.is_some();
             if recent || update {
-                egui::Area::new(egui::Id::unique("gear")).anchor(egui::Align2::RIGHT_TOP, [-14.0, 14.0]).show(&ctx, |ui| {
+                egui::Area::new(egui::Id::unique("menu-button")).anchor(egui::Align2::RIGHT_TOP, [-18.0, 18.0]).show(&ctx, |ui| {
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
                         if let Some((v, _)) = &info.update.available {
-                            let b = egui::Button::new(RichText::new(format!("Update to {v}")).color(Color32::WHITE)).fill(Color32::from_rgb(92, 70, 200));
-                            if ui.add(b).on_hover_text("A new version is ready to download").clicked() {
+                            if glass::pill_button(ui, None, &format!("Update to {v}"), true).on_hover_text("A new version is ready to download").clicked() {
                                 self.open = true;
                                 self.tab = Tab::About;
                             }
                         }
-                        if recent && ui.button(RichText::new("Menu").size(15.0)).on_hover_text("Tab").clicked() {
+                        if recent && glass::pill_button(ui, Some(Icon::Menu), "Menu", false).on_hover_text("Tab").clicked() {
                             self.open = true;
                         }
                     });
@@ -433,81 +451,201 @@ impl SettingsPanel {
             return acts;
         }
 
-        let frame = egui::Frame::new().fill(PANEL_BG).inner_margin(egui::Margin::same(0));
-        egui::Panel::right("settings")
-            .resizable(false)
-            .exact_size(660.0)
-            .frame(frame)
-            .show(root, |ui| {
-                let h = ui.available_height();
-                ui.horizontal_top(|ui| {
-                    // navigation
-                    ui.allocate_ui_with_layout(egui::vec2(160.0, h), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    egui::Frame::new()
-                        .fill(Color32::from_rgba_premultiplied(8, 7, 14, 250))
-                        .inner_margin(egui::Margin { left: 12, right: 10, top: 16, bottom: 12 })
-                        .show(ui, |ui| {
-                            ui.set_width(138.0);
-                            ui.set_min_height(h - 28.0);
-                            ui.label(RichText::new(crate::appinfo::NAME).size(19.0).strong().color(Color32::WHITE));
-                            ui.add_space(10.0);
-                            for (group, tabs) in NAV {
-                                ui.add_space(6.0);
-                                ui.label(RichText::new(group).size(10.5).color(Color32::from_rgb(120, 114, 150)));
-                                for &t in tabs {
-                                    let on = self.tab == t;
-                                    let text = RichText::new(tab_name(t)).size(14.5).color(if on { Color32::WHITE } else { Color32::from_rgb(185, 182, 205) });
-                                    let b = egui::Button::new(text)
-                                        .fill(if on { Color32::from_rgb(64, 50, 130) } else { Color32::TRANSPARENT })
-                                        .stroke(egui::Stroke::NONE)
-                                        .min_size(egui::vec2(132.0, 28.0));
-                                    if ui.add(b).clicked() {
-                                        self.tab = t;
-                                    }
-                                }
-                            }
-                            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                                ui.weak(format!("v{}", crate::appinfo::VERSION));
-                            });
-                        });
-                    });
-                    // content
-                    ui.vertical(|ui| {
-                        ui.add_space(14.0);
-                        ui.horizontal(|ui| {
-                            ui.add_space(6.0);
-                            ui.label(RichText::new(tab_name(self.tab)).size(22.0).strong().color(Color32::WHITE));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.add_space(14.0);
-                                if ui.button("Close").on_hover_text("Tab or Esc").clicked() {
-                                    self.open = false;
-                                }
-                            });
-                        });
-                        ui.add_space(4.0);
-                        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                            egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 18, top: 0, bottom: 24 }).show(ui, |ui| {
-                                match self.tab {
-                                    Tab::Presets => self.tab_presets(ui, s, info, &mut acts),
-                                    Tab::Notes => tab_notes(ui, s),
-                                    Tab::Colors => tab_colors(ui, s),
-                                    Tab::Keyboard => tab_keyboard(ui, s),
-                                    Tab::Effects => tab_effects(ui, s),
-                                    Tab::Background => self.tab_background(ui, s),
-                                    Tab::Sound => self.tab_sound(ui, s, info, &mut acts),
-                                    Tab::Devices => self.tab_devices(ui, s, info, &mut acts),
-                                    Tab::Video => tab_video(ui, s, info),
-                                    Tab::Playback => self.tab_playback(ui, s, info, &mut acts),
-                                    Tab::Learn => self.tab_learn(ui, s, info, &mut acts),
-                                    Tab::Clips => self.tab_clips(ui, s, info, &mut acts),
-                                    Tab::About => tab_about(ui, info, s, &mut acts),
-                                }
-                            });
-                        });
-                    });
+        egui::Area::new(egui::Id::unique("glass-panel")).fixed_pos(panel.min).constrain(false).show(&ctx, |ui| {
+            let (r, _) = ui.allocate_exact_size(panel.size(), egui::Sense::click_and_drag());
+            let p = ui.painter();
+            p.add(egui::Shadow { offset: [0, 16], blur: 44, spread: 0, color: Color32::from_black_alpha(130) }.as_shape(r, egui::CornerRadius::same(20)));
+            p.rect_filled(r, 20.0, glass::glass_fill());
+            p.rect_stroke(r, 20.0, glass::glass_stroke(), egui::StrokeKind::Inside);
+            // icon rail
+            let rail = egui::Rect::from_min_size(r.min, egui::vec2(RAIL_W, r.height()));
+            p.rect_filled(rail, egui::CornerRadius { nw: 20, sw: 20, ne: 0, se: 0 }, Color32::from_black_alpha(46));
+            p.vline(rail.right(), rail.y_range(), egui::Stroke::new(1.0, glass::tint(14)));
+            p.text(egui::pos2(rail.center().x, rail.bottom() - 16.0), egui::Align2::CENTER_CENTER, format!("v{}", crate::appinfo::VERSION), egui::FontId::proportional(11.0), glass::FAINT);
+            let mut y = rail.top() + 14.0;
+            for (name, ic, tabs) in GROUPS {
+                let ir = egui::Rect::from_min_size(egui::pos2(rail.left() + 8.0, y), egui::vec2(RAIL_W - 16.0, 60.0));
+                let resp = ui.interact(ir, egui::Id::unique(("rail", name)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                let on = tabs.contains(&self.tab);
+                if resp.clicked() && !on {
+                    self.tab = tabs[0];
+                }
+                let p = ui.painter();
+                if on {
+                    p.rect_filled(ir, 14.0, Color32::from_rgba_unmultiplied(139, 123, 255, 46));
+                } else if resp.hovered() {
+                    p.rect_filled(ir, 14.0, glass::tint(12));
+                }
+                let col = if on { glass::ACCENT_LIGHT } else if resp.hovered() { glass::INK } else { glass::DIM };
+                glass::icon(p, ic, egui::pos2(ir.center().x, ir.top() + 22.0), 22.0, col);
+                let tcol = if on { glass::INK } else { col };
+                p.text(egui::pos2(ir.center().x, ir.top() + 46.0), egui::Align2::CENTER_CENTER, name, if on { glass::semibold(11.5) } else { egui::FontId::proportional(11.5) }, tcol);
+                y += 66.0;
+            }
+            // content
+            let content = egui::Rect::from_min_max(egui::pos2(rail.right() + 20.0, r.top() + 16.0), egui::pos2(r.right() - 8.0, r.bottom() - 6.0));
+            let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content).layout(egui::Layout::top_down(egui::Align::Min)));
+            let ui = &mut cui;
+            let group = GROUPS.iter().find(|g| g.2.contains(&self.tab)).copied().unwrap_or(GROUPS[0]);
+            ui.horizontal(|ui| {
+                ui.set_min_height(34.0);
+                ui.label(RichText::new(group.0).font(glass::semibold(22.0)).color(glass::INK));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(6.0);
+                    if glass::icon_button(ui, Icon::Close, 34.0, "Close (Tab or Esc)").clicked() {
+                        self.open = false;
+                    }
                 });
             });
+            if group.2.len() > 1 {
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    for &t in group.2 {
+                        if glass::chip(ui, chip_name(t), self.tab == t).clicked() {
+                            self.tab = t;
+                        }
+                    }
+                });
+            }
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical().id_salt(("panel-scroll", tab_name(self.tab))).auto_shrink([false, false]).show(ui, |ui| {
+                egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 16, top: 0, bottom: 24 }).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    match self.tab {
+                        Tab::Presets => self.tab_presets(ui, s, info, &mut acts),
+                        Tab::Notes => tab_notes(ui, s),
+                        Tab::Colors => tab_colors(ui, s),
+                        Tab::Keyboard => tab_keyboard(ui, s),
+                        Tab::Effects => tab_effects(ui, s),
+                        Tab::Background => self.tab_background(ui, s),
+                        Tab::Sound => self.tab_sound(ui, s, info, &mut acts),
+                        Tab::Devices => self.tab_devices(ui, s, info, &mut acts),
+                        Tab::Video => tab_video(ui, s, info),
+                        Tab::Playback => self.tab_playback(ui, s, info, &mut acts),
+                        Tab::Learn => self.tab_learn(ui, s, info, &mut acts),
+                        Tab::Clips => self.tab_clips(ui, s, info, &mut acts),
+                        Tab::About => tab_about(ui, info, s, &mut acts),
+                    }
+                });
+            });
+        });
         acts
+    }
+
+    /// Where the menu floats: top right, ending above the keyboard when there is room.
+    fn panel_rect(&self, scr: egui::Rect, info: &UiInfo) -> egui::Rect {
+        let (ft, fb) = info.free;
+        let (mut top, mut bottom) = (ft.max(scr.top()) + 16.0, fb.min(scr.bottom()) - 14.0);
+        if bottom - top < 420.0 {
+            top = scr.top() + 16.0;
+            bottom = scr.bottom() - 16.0;
+        }
+        let w = PANEL_W.min(scr.width() - 32.0);
+        egui::Rect::from_min_max(egui::pos2(scr.right() - 16.0 - w, top), egui::pos2(scr.right() - 16.0, bottom))
+    }
+
+    /// The song controls: a glass bar floating just above the keys.
+    fn play_dock(&mut self, ctx: &egui::Context, scr: egui::Rect, panel: egui::Rect, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
+        let Some((name, pos, dur, playing)) = &info.song else { return };
+        let right = if self.open { panel.left() - 16.0 } else { scr.right() };
+        let avail = right - scr.left();
+        if avail < 380.0 {
+            return;
+        }
+        let w = (avail - 40.0).min(640.0);
+        let (ft, fb) = info.free;
+        let bottom = if fb - ft > 200.0 { fb - 16.0 } else { scr.bottom() - 16.0 };
+        let h = 64.0;
+        let min = egui::pos2(scr.left() + (avail - w) / 2.0, bottom - h);
+        let r = egui::Area::new(egui::Id::unique("play-dock")).fixed_pos(min).constrain(false).show(ctx, |ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click_and_drag());
+            let p = ui.painter();
+            p.add(egui::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(120) }.as_shape(r, egui::CornerRadius::same(32)));
+            p.rect_filled(r, 32.0, glass::glass_fill());
+            p.rect_stroke(r, 32.0, glass::glass_stroke(), egui::StrokeKind::Inside);
+            // play / pause
+            let pc = egui::pos2(r.left() + 34.0, r.center().y);
+            let pr = egui::Rect::from_center_size(pc, egui::vec2(44.0, 44.0));
+            let pb = ui.interact(pr, egui::Id::unique("dock-play"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Space");
+            let p = ui.painter();
+            p.circle_filled(pc, if pb.hovered() { 23.0 } else { 22.0 }, Color32::WHITE);
+            glass::icon(p, if *playing { Icon::Pause } else { Icon::Play }, pc + egui::vec2(if *playing { 0.0 } else { 1.5 }, 0.0), 22.0, Color32::from_rgb(20, 16, 44));
+            if pb.clicked() {
+                acts.push(UiAction::PlayPause);
+            }
+            // right side: speed, learn, stop
+            let mut x = r.right() - 14.0;
+            let stop = egui::Rect::from_center_size(egui::pos2(x - 17.0, r.center().y), egui::vec2(34.0, 34.0));
+            x = stop.left() - 6.0;
+            if ui.put(stop, |ui: &mut Ui| glass::icon_button(ui, Icon::Stop, 34.0, "Stop")).clicked() {
+                acts.push(UiAction::StopSong);
+            }
+            let learn_on = s.learn.mode != "off";
+            let lw = 68.0;
+            let lr = egui::Rect::from_min_size(egui::pos2(x - lw, r.center().y - 15.0), egui::vec2(lw, 30.0));
+            x = lr.left() - 6.0;
+            let lb = ui.put(lr, |ui: &mut Ui| glass::chip(ui, "Learn", learn_on && self.open && self.tab == Tab::Learn)).on_hover_text("Practice this song");
+            if lb.clicked() {
+                self.open = !(self.open && self.tab == Tab::Learn);
+                self.tab = Tab::Learn;
+            }
+            let sp = s.playback.speed;
+            let sw = 58.0;
+            let sr = egui::Rect::from_min_size(egui::pos2(x - sw, r.center().y - 15.0), egui::vec2(sw, 30.0));
+            x = sr.left() - 10.0;
+            let label = format!("{}×", trim_num(sp));
+            let sb = ui.put(sr, |ui: &mut Ui| glass::chip(ui, &label, false)).on_hover_text("Speed: click to change");
+            if sb.clicked() {
+                const STEPS: [f64; 5] = [0.5, 0.75, 1.0, 1.25, 1.5];
+                s.playback.speed = STEPS.iter().copied().find(|v| *v > sp + 0.001).unwrap_or(STEPS[0]);
+            }
+            if sb.secondary_clicked() {
+                s.playback.speed = 1.0;
+            }
+            // title, time and progress
+            let tx = r.left() + 68.0;
+            let title_w = ((x - tx) * 0.36).clamp(90.0, 190.0);
+            let p = ui.painter();
+            let g = p.layout(name.clone(), glass::semibold(14.5), glass::INK, f32::INFINITY);
+            let shown = self.bar_seek_drag.unwrap_or(pos.clamp(0.0, dur.max(0.1)));
+            let clip = egui::Rect::from_min_max(egui::pos2(tx, r.top()), egui::pos2(tx + title_w, r.bottom()));
+            ui.painter_at(clip).galley(egui::pos2(tx, r.center().y - 18.0), g, glass::INK);
+            if name.len() > 1 && clip.width() < 190.0 {
+                // fade long titles out instead of cutting them
+                let fade = egui::Rect::from_min_max(egui::pos2(clip.right() - 18.0, r.center().y - 18.0), egui::pos2(clip.right(), r.center().y));
+                let mut mesh = egui::Mesh::default();
+                let c0 = Color32::TRANSPARENT;
+                let c1 = Color32::from_rgb(22, 19, 48);
+                mesh.colored_vertex(fade.left_top(), c0);
+                mesh.colored_vertex(fade.right_top(), c1);
+                mesh.colored_vertex(fade.left_bottom(), c0);
+                mesh.colored_vertex(fade.right_bottom(), c1);
+                mesh.add_triangle(0, 1, 2);
+                mesh.add_triangle(1, 2, 3);
+                ui.painter().add(egui::Shape::mesh(mesh));
+            }
+            ui.painter().text(egui::pos2(tx, r.center().y + 10.0), egui::Align2::LEFT_CENTER, format!("{} / {}", mmss(shown), mmss(*dur)), egui::FontId::proportional(12.5), glass::DIM);
+            let bar_x = tx + title_w + 10.0;
+            let bar = egui::Rect::from_min_max(egui::pos2(bar_x, r.center().y - 14.0), egui::pos2(x, r.center().y + 14.0));
+            if bar.width() > 40.0 {
+                let t = (pos.max(0.0) / dur.max(0.1)) as f32;
+                let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+                let (resp, held) = glass::progress(&mut bui, bar.width(), t);
+                if let Some(h) = held {
+                    self.bar_seek_drag = Some(h as f64 * dur);
+                }
+                if resp.drag_stopped() || resp.clicked() {
+                    if let Some(h) = held {
+                        acts.push(UiAction::SeekTo(h as f64 * dur));
+                    }
+                }
+                if !resp.dragged() {
+                    self.bar_seek_drag = None;
+                }
+            }
+        });
+        self.song_bar_hover = r.response.contains_pointer() || r.response.hovered();
     }
 
     /// First start: what the app does and how to begin.
@@ -516,48 +654,53 @@ impl SettingsPanel {
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0])
-            .fixed_size([460.0, 0.0])
-            .frame(card_frame().inner_margin(egui::Margin::same(24)))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, -30.0])
+            .fixed_size([480.0, 0.0])
+            .frame(glass::glass_frame(22).inner_margin(egui::Margin::same(30)))
             .show(ctx, |ui| {
-                ui.label(RichText::new(format!("Welcome to {}", crate::appinfo::NAME)).size(26.0).strong().color(Color32::WHITE));
-                ui.add_space(4.0);
-                ui.label(RichText::new("Your playing, lit up.").color(ACCENT_SOFT));
-                ui.add_space(14.0);
+                ui.label(RichText::new(format!("Welcome to {}", crate::appinfo::NAME)).font(glass::semibold(28.0)).color(glass::INK));
+                ui.add_space(2.0);
+                ui.label(RichText::new("Your playing, lit up.").size(15.5).color(glass::ACCENT_LIGHT));
+                ui.add_space(18.0);
                 let step = |ui: &mut Ui, n: &str, title: &str, body: &str| {
                     ui.horizontal_top(|ui| {
-                        ui.label(RichText::new(n).size(18.0).strong().color(ACCENT));
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
+                        ui.painter().circle_filled(r.center(), 15.0, Color32::from_rgba_unmultiplied(139, 123, 255, 50));
+                        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, n, glass::semibold(14.0), glass::ACCENT_LIGHT);
+                        ui.add_space(6.0);
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(title).strong());
-                            ui.weak(body);
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(title).font(glass::semibold(15.0)).color(glass::INK));
+                            ui.label(RichText::new(body).size(13.5).color(glass::DIM));
                         });
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(10.0);
                 };
                 step(ui, "1", "Plug in your MIDI keyboard", "It's picked up automatically. No keyboard? Play with your computer keys: Z S X D C... and Q 2 W 3 E...");
                 step(ui, "2", "Pick a look", "Open the menu (Tab) and choose one under Looks. Everything can be tweaked.");
-                step(ui, "3", "Watch or learn a song", "Drop a MIDI file on the window. The Learn page scores you or waits for the right notes.");
-                ui.add_space(6.0);
+                step(ui, "3", "Watch or learn a song", "Drop a song file on the window. The Learn page scores you or waits for the right notes.");
                 if !info.have_sound {
-                    card_frame().fill(Color32::from_rgb(34, 28, 58)).show(ui, |ui| {
+                    card_frame().fill(Color32::from_rgba_unmultiplied(139, 123, 255, 28)).stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(139, 123, 255, 70))).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(RichText::new("Get the piano sound").strong());
-                        ui.weak("A free concert grand (about 240 MB, downloaded once).");
+                        ui.label(RichText::new("Get the piano sound").font(glass::semibold(15.0)).color(glass::INK));
+                        ui.label(RichText::new("A free concert grand (about 240 MB, downloaded once).").size(13.5).color(glass::DIM));
+                        ui.add_space(2.0);
                         sound_download(ui, info, acts);
                     });
-                    ui.add_space(8.0);
+                    ui.add_space(12.0);
                 }
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    let go = egui::Button::new(RichText::new("Start playing").strong().color(Color32::WHITE)).fill(Color32::from_rgb(92, 70, 200)).min_size(egui::vec2(140.0, 32.0));
-                    if ui.add(go).clicked() {
+                    if glass::primary(ui, "  Start playing  ").clicked() {
                         acts.push(UiAction::DismissWelcome);
                     }
-                    if ui.add(egui::Button::new("Choose a look").min_size(egui::vec2(120.0, 32.0))).clicked() {
+                    if ui.add(egui::Button::new("Choose a look").min_size(egui::vec2(0.0, 38.0)).corner_radius(12)).clicked() {
                         self.open = true;
                         self.tab = Tab::Presets;
                         acts.push(UiAction::DismissWelcome);
                     }
-                    if ui.add(egui::Button::new("Open a MIDI file").min_size(egui::vec2(120.0, 32.0))).clicked() {
+                    if ui.add(egui::Button::new("Open a song").min_size(egui::vec2(0.0, 38.0)).corner_radius(12)).clicked() {
                         self.pick(Pick::Midi);
                         acts.push(UiAction::DismissWelcome);
                     }
@@ -567,11 +710,11 @@ impl SettingsPanel {
     }
 
     fn tab_presets(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
-        ui.weak("Pick a look. Your keyboard, sound and learning settings stay as they are.");
+        ui.label(RichText::new("Pick a look. Your keyboard, sound and learning settings stay as they are.").color(glass::DIM));
         ui.add_space(8.0);
-        let cols = ((ui.available_width() + 10.0) / 200.0).floor().max(1.0) as usize;
-        let w = (ui.available_width() - 10.0 * (cols as f32 - 1.0)) / cols as f32;
-        egui::Grid::new("preset-cards").spacing([10.0, 10.0]).show(ui, |ui| {
+        let cols = ((ui.available_width() + 12.0) / 200.0).floor().clamp(1.0, 3.0) as usize;
+        let w = (ui.available_width() - 12.0 * (cols as f32 - 1.0)) / cols as f32;
+        egui::Grid::new("preset-cards").spacing([12.0, 12.0]).show(ui, |ui| {
             for (i, name) in info.presets.iter().enumerate() {
                 let path = info.preset_paths.get(i).cloned().unwrap_or_default();
                 let sw = self.swatches.entry(path.clone()).or_insert_with(|| preset_swatch(&path)).clone();
@@ -645,7 +788,7 @@ impl SettingsPanel {
         if !b.image.is_empty() {
             ui.weak(file_name(&b.image));
             if crate::bgvideo::is_video(&b.image) {
-                ui.weak("Videos loop silently behind the notes (needs ffmpeg, see Play & Record).");
+                ui.weak("Videos loop silently behind the notes (needs ffmpeg, see Songs > Export video).");
             }
             slider(ui, "Brightness", &mut b.image_brightness, 0.0..=1.5);
         }
@@ -654,7 +797,7 @@ impl SettingsPanel {
         slider(ui, "Star brightness", &mut b.star_brightness, 0.0..=3.0);
         slider(ui, "Twinkle speed", &mut b.star_twinkle, 0.0..=5.0);
         section(ui, "Guide lines");
-        ui.checkbox(&mut s.layout.octave_lines, "Octave lines");
+        toggle(ui, &mut s.layout.octave_lines, "Octave lines");
         if s.layout.octave_lines {
             color(ui, "Line color", &mut s.layout.octave_line_color);
             slider(ui, "Line opacity", &mut s.layout.octave_line_alpha, 0.0..=0.5);
@@ -666,10 +809,10 @@ impl SettingsPanel {
             self.scan_soundfonts(s, &info.base_dir);
         }
         let a = &mut s.audio;
-        ui.checkbox(&mut a.enabled, "Built-in piano sound");
-        ui.checkbox(&mut a.play_live_input, "Play my keyboard through it")
+        toggle(ui, &mut a.enabled, "Built-in piano sound");
+        toggle(ui, &mut a.play_live_input, "Play my keyboard through it")
             .on_hover_text("Turn off if your digital piano makes its own sound");
-        ui.checkbox(&mut a.play_files, "Play MIDI files through it");
+        toggle(ui, &mut a.play_files, "Play MIDI files through it");
         if info.audio_loading {
             ui.weak("Loading the piano...");
         } else if info.have_sound {
@@ -753,7 +896,7 @@ impl SettingsPanel {
         }
         slider(ui, "Volume", &mut a.volume, 0.0..=1.5);
         slider(ui, "Boost (dB)", &mut a.gain_db, -12.0..=24.0);
-        ui.checkbox(&mut a.limiter, "Limiter (prevents distortion when boosted)");
+        toggle(ui, &mut a.limiter, "Limiter (prevents distortion when boosted)");
         slider(ui, "Bass (dB)", &mut a.eq_low_db, -12.0..=12.0);
         slider(ui, "Treble (dB)", &mut a.eq_high_db, -12.0..=12.0);
         slider(ui, "Stereo width", &mut a.stereo_width, 0.0..=1.5)
@@ -770,10 +913,10 @@ impl SettingsPanel {
             .on_hover_text("How long notes ring after you let go of a key. 1.0 is the SoundFont as written");
         slider(ui, "Re-strike fade (ms)", &mut a.retrigger_fade_ms, 0.0..=300.0)
             .on_hover_text("When a key is played again while it still rings, the old note fades out over this time instead of piling up");
-        ui.horizontal(|ui| {
-            ui.label("Sample interpolation");
+        row(ui, "Interpolation", |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
             for (v, l) in [("cubic", "Cubic (clean)"), ("linear", "Linear")] {
-                if ui.selectable_label(a.interpolation.eq_ignore_ascii_case(v), l).clicked() {
+                if glass::chip(ui, l, a.interpolation.eq_ignore_ascii_case(v)).clicked() {
                     a.interpolation = v.into();
                 }
             }
@@ -781,7 +924,7 @@ impl SettingsPanel {
 
         section(ui, "Reverb");
         let r = &mut a.reverb;
-        ui.checkbox(&mut r.enabled, "Reverb");
+        toggle(ui, &mut r.enabled, "Reverb");
         if r.enabled {
             slider(ui, "Decay (s)", &mut r.decay, 0.3..=8.0);
             slider(ui, "Wet", &mut r.wet, 0.0..=1.5);
@@ -824,7 +967,7 @@ impl SettingsPanel {
         ui.weak("Bluetooth keyboard? Pair it in Windows Settings > Bluetooth & devices first; it then shows up here by itself.");
 
         section(ui, "Computer keyboard");
-        ui.checkbox(&mut s.midi.computer_keyboard, "Play notes with the computer keyboard (F2)");
+        toggle(ui, &mut s.midi.computer_keyboard, "Play notes with the computer keyboard (F2)");
         if s.midi.computer_keyboard {
             ui.weak("Z S X D C V G B H N J M play one octave, Q 2 W 3 E R 5 T 6 Y 7 U the next.\nHold Shift for the sustain pedal. Page Up / Page Down change the octave.");
             let o = s.midi.keyboard_octave;
@@ -949,9 +1092,9 @@ impl SettingsPanel {
     fn tab_clips(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
         section(ui, "Instant replay");
         let c = &mut s.clips;
-        ui.checkbox(&mut c.enabled, "Always keep what I play, so I can clip it afterwards");
+        toggle(ui, &mut c.enabled, "Always keep what I play, so I can clip it afterwards");
         if c.enabled {
-            row(ui, "Minutes to keep", |ui| ui.add(egui::Slider::new(&mut c.keep_minutes, 1.0..=10.0).fixed_decimals(0)));
+            row(ui, "Minutes to keep", |ui| glass::knob_slider(ui, &mut c.keep_minutes, 1.0..=10.0, 0, false));
         }
         let label = format!("Clip the last {:.0} minutes  (F8)", c.keep_minutes);
         if ui.add_enabled(c.enabled, egui::Button::new(RichText::new(label).strong())).clicked() {
@@ -1044,7 +1187,7 @@ impl SettingsPanel {
             }
         });
         if info.ffmpeg.is_none() {
-            ui.weak("MP4 export needs ffmpeg (see Play & Record).");
+            ui.weak("MP4 export needs ffmpeg (Menu > Songs > Export video).");
         }
         if !info.clip_msg.is_empty() {
             ui.label(&info.clip_msg);
@@ -1057,12 +1200,11 @@ impl SettingsPanel {
 
     fn tab_learn(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
         section(ui, "Song");
+        if let Some((name, _, _, _)) = &info.song {
+            ui.add(egui::Label::new(RichText::new(name).font(glass::semibold(14.5)).color(glass::INK)).truncate());
+        }
         ui.horizontal(|ui| {
-            if ui.button("Open MIDI file...").clicked() {
-                self.pick(Pick::Midi);
-            }
-            if let Some((name, _, _, playing)) = &info.song {
-                ui.label(RichText::new(name).strong());
+            if let Some((_, _, _, playing)) = &info.song {
                 if ui.button(if *playing { "Pause" } else { "Play" }).clicked() {
                     acts.push(UiAction::PlayPause);
                 }
@@ -1070,21 +1212,23 @@ impl SettingsPanel {
                     acts.push(UiAction::SeekTo(-s.playback.lead_in));
                 }
             }
+            if ui.button("Open a song...").clicked() {
+                self.pick(Pick::Midi);
+            }
         });
         let l = &mut s.learn;
         section(ui, "Mode");
-        ui.radio_value(&mut l.mode, "off".to_string(), "Off (just watch)");
-        ui.radio_value(&mut l.mode, "play".to_string(), "Play along: notes keep falling, every note is scored on timing");
-        ui.radio_value(&mut l.mode, "wait".to_string(), "Wait for me: the song stops until you press the right keys");
+        glass::segmented(ui, &mut l.mode, &[("off", "Watch"), ("play", "Play along"), ("wait", "Wait for me")]);
+        ui.label(RichText::new(match l.mode.as_str() {
+            "play" => "Notes keep falling and every note is scored on timing.",
+            "wait" => "The song stops until you press the right keys.",
+            _ => "Just watch and listen. Nothing is scored.",
+        }).color(glass::DIM));
         section(ui, "Sheet music");
         sheet_music_rows(ui, l);
         section(ui, "Your part");
-        ui.horizontal(|ui| {
-            ui.radio_value(&mut l.hands, "both".to_string(), "Both hands");
-            ui.radio_value(&mut l.hands, "right".to_string(), "Right hand");
-            ui.radio_value(&mut l.hands, "left".to_string(), "Left hand");
-        });
-        ui.weak("The other hand plays by itself.");
+        glass::segmented(ui, &mut l.hands, &[("left", "Left hand"), ("both", "Both hands"), ("right", "Right hand")]);
+        ui.label(RichText::new("The other hand plays by itself.").color(glass::DIM));
         combo_str(
             ui,
             "handsplit",
@@ -1099,14 +1243,15 @@ impl SettingsPanel {
                 ui.label(note_name(l.split_note));
             });
         }
-        ui.checkbox(&mut l.hear_my_part, "Also hear my part from the file");
-        ui.checkbox(&mut l.dim_other_hand, "Fade the other hand's notes");
-        ui.checkbox(&mut l.hints, "Light up the keys to press (wait mode)");
-        ui.checkbox(&mut l.show_score, "Show score and Perfect / Good / Miss on screen");
+        toggle(ui, &mut l.hear_my_part, "Also hear my part from the file");
+        toggle(ui, &mut l.dim_other_hand, "Fade the other hand's notes");
+        toggle(ui, &mut l.hints, "Light up the keys to press (wait mode)");
+        toggle(ui, &mut l.show_score, "Show score and Perfect / Good / Miss on screen");
         section(ui, "Speed");
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
             for (v, t) in [(0.5, "50%"), (0.75, "75%"), (1.0, "100%")] {
-                if ui.selectable_label((s.playback.speed - v).abs() < 0.01, t).clicked() {
+                if glass::chip(ui, t, (s.playback.speed - v).abs() < 0.01).clicked() {
                     s.playback.speed = v;
                 }
             }
@@ -1130,14 +1275,14 @@ impl SettingsPanel {
             }
         });
         if l.loop_b > l.loop_a {
-            ui.checkbox(&mut l.loop_section, format!("Loop {} to {}", mmss(l.loop_a), mmss(l.loop_b)));
+            toggle(ui, &mut l.loop_section, format!("Loop {} to {}", mmss(l.loop_a), mmss(l.loop_b)));
         } else {
             ui.weak("Pause where a section starts and press A, then where it ends and press B.");
         }
-        ui.checkbox(&mut l.auto_speed, "Speed up a step after each good pass (up to 100%)");
+        toggle(ui, &mut l.auto_speed, "Speed up a step after each good pass (up to 100%)");
         if l.auto_speed {
-            row(ui, "Good pass = accuracy of", |ui| ui.add(egui::Slider::new(&mut l.auto_speed_target, 0.5..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))));
-            row(ui, "Speed step", |ui| ui.add(egui::Slider::new(&mut l.auto_speed_step, 0.01..=0.2).custom_formatter(|v, _| format!("+{:.0}%", v * 100.0))));
+            row(ui, "Good pass = accuracy of", |ui| pct_slider(ui, &mut l.auto_speed_target, 0.5..=1.0, ""));
+            row(ui, "Speed step", |ui| pct_slider(ui, &mut l.auto_speed_step, 0.01..=0.2, "+"));
         }
         section(ui, "Timing");
         nslider(ui, "Perfect within (ms)", &mut l.perfect_ms, 20.0..=150.0);
@@ -1147,7 +1292,7 @@ impl SettingsPanel {
         if ui.button("Watch my last take").on_hover_text("Replays what you played over the song, with misses and wrong keys marked (Enter on the results card)").clicked() {
             acts.push(UiAction::ReviewTake);
         }
-        ui.weak("Tip: turn on note names under Keyboard to see the letters while you learn.");
+        ui.weak("Tip: turn on note names under Looks > Keys to see the letters while you learn.");
     }
 
     fn song_library(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
@@ -1258,7 +1403,6 @@ impl SettingsPanel {
             // a rounded value reads as "changed" every frame, which used to seek back to the start
             // and re-strike the first notes about 100 times a second.)
             ui.horizontal(|ui| {
-                ui.spacing_mut().slider_width = (ui.available_width() - 110.0).max(120.0);
                 let p = seek_bar(ui, *pos, *dur, &mut self.seek_drag, acts);
                 ui.label(format!("{} / {}", mmss(p), mmss(*dur)));
             });
@@ -1270,8 +1414,8 @@ impl SettingsPanel {
         section(ui, "Playback");
         nslider(ui, "Speed", &mut s.playback.speed, 0.1..=3.0);
         nslider(ui, "Lead-in (s)", &mut s.playback.lead_in, 0.0..=10.0);
-        ui.checkbox(&mut s.playback.loop_playback, "Loop");
-        ui.checkbox(&mut s.playback.rising_notes_from_file, "Also show rising notes for file playback");
+        toggle(ui, &mut s.playback.loop_playback, "Loop");
+        toggle(ui, &mut s.playback.rising_notes_from_file, "Also show rising notes for file playback");
         metronome_section(ui, s);
 
         self.export_section(ui, s, info, acts);
@@ -1305,10 +1449,10 @@ fn set_soundfont(s: &mut Settings, path: &str) {
 
 fn tab_notes(ui: &mut Ui, s: &mut Settings) {
     let n = &mut s.notes;
-    ui.checkbox(&mut n.enabled, "Show note bars");
+    toggle(ui, &mut n.enabled, "Show note bars");
     section(ui, "Motion");
     slider(ui, "Speed (px/s)", &mut n.speed, 20.0..=1500.0);
-    ui.checkbox(&mut n.sustain_extends, "Sustain pedal keeps bars growing");
+    toggle(ui, &mut n.sustain_extends, "Sustain pedal keeps bars growing");
     more(ui, "notes-motion", |ui| {
         slider(ui, "Fade starts at", &mut n.fade_start, 0.0..=1.0);
     });
@@ -1401,7 +1545,7 @@ fn more(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
 /// A color that can be left as "" (= follow the note color).
 fn opt_color(ui: &mut Ui, label: &str, c: &mut String, default: &str) {
     let mut on = !c.trim().is_empty();
-    if ui.checkbox(&mut on, label).changed() {
+    if toggle(ui, &mut on, label).changed() {
         *c = if on { default.to_string() } else { String::new() };
     }
     if on {
@@ -1485,13 +1629,7 @@ fn tab_colors(ui: &mut Ui, s: &mut Settings) {
 /// Sheet music: off, the printed page or the scrolling staff, with its options.
 fn sheet_music_rows(ui: &mut Ui, l: &mut crate::settings::LearnCfg) {
     let mut view = if !l.sheet_music { "off".to_string() } else if l.sheet_view == "staff" { "staff".into() } else { "page".into() };
-    combo_str(
-        ui,
-        "sheetview",
-        "Show",
-        &mut view,
-        &[("off", "Off"), ("page", "Printed page"), ("staff", "Scrolling staff")],
-    );
+    glass::segmented(ui, &mut view, &[("off", "Off"), ("page", "Printed page"), ("staff", "Scrolling staff")]);
     l.sheet_music = view != "off";
     if l.sheet_music {
         l.sheet_view = view.clone();
@@ -1499,12 +1637,7 @@ fn sheet_music_rows(ui: &mut Ui, l: &mut crate::settings::LearnCfg) {
     match view.as_str() {
         "page" => {
             ui.weak("The song as printed music, a few lines at a time, with a cursor where it's playing.");
-            let mut pct = (l.page_height * 100.0).round();
-            row(ui, "Page height", |ui| {
-                if ui.add(egui::Slider::new(&mut pct, 30.0..=100.0).suffix("%").fixed_decimals(0)).changed() {
-                    l.page_height = pct / 100.0;
-                }
-            });
+            row(ui, "Page height", |ui| pct_slider(ui, &mut l.page_height, 0.3..=1.0, ""));
         }
         "staff" => {
             ui.weak("The notes on a treble and bass staff, sliding toward a playhead.");
@@ -1513,7 +1646,7 @@ fn sheet_music_rows(ui: &mut Ui, l: &mut crate::settings::LearnCfg) {
         _ => {}
     }
     if l.sheet_music {
-        ui.checkbox(&mut l.fingers, "Finger numbers (1 is the thumb)")
+        toggle(ui, &mut l.fingers, "Finger numbers (1 is the thumb)")
             .on_hover_text("From the file when it has them; otherwise Keyfall works out a comfortable fingering.");
     }
 }
@@ -1521,8 +1654,8 @@ fn sheet_music_rows(ui: &mut Ui, l: &mut crate::settings::LearnCfg) {
 fn tab_keyboard(ui: &mut Ui, s: &mut Settings) {
     section(ui, "Note names (for learning)");
     let lb = &mut s.labels;
-    ui.checkbox(&mut lb.on_notes, "On the falling notes");
-    ui.checkbox(&mut lb.fingers, "Finger numbers on a song's falling notes (1 is the thumb)");
+    toggle(ui, &mut lb.on_notes, "On the falling notes");
+    toggle(ui, &mut lb.fingers, "Finger numbers on a song's falling notes (1 is the thumb)");
     combo_str(
         ui,
         "lbkeys",
@@ -1530,22 +1663,22 @@ fn tab_keyboard(ui: &mut Ui, s: &mut Settings) {
         &mut lb.on_keys,
         &[("off", "Off"), ("pressed", "Keys being played"), ("c", "Every C"), ("white", "White keys"), ("all", "All keys")],
     );
-    ui.checkbox(&mut lb.chords, "Chord names (C, Am7, F/A...) over the notes");
-    ui.checkbox(&mut lb.pedal, "Sustain pedal lamp (lights while the pedal is down)");
+    toggle(ui, &mut lb.chords, "Chord names (C, Am7, F/A...) over the notes");
+    toggle(ui, &mut lb.pedal, "Sustain pedal lamp (lights while the pedal is down)");
     if lb.on_notes || lb.on_keys != "off" || lb.chords {
         combo_str(ui, "lbname", "Names", &mut lb.naming, &[("letters", "Letters (C D E)"), ("solfege", "Solfege (Do Re Mi)")]);
         combo_str(ui, "lbacc", "Black keys", &mut lb.accidentals, &[("sharps", "Sharps (C#)"), ("flats", "Flats (Db)")]);
-        ui.checkbox(&mut lb.octave, "Octave number (C4 = middle C)");
+        toggle(ui, &mut lb.octave, "Octave number (C4 = middle C)");
         slider(ui, "Text size", &mut lb.size, 0.5..=2.0);
     }
     section(ui, "Keyboard");
     let l = &mut s.layout;
-    ui.checkbox(&mut l.show_keyboard, "Show keyboard");
-    ui.horizontal(|ui| {
-        ui.label("Keys:");
+    toggle(ui, &mut l.show_keyboard, "Show keyboard");
+    row(ui, "Number of keys", |ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
         for (name, a, b) in [("88", 21, 108), ("76", 28, 103), ("61", 36, 96), ("49", 36, 84)] {
             let on = l.first_key == a && l.last_key == b;
-            if ui.selectable_label(on, name).clicked() {
+            if glass::chip(ui, name, on).clicked() {
                 l.first_key = a;
                 l.last_key = b;
             }
@@ -1557,7 +1690,7 @@ fn tab_keyboard(ui: &mut Ui, s: &mut Settings) {
     color(ui, "White keys", &mut k.white_color);
     color(ui, "Black keys", &mut k.black_color);
     combo_str(ui, "keylook", "Look", &mut k.look, &[("realistic", "Realistic (glossy)"), ("flat", "Flat (studio light, matte)")]);
-    ui.checkbox(&mut k.light_up, "Light up pressed keys");
+    toggle(ui, &mut k.light_up, "Light up pressed keys");
     if k.light_up {
         slider(ui, "Light amount", &mut k.light_intensity, 0.0..=1.0);
     }
@@ -1585,7 +1718,7 @@ fn keyboard_size(ui: &mut Ui, l: &mut crate::settings::LayoutCfg) {
 fn keys_more(ui: &mut Ui, k: &mut crate::settings::KeysCfg) {
     if k.light_up {
         let mut own = !k.press_colors.is_empty();
-        if ui.checkbox(&mut own, "Pressed keys use their own gradient").changed() {
+        if toggle(ui, &mut own, "Pressed keys use their own gradient").changed() {
             k.press_colors = if own {
                 vec!["#fdc0ff".into(), "#d669f0".into(), "#8b55f4".into(), "#4540ec".into()]
             } else {
@@ -1609,8 +1742,8 @@ fn keys_more(ui: &mut Ui, k: &mut crate::settings::KeysCfg) {
     }
     slider(ui, "Press depth (px)", &mut k.press_depth, 0.0..=12.0);
     slider(ui, "Pressed key glow", &mut k.key_glow, 0.0..=3.0);
-    ui.checkbox(&mut k.shadows, "Shadows");
-    ui.checkbox(&mut k.felt, "Felt strip");
+    toggle(ui, &mut k.shadows, "Shadows");
+    toggle(ui, &mut k.felt, "Felt strip");
     if k.felt {
         color(ui, "Felt color", &mut k.felt_color);
     }
@@ -1618,11 +1751,11 @@ fn keys_more(ui: &mut Ui, k: &mut crate::settings::KeysCfg) {
 
 fn keyboard_effects(ui: &mut Ui, k: &mut crate::settings::KeysCfg) {
     section(ui, "Glow at the keys");
-    ui.checkbox(&mut k.flare, "Glow where notes meet the keys");
+    toggle(ui, &mut k.flare, "Glow where notes meet the keys");
     slider(ui, "Star flare on each hit", &mut k.hit_flare, 0.0..=2.0);
-    ui.checkbox(&mut k.beams, "Beams shining up from pressed keys");
-    ui.checkbox(&mut k.led_strip, "Colored light pools along the keyboard edge");
-    ui.checkbox(&mut k.edge_line, "Colored line on top of the keys");
+    toggle(ui, &mut k.beams, "Beams shining up from pressed keys");
+    toggle(ui, &mut k.led_strip, "Colored light pools along the keyboard edge");
+    toggle(ui, &mut k.edge_line, "Colored line on top of the keys");
     slider(ui, "Horizon glow", &mut k.horizon_glow, 0.0..=3.0).on_hover_text("Haze rising from the hit line");
     more(ui, "kb-fx", |ui| {
         if k.flare {
@@ -1655,7 +1788,7 @@ fn keyboard_effects(ui: &mut Ui, k: &mut crate::settings::KeysCfg) {
 fn tab_effects(ui: &mut Ui, s: &mut Settings) {
     let sm = &mut s.smoke;
     section(ui, "Smoke");
-    ui.checkbox(&mut sm.enabled, "Smoke rising from the keys (GPU fluid)");
+    toggle(ui, &mut sm.enabled, "Smoke rising from the keys (GPU fluid)");
     if sm.enabled {
         slider(ui, "Brightness", &mut sm.intensity, 0.0..=3.0);
         slider(ui, "Amount", &mut sm.amount, 0.0..=4.0);
@@ -1673,7 +1806,7 @@ fn smoke_more(ui: &mut Ui, sm: &mut crate::settings::SmokeCfg) {
         slider(ui, "Swirl", &mut sm.swirl, 0.0..=80.0);
         combo_str(ui, "smoke-mode", "Kind", &mut sm.mode, &[("glow", "Glowing smoke"), ("ink", "Ink in water (light backgrounds)")]);
         slider(ui, "Volumetric lighting", &mut sm.shading, 0.0..=1.0).on_hover_text("Lit from the keyboard, with self-shadowing.");
-        ui.checkbox(&mut sm.notes_stir, "Rising notes stir the smoke");
+        toggle(ui, &mut sm.notes_stir, "Rising notes stir the smoke");
         ui.horizontal(|ui| {
             ui.radio_value(&mut sm.quality, 1, "Fast");
             ui.radio_value(&mut sm.quality, 2, "Sharp (more GPU)");
@@ -1685,7 +1818,7 @@ fn smoke_more(ui: &mut Ui, sm: &mut crate::settings::SmokeCfg) {
 fn particles(ui: &mut Ui, s: &mut Settings) {
     let p = &mut s.particles;
     section(ui, "Particles");
-    ui.checkbox(&mut p.enabled, "Particles");
+    toggle(ui, &mut p.enabled, "Particles");
     if p.enabled {
         combo_str(
             ui,
@@ -1746,14 +1879,14 @@ fn particles_more(ui: &mut Ui, p: &mut crate::settings::ParticlesCfg) {
         slider(ui, "Lifetime (s)", &mut p.lifetime, 0.1..=6.0);
         slider(ui, "Size variation", &mut p.size_jitter, 0.0..=1.0);
         slider(ui, "White-hot core", &mut p.white_core, 0.0..=1.0);
-        row(ui, "Max particles", |ui| ui.add(egui::Slider::new(&mut p.max, 1000..=200000).logarithmic(true)));
+        row(ui, "Max particles", |ui| glass::knob_slider(ui, &mut p.max, 1000..=200000, 0, true));
     }
 }
 
 fn finish_effects(ui: &mut Ui, s: &mut Settings) {
     let r = &mut s.ripples;
     section(ui, "Ripples");
-    ui.checkbox(&mut r.enabled, "Rings from each note");
+    toggle(ui, &mut r.enabled, "Rings from each note");
     if r.enabled {
         slider(ui, "Size", &mut r.max_radius, 20.0..=800.0);
         slider(ui, "Intensity", &mut r.intensity, 0.0..=5.0);
@@ -1764,7 +1897,7 @@ fn finish_effects(ui: &mut Ui, s: &mut Settings) {
     }
     let b = &mut s.bloom;
     section(ui, "Bloom");
-    ui.checkbox(&mut b.enabled, "Bloom (glow around bright things)");
+    toggle(ui, &mut b.enabled, "Bloom (glow around bright things)");
     if b.enabled {
         slider(ui, "Intensity", &mut b.intensity, 0.0..=4.0);
         more(ui, "fx-bloom", |ui| {
@@ -1818,9 +1951,9 @@ fn lens(ui: &mut Ui, pp: &mut crate::settings::PostCfg) {
 fn tab_video(ui: &mut Ui, s: &mut Settings, info: &UiInfo) {
     let d = &mut s.display;
     section(ui, "Window");
-    ui.checkbox(&mut d.fullscreen, "Fullscreen (F11)");
+    toggle(ui, &mut d.fullscreen, "Fullscreen (F11)");
     slider(ui, "Menu size", &mut d.ui_scale, 0.6..=2.0);
-    ui.checkbox(&mut d.show_stats_in_title, "Show performance stats in the window title");
+    toggle(ui, &mut d.show_stats_in_title, "Show performance stats in the window title");
     egui::CollapsingHeader::new("Advanced").show(ui, |ui| {
         ui.weak(format!("{:.0} fps, {}, input to GPU {:.2} ms", info.fps, info.present_mode, info.latency_ms));
         ui.weak(&info.gpu);
@@ -1892,7 +2025,7 @@ fn tab_about(ui: &mut Ui, info: &UiInfo, s: &mut Settings, acts: &mut Vec<UiActi
     if !u.msg.is_empty() {
         ui.weak(&u.msg);
     }
-    ui.checkbox(&mut s.updates.check_automatically, "Check for updates when the app starts");
+    toggle(ui, &mut s.updates.check_automatically, "Check for updates when the app starts");
     section(ui, "Credits");
     ui.weak("Piano sound: Yamaha C5 Grand SoundFont, based on the Salamander Grand Piano samples by Alexander Holm, SoundFont by John Nebauer (CC-BY 3.0).");
     ui.weak("Text: Inter (OFL), DejaVu Sans, GNU FreeSerif clefs. Full list in CREDITS.md.");
@@ -1912,26 +2045,24 @@ fn tab_about(ui: &mut Ui, info: &UiInfo, s: &mut Settings, acts: &mut Vec<UiActi
 // --- helpers -----------------------------------------------------------------------------------
 
 fn section(ui: &mut Ui, title: &str) {
-    ui.add_space(14.0);
-    ui.label(RichText::new(title.to_uppercase()).size(11.5).strong().color(ACCENT_SOFT));
-    let r = ui.available_rect_before_wrap();
-    ui.painter().hline(r.left()..=r.right(), r.top() + 1.0, egui::Stroke::new(1.0, Color32::from_rgb(44, 40, 66)));
-    ui.add_space(6.0);
+    ui.add_space(20.0);
+    ui.label(RichText::new(title).font(glass::semibold(15.5)).color(glass::INK));
+    ui.add_space(4.0);
 }
 
 fn card_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(CARD_BG)
-        .stroke(egui::Stroke::new(1.0, Color32::from_rgb(48, 44, 72)))
-        .corner_radius(egui::CornerRadius::same(10))
-        .inner_margin(egui::Margin::same(12))
+        .fill(glass::tint(8))
+        .stroke(egui::Stroke::new(1.0, glass::tint(16)))
+        .corner_radius(egui::CornerRadius::same(14))
+        .inner_margin(egui::Margin::same(14))
 }
 
 /// The piano-sound download button / progress.
 fn sound_download(ui: &mut Ui, info: &UiInfo, acts: &mut Vec<UiAction>) {
     if let Some(p) = info.sound_progress {
         ui.add(egui::ProgressBar::new(p).show_percentage().desired_width(ui.available_width().min(380.0)));
-    } else if ui.add(egui::Button::new(RichText::new("Download piano sound").strong().color(Color32::WHITE)).fill(Color32::from_rgb(92, 70, 200))).clicked() {
+    } else if glass::primary(ui, "Download piano sound").clicked() {
         acts.push(UiAction::DownloadSound);
     }
     if !info.sound_msg.is_empty() {
@@ -1939,7 +2070,7 @@ fn sound_download(ui: &mut Ui, info: &UiInfo, acts: &mut Vec<UiAction>) {
     }
 }
 
-const LABEL_W: f32 = 190.0;
+const LABEL_W: f32 = 165.0;
 
 /// One settings row: the label in a fixed column on the left, the control filling the rest.
 fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -1947,7 +2078,7 @@ fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
         let h = ui.spacing().interact_size.y;
         ui.allocate_ui_with_layout(egui::vec2(LABEL_W, h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_min_width(LABEL_W);
-            ui.add(egui::Label::new(RichText::new(label).color(Color32::from_rgb(205, 202, 222))).truncate());
+            ui.add(egui::Label::new(RichText::new(label).color(Color32::from_rgb(206, 203, 230))).truncate());
         });
         ui.spacing_mut().slider_width = (ui.available_width() - 78.0).max(80.0);
         add(ui)
@@ -1969,13 +2100,30 @@ fn decimals(lo: f64, hi: f64) -> usize {
 
 fn slider(ui: &mut Ui, label: &str, v: &mut f32, r: RangeInclusive<f32>) -> egui::Response {
     let d = decimals(*r.start() as f64, *r.end() as f64);
-    row(ui, label, |ui| ui.add(egui::Slider::new(v, r).fixed_decimals(d)))
+    row(ui, label, |ui| glass::knob_slider(ui, v, r, d, false))
 }
 
 /// A slider for whole numbers or f64 values.
 fn nslider<N: egui::emath::Numeric>(ui: &mut Ui, label: &str, v: &mut N, r: RangeInclusive<N>) -> egui::Response {
     let d = if N::INTEGRAL { 0 } else { decimals(r.start().to_f64(), r.end().to_f64()) };
-    row(ui, label, |ui| ui.add(egui::Slider::new(v, r).fixed_decimals(d)))
+    row(ui, label, |ui| glass::knob_slider(ui, v, r, d, false))
+}
+
+/// A slider for a fraction shown as a percentage.
+fn pct_slider<N: egui::emath::Numeric>(ui: &mut Ui, v: &mut N, r: RangeInclusive<N>, prefix: &'static str) -> egui::Response {
+    let w = (ui.available_width() - 66.0).max(60.0);
+    let a = glass::knob_rail(ui, v, r.clone(), 2, false, w);
+    let b = ui.add_sized(
+        [56.0, 26.0],
+        egui::DragValue::new(v).range(r).speed(0.005).custom_formatter(move |x, _| format!("{prefix}{:.0}%", x * 100.0)).custom_parser(|t| {
+            t.trim().trim_start_matches('+').trim_end_matches('%').trim().parse::<f64>().ok().map(|x| x / 100.0)
+        }),
+    );
+    let mut out = a | b.clone();
+    if b.changed() {
+        out.mark_changed();
+    }
+    out
 }
 
 fn color(ui: &mut Ui, label: &str, hex: &mut String) {
@@ -2020,18 +2168,25 @@ fn note_name(n: u8) -> String {
 
 /// One song in the library: click to play, or the Learn button. Some(true) = learn it.
 fn song_row(ui: &mut Ui, title: &str, detail: &str) -> Option<bool> {
-    let w = ui.available_width() - 6.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::click());
-    let learn_rect = egui::Rect::from_min_size(egui::pos2(rect.right() - 66.0, rect.top() + 3.0), egui::vec2(60.0, 24.0));
-    let learn = ui.put(learn_rect, egui::Button::new("Learn")).on_hover_text("Open it in the Learn page");
-    let p = ui.painter();
-    if resp.hovered() || learn.hovered() {
-        p.rect_filled(rect, 7.0, Color32::from_rgb(34, 31, 54));
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 38.0), egui::Sense::click());
+    let learn_rect = egui::Rect::from_min_size(egui::pos2(rect.right() - 70.0, rect.top() + 4.0), egui::vec2(64.0, 30.0));
+    let hot = resp.hovered() || ui.rect_contains_pointer(learn_rect);
+    if hot {
+        ui.painter().rect_filled(rect, 10.0, glass::tint(12));
     }
-    p.text(egui::pos2(rect.left() + 10.0, rect.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(14.5), Color32::from_rgb(230, 228, 242));
+    let learn = ui.put(learn_rect, |ui: &mut Ui| glass::chip(ui, "Learn", false)).on_hover_text("Open it in the Learn page");
+    let p = ui.painter_at(rect);
+    let pl = egui::pos2(rect.left() + 12.0, rect.center().y);
+    let mut right = learn_rect.left() - 10.0;
     if !detail.is_empty() {
-        p.text(egui::pos2(learn_rect.left() - 10.0, rect.center().y), egui::Align2::RIGHT_CENTER, detail, egui::FontId::proportional(12.5), Color32::from_rgb(130, 125, 155));
+        let g = p.layout_no_wrap(detail.to_string(), egui::FontId::proportional(12.5), glass::FAINT);
+        right -= g.size().x;
+        p.galley(egui::pos2(right, rect.center().y - g.size().y / 2.0), g, glass::FAINT);
+        right -= 10.0;
     }
+    let tp = ui.painter_at(egui::Rect::from_min_max(rect.min, egui::pos2(right, rect.bottom())));
+    tp.text(pl, egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(14.5), glass::INK);
     if learn.clicked() {
         Some(true)
     } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -2045,20 +2200,19 @@ fn song_row(ui: &mut Ui, title: &str, detail: &str) -> Option<bool> {
 /// live position: a rounded value reads as "changed" every frame, which used to seek back to the
 /// start and re-strike the first notes about 100 times a second.) Returns the position shown.
 fn seek_bar(ui: &mut Ui, pos: f64, dur: f64, drag: &mut Option<f64>, acts: &mut Vec<UiAction>) -> f64 {
-    let shown = pos.clamp(0.0, dur.max(0.1));
-    let mut p = drag.unwrap_or(shown);
-    let r = ui.add(egui::Slider::new(&mut p, 0.0..=dur.max(0.1)).show_value(false).clamping(egui::SliderClamping::Never));
-    if r.dragged() {
-        *drag = Some(p);
+    let shown = drag.unwrap_or(pos.clamp(0.0, dur.max(0.1)));
+    let w = (ui.available_width() - 100.0).max(60.0);
+    let (resp, held) = glass::progress(ui, w, (pos.max(0.0) / dur.max(0.1)) as f32);
+    if let Some(h) = held {
+        *drag = Some(h as f64 * dur);
+        if resp.drag_stopped() || resp.clicked() {
+            acts.push(UiAction::SeekTo(h as f64 * dur));
+        }
     }
-    let user = r.drag_stopped() || r.clicked() || (r.changed() && r.has_focus());
-    if user && (p - shown).abs() > 0.05 {
-        acts.push(UiAction::SeekTo(p));
-    }
-    if !r.dragged() {
+    if !resp.dragged() {
         *drag = None;
     }
-    p
+    shown
 }
 
 fn mmss(t: f64) -> String {
@@ -2069,14 +2223,12 @@ fn mmss(t: f64) -> String {
 fn metronome_section(ui: &mut Ui, s: &mut Settings) {
     section(ui, "Metronome");
     let m = &mut s.metronome;
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut m.enabled, "Click on every beat");
-        ui.checkbox(&mut m.count_in, "Count-in bar before the song");
-    });
+    toggle(ui, &mut m.enabled, "Click on every beat");
+    toggle(ui, &mut m.count_in, "Count-in bar before the song");
     nslider(ui, "Click volume", &mut m.volume, 0.0..=1.0);
     nslider(ui, "Tempo (BPM) without a song", &mut m.bpm, 30.0..=240.0);
     nslider(ui, "Beats per bar", &mut m.beats_per_bar, 1..=12);
-    ui.checkbox(&mut m.visual, "Flash a beat light");
+    toggle(ui, &mut m.visual, "Flash a beat light");
     ui.weak("With a MIDI file, the clicks follow the file's own tempo and time signature (and your speed).");
 }
 
@@ -2123,47 +2275,105 @@ fn hex32(s: &str) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-/// A clickable card: the preset's name on a band of its colors.
+/// A clickable card: a little live preview of the look's notes falling onto keys, and its name.
 fn preset_card(ui: &mut Ui, w: f32, name: &str, sw: &[Color32], active: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 54.0), egui::Sense::click());
-    let p = ui.painter_at(rect);
-    let notes: Vec<Color32> = if sw.len() > 1 { sw[1..].to_vec() } else { vec![ACCENT] };
-    let dim = if resp.hovered() || active { 0.78 } else { 0.62 };
-    let stops: Vec<Color32> = if notes.len() == 1 { vec![notes[0].gamma_multiply(0.7), notes[0]] } else { notes };
-    let d = |c: Color32| Color32::from_rgb((c.r() as f32 * dim) as u8, (c.g() as f32 * dim) as u8, (c.b() as f32 * dim) as u8);
-    // rounded ends in the first and last color, a gradient through all of them in between
-    let (x0, x1) = (rect.left() + 10.0, rect.right() - 10.0);
-    p.rect_filled(egui::Rect::from_min_max(rect.min, egui::pos2(x0 + 10.0, rect.bottom())), 10.0, d(stops[0]));
-    p.rect_filled(egui::Rect::from_min_max(egui::pos2(x1 - 10.0, rect.top()), rect.max), 10.0, d(stops[stops.len() - 1]));
-    let mut mesh = egui::Mesh::default();
-    for (i, c) in stops.iter().enumerate() {
-        let x = x0 + (x1 - x0) * i as f32 / (stops.len() - 1) as f32;
-        mesh.colored_vertex(egui::pos2(x, rect.top()), d(*c));
-        mesh.colored_vertex(egui::pos2(x, rect.bottom()), d(*c));
-        if i > 0 {
-            let k = (i as u32) * 2;
-            mesh.add_triangle(k - 2, k - 1, k);
-            mesh.add_triangle(k - 1, k, k + 1);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 124.0), egui::Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let hot = resp.hovered();
+    let p = ui.painter();
+    p.rect_filled(rect, 16.0, if hot { glass::tint(16) } else { glass::tint(8) });
+    // preview
+    let pv = egui::Rect::from_min_max(rect.min + egui::vec2(6.0, 6.0), egui::pos2(rect.right() - 6.0, rect.bottom() - 36.0));
+    let bg = sw.first().copied().unwrap_or(Color32::BLACK);
+    let notes: Vec<Color32> = if sw.len() > 1 { sw[1..].to_vec() } else { vec![glass::ACCENT] };
+    let pp = ui.painter_at(pv);
+    {
+        let top = Color32::from_rgb(bg.r() / 3 + 4, bg.g() / 3 + 3, bg.b() / 3 + 10);
+        let bot = Color32::from_rgb(bg.r().saturating_add(10), bg.g().saturating_add(8), bg.b().saturating_add(22));
+        pp.add(egui::Shape::mesh(rounded_gradient(pv, 10.0, top, bot)));
+    }
+    let keys_h = 12.0;
+    let kb_top = pv.bottom() - keys_h - 4.0;
+    let lanes = 14usize;
+    let kx = pv.left() + 5.0;
+    let lw = (pv.width() - 10.0) / lanes as f32;
+    let seed = name.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+    let t = ui.input(|i| i.time) as f32;
+    let speed = 26.0;
+    let span = kb_top - pv.top();
+    let mut lit: Vec<(usize, Color32)> = vec![];
+    for i in 0..9u32 {
+        let h = seed.wrapping_mul(2654435761).wrapping_add(i.wrapping_mul(40503)) ^ (i * 7919);
+        let lane = (h % lanes as u32) as usize;
+        let len = 12.0 + (h >> 8) as f32 % 26.0;
+        let period = span + len + 30.0;
+        let off = (i as f32 * 37.0 + (h >> 16) as f32 % 50.0) % period;
+        let y_bot = (t * speed + off) % period - 10.0;
+        let y1 = pv.top() + y_bot;
+        let y0 = y1 - len;
+        let col = notes[(i as usize + (seed as usize)) % notes.len()];
+        let x0 = kx + lane as f32 * lw + 2.0;
+        let nr = egui::Rect::from_min_max(egui::pos2(x0, y0.max(pv.top() - 40.0)), egui::pos2(x0 + lw - 4.0, y1.min(kb_top)));
+        if nr.height() <= 0.5 {
+            continue;
+        }
+        let glow = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 50);
+        pp.rect_filled(nr.expand(3.0), 5.0, glow);
+        pp.rect_filled(nr, 3.0, col);
+        if y1 >= kb_top - 1.0 {
+            lit.push((lane, col));
         }
     }
-    p.add(egui::Shape::mesh(mesh));
-    let font = egui::FontId::proportional(15.5);
-    let pos = egui::pos2(rect.left() + 14.0, rect.center().y);
-    p.text(pos + egui::vec2(0.0, 1.0), egui::Align2::LEFT_CENTER, name, font.clone(), Color32::from_black_alpha(140));
-    p.text(pos, egui::Align2::LEFT_CENTER, name, font, Color32::WHITE);
+    // the keys
+    for k in 0..lanes {
+        let kr = egui::Rect::from_min_size(egui::pos2(kx + k as f32 * lw + 0.5, kb_top + 1.0), egui::vec2(lw - 1.0, keys_h));
+        let on = lit.iter().find(|l| l.0 == k).map(|l| l.1);
+        pp.rect_filled(kr, 1.5, on.unwrap_or(Color32::from_rgb(226, 224, 236)));
+        if let Some(c) = on {
+            pp.rect_filled(egui::Rect::from_min_max(egui::pos2(kr.left() - 2.0, kb_top - 6.0), egui::pos2(kr.right() + 2.0, kb_top + 1.0)), 3.0, Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 90));
+        }
+    }
+    p.rect_stroke(pv, 10.0, egui::Stroke::new(1.0, glass::tint(18)), egui::StrokeKind::Inside);
+    // name
+    let ny = rect.bottom() - 18.0;
+    p.text(egui::pos2(rect.left() + 14.0, ny), egui::Align2::LEFT_CENTER, name, glass::semibold(14.0), glass::INK);
     if active {
-        let c = egui::pos2(rect.right() - 18.0, rect.center().y);
-        p.circle_filled(c, 8.0, Color32::WHITE);
-        p.line_segment([c + egui::vec2(-3.5, 0.0), c + egui::vec2(-1.0, 2.8)], egui::Stroke::new(2.0, Color32::from_rgb(60, 40, 140)));
-        p.line_segment([c + egui::vec2(-1.0, 2.8), c + egui::vec2(3.8, -2.8)], egui::Stroke::new(2.0, Color32::from_rgb(60, 40, 140)));
+        let pill = egui::Rect::from_center_size(egui::pos2(rect.right() - 30.0, ny), egui::vec2(36.0, 20.0));
+        p.rect_filled(pill, 10.0, glass::ACCENT);
+        p.text(pill.center(), egui::Align2::CENTER_CENTER, "On", glass::semibold(12.0), Color32::from_rgb(16, 12, 40));
     }
     let stroke = if active {
-        egui::Stroke::new(2.0, ACCENT)
-    } else if resp.hovered() {
-        egui::Stroke::new(1.5, Color32::from_rgb(150, 140, 200))
+        egui::Stroke::new(2.0, glass::ACCENT_LIGHT)
+    } else if hot {
+        egui::Stroke::new(1.0, glass::tint(60))
     } else {
-        egui::Stroke::new(1.0, Color32::from_rgb(48, 44, 72))
+        egui::Stroke::new(1.0, glass::tint(16))
     };
-    p.rect_stroke(rect, 10.0, stroke, egui::StrokeKind::Inside);
+    p.rect_stroke(rect, 16.0, stroke, egui::StrokeKind::Inside);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A rounded rectangle filled with a top-to-bottom gradient.
+fn rounded_gradient(r: egui::Rect, rad: f32, top: Color32, bot: Color32) -> egui::Mesh {
+    let mut pts = vec![];
+    let corners = [(r.right() - rad, r.bottom() - rad, 0.0f32), (r.left() + rad, r.bottom() - rad, 90.0), (r.left() + rad, r.top() + rad, 180.0), (r.right() - rad, r.top() + rad, 270.0)];
+    for (cx, cy, a0) in corners {
+        for i in 0..=6 {
+            let a = (a0 + 90.0 * i as f32 / 6.0).to_radians();
+            pts.push(egui::pos2(cx + a.cos() * rad, cy + a.sin() * rad));
+        }
+    }
+    let col = |y: f32| glass::lerp_color(top, bot, ((y - r.top()) / r.height()).clamp(0.0, 1.0));
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(r.center(), col(r.center().y));
+    for p in &pts {
+        mesh.colored_vertex(*p, col(p.y));
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    mesh
 }

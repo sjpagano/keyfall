@@ -278,6 +278,14 @@ impl Gfx {
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or("surface not supported by adapter")?;
         config.format = format;
+        // The menus are drawn through a plain (non-sRGB) view of the screen, as egui expects, so
+        // their see-through fills blend the way they were designed instead of washing out.
+        let ui_format = if format.is_srgb() && adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS) {
+            config.view_formats = vec![format.remove_srgb_suffix()];
+            format.remove_srgb_suffix()
+        } else {
+            format
+        };
         config.desired_maximum_frame_latency = s.display.frame_latency.clamp(1, 3);
         config.present_mode = pick_present_mode(&s.display.present_mode, &caps.present_modes);
         config.alpha_mode = caps.alpha_modes[0];
@@ -500,7 +508,7 @@ impl Gfx {
         let p_shafts = mk_post("fs_shafts", HDR);
         let p_composite = mk_post("fs_composite", format);
         let p_image = mk_post("fs_image", HDR);
-        let egui = egui_wgpu::Renderer::new(&device, format, egui_wgpu::RendererOptions::default());
+        let egui = egui_wgpu::Renderer::new(&device, ui_format, egui_wgpu::RendererOptions::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("linear"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -751,8 +759,9 @@ impl Gfx {
 
     pub fn render(&mut self, frame: wgpu::SurfaceTexture, list: &DrawList, s: &Settings, time: f32, ui: Option<UiPaint>) {
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let ui_view = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: self.config.view_formats.first().copied(), ..Default::default() });
         let (w, h) = (self.config.width, self.config.height);
-        self.render_view(&view, w, h, list, s, time, ui);
+        self.render_view(&view, Some(&ui_view), w, h, list, s, time, ui);
         self.queue.present(frame);
     }
 
@@ -801,7 +810,7 @@ impl Gfx {
         std::mem::swap(&mut self.targets, &mut t);
         std::mem::swap(&mut self.fluid, &mut off.fluid);
         let view = off.view.clone();
-        self.render_view(&view, off.w, off.h, list, s, time, None);
+        self.render_view(&view, None, off.w, off.h, list, s, time, None);
         std::mem::swap(&mut self.fluid, &mut off.fluid);
         std::mem::swap(&mut self.targets, &mut t);
         off.targets = Some(t);
@@ -835,7 +844,8 @@ impl Gfx {
 
     /// Render one frame of the scene (and the menu, if given) into `view` at w x h.
     #[allow(clippy::too_many_arguments)]
-    fn render_view(&mut self, view: &wgpu::TextureView, w: u32, h: u32, list: &DrawList, s: &Settings, time: f32, ui: Option<UiPaint>) {
+    #[allow(clippy::too_many_arguments)]
+    fn render_view(&mut self, view: &wgpu::TextureView, ui_view: Option<&wgpu::TextureView>, w: u32, h: u32, list: &DrawList, s: &Settings, time: f32, ui: Option<UiPaint>) {
         self.queue.write_buffer(
             &self.globals_buf,
             0,
@@ -1038,7 +1048,7 @@ impl Gfx {
                     .begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some("ui"),
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view,
+                            view: ui_view.unwrap_or(view),
                             depth_slice: None,
                             resolve_target: None,
                             ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },

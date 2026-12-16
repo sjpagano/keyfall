@@ -18,3 +18,6 @@ Note-name labels use glyphs from the Inter typeface (SIL Open Font License 1.1, 
 and the sharp, flat and natural signs from DejaVu Sans (Bitstream Vera / DejaVu license). The clefs,
 rests and note heads on the sheet music come from GNU FreeSerif (GPL with the font exception). They are baked into
 src/gfx/glyphs.r8 by tools/gen_glyphs.py.
+
+The menus use Inter Regular and Inter SemiBold (SIL Open Font License 1.1, Copyright 2016 The Inter Project
+Authors, https://github.com/rsms/inter), subset to the characters Keyfall needs, in assets/fonts.
