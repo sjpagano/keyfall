@@ -41,7 +41,9 @@ clips are kept.
   add the folder you keep them in. MusicXML is what notation apps such as MuseScore export.
   A song pack (a `.zip` of songs) can be added from Menu > Songs or dropped on the window; it gets its
   own section in the library.
-- **Learn a song**: press Learn next to it in Menu > Songs, or open it and go to Menu > Learn.
+- **Learn a song**: press Learn next to it in Menu > Songs, or pick it from the list in Menu > Learn.
+  Clicking a song in Songs just plays it to listen to. Each song remembers its own speed, practice
+  loop, hand and transpose. Star songs to keep them under Favorites.
 - **Read the music**: Menu > Learn > Sheet music shows the song as a printed page with a cursor.
 
 ## What it can do
@@ -70,6 +72,7 @@ clips are kept.
 | Key | What it does |
 | --- | --- |
 | Tab or F1 | Open or close the menu |
+| ? | Show every keyboard shortcut |
 | F11 or Alt+Enter | Fullscreen (Esc leaves fullscreen) |
 | F8 | Save the last stretch of your playing as a clip |
 | Space | Play or pause the song |

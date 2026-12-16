@@ -114,6 +114,10 @@ struct App {
     auto_export: bool,
     /// the last MIDI file opened (kept after it finishes, for export)
     last_song: Option<Song>,
+    /// the open song as loaded (before transposing), its file, and the transpose it is shown at
+    song_base: Option<Song>,
+    song_path: Option<String>,
+    applied_transpose: i32,
     clip_buf: clips::ClipBuffer,
     clip: Option<clips::Clip>,
     clip_msg: String,
@@ -262,6 +266,9 @@ impl App {
             ffmpeg_dl: None,
             auto_export: std::env::args().any(|a| a == "--export"),
             last_song: None,
+            song_base: None,
+            song_path: None,
+            applied_transpose: 0,
             clip_buf: clips::ClipBuffer::default(),
             clip: None,
             clip_msg: String::new(),
@@ -286,6 +293,35 @@ impl App {
 
     /// Push any changed settings to the subsystems that need them, and auto-save.
     fn sync_settings(&mut self) {
+        // transpose changed: rebuild the song in place, keeping the position
+        if self.s.playback.transpose != self.applied_transpose {
+            self.applied_transpose = self.s.playback.transpose;
+            if let (Some(base), Some(pos), Some(playing)) = (self.song_base.clone(), self.player.as_ref().map(|p| p.pos), self.player.as_ref().map(|p| p.playing)) {
+                self.stop_song_sound();
+                let song = base.transposed(self.s.playback.transpose);
+                self.learn = Some(learn::Learn::new(&song, &self.s.learn));
+                self.last_song = Some(song.clone());
+                self.player = Some(Player::new(song, 0.0));
+                self.seek_to(pos);
+                if let Some(p) = self.player.as_mut() {
+                    p.playing = playing;
+                }
+            }
+        }
+        // remember this song's own settings
+        if let Some(path) = &self.song_path {
+            let now = settings::SongPrefs {
+                speed: self.s.playback.speed,
+                loop_a: self.s.learn.loop_a,
+                loop_b: self.s.learn.loop_b,
+                loop_section: self.s.learn.loop_section,
+                hands: self.s.learn.hands.clone(),
+                transpose: self.s.playback.transpose,
+            };
+            if self.s.library.songs.get(path) != Some(&now) {
+                self.s.library.songs.insert(path.clone(), now);
+            }
+        }
         if self.s.audio != self.applied_audio {
             if let Some(found) = find_soundfont(&self.s.audio.soundfont, &self.mgr.base_dir) {
                 self.s.audio.soundfont = found;
@@ -561,15 +597,28 @@ impl App {
                 let p = path.to_string_lossy().into_owned();
                 let r = &mut self.s.library.recent;
                 r.retain(|x| x != &p);
-                r.insert(0, p);
+                r.insert(0, p.clone());
                 r.truncate(10);
-                self.set_song(song)
+                // the song's own speed, loop, hand and transpose from last time
+                let prefs = self.s.library.songs.get(&p).cloned().unwrap_or_else(|| settings::SongPrefs { hands: self.s.learn.hands.clone(), ..Default::default() });
+                self.s.playback.speed = prefs.speed;
+                self.s.playback.transpose = prefs.transpose.clamp(-12, 12);
+                self.s.learn.loop_a = prefs.loop_a;
+                self.s.learn.loop_b = prefs.loop_b;
+                self.s.learn.loop_section = prefs.loop_section;
+                self.s.learn.hands = prefs.hands;
+                self.set_song(song);
+                self.song_path = Some(p);
             }
             Err(e) => self.flash(format!("can't load {}: {e}", path.display())),
         }
     }
 
     fn set_song(&mut self, song: Song) {
+        self.song_path = None;
+        self.song_base = Some(song.clone());
+        self.applied_transpose = self.s.playback.transpose;
+        let song = song.transposed(self.s.playback.transpose);
         {
             {
                 self.stop_song_sound();
@@ -951,7 +1000,14 @@ impl App {
                 self.flash("reset to defaults".into());
             }
             UiAction::OpenMidi(p) => self.open_file(p),
+            UiAction::ListenSong(p) => {
+                self.s.learn.mode = "off".into();
+                self.open_file(p);
+            }
             UiAction::LearnSong(p) => {
+                if self.s.learn.mode == "off" {
+                    self.s.learn.mode = if self.s.learn.last_mode == "play" { "play".into() } else { "wait".into() };
+                }
                 self.open_file(p);
                 if let Some(pl) = self.player.as_mut() {
                     pl.playing = false;
@@ -987,6 +1043,7 @@ impl App {
             }
             UiAction::ClipPlay | UiAction::ClipLearn | UiAction::ClipExport => {
                 if let Some(song) = self.clip.as_ref().map(|c| c.to_song()) {
+                    self.s.playback.transpose = 0;
                     self.set_song(song);
                     match a {
                         UiAction::ClipLearn => {
@@ -1137,7 +1194,9 @@ impl App {
     fn key(&mut self, _el: &ActiveEventLoop, key: Key) {
         match key {
             // Esc only ever backs out (of fullscreen); closing the app is the window's X
+            Key::Named(NamedKey::Escape) if self.panel.show_keys => self.panel.show_keys = false,
             Key::Named(NamedKey::Escape) => self.s.display.fullscreen = false,
+            Key::Character(c) if c.as_str() == "?" => self.panel.show_keys = !self.panel.show_keys,
             Key::Named(NamedKey::F11) => self.s.display.fullscreen = !self.s.display.fullscreen,
             Key::Named(NamedKey::Enter) if self.mods.alt_key() => self.s.display.fullscreen = !self.s.display.fullscreen,
             Key::Named(NamedKey::Space) => self.play_pause(),

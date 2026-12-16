@@ -362,6 +362,31 @@ pub fn icon(p: &egui::Painter, kind: Icon, c: Pos2, size: f32, col: Color32) {
     }
 }
 
+/// A five-pointed star, filled or outlined.
+pub fn star(p: &egui::Painter, c: Pos2, r: f32, filled: bool, col: Color32) {
+    let pts: Vec<Pos2> = (0..10)
+        .map(|i| {
+            let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / 5.0;
+            let rr = if i % 2 == 0 { r } else { r * 0.45 };
+            egui::pos2(c.x + a.cos() * rr, c.y + a.sin() * rr)
+        })
+        .collect();
+    if filled {
+        // not convex: fill as triangles from the middle
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(c, col);
+        for q in &pts {
+            mesh.colored_vertex(*q, col);
+        }
+        for i in 0..10u32 {
+            mesh.add_triangle(0, 1 + i, 1 + (i + 1) % 10);
+        }
+        p.add(egui::Shape::mesh(mesh));
+    } else {
+        p.add(egui::Shape::closed_line(pts, Stroke::new(1.5, col)));
+    }
+}
+
 /// A round button with an icon (close, stop...).
 pub fn icon_button(ui: &mut Ui, kind: Icon, size: f32, tip: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());

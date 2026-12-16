@@ -43,6 +43,29 @@ pub struct LibraryCfg {
     pub recent: Vec<String>,
     /// Extra folders to list songs from.
     pub folders: Vec<String>,
+    /// Starred songs (paths).
+    pub favorites: Vec<String>,
+    /// Library sections folded shut.
+    pub collapsed: Vec<String>,
+    /// What each song was last played with (by path).
+    pub songs: std::collections::BTreeMap<String, SongPrefs>,
+}
+
+/// One song's own speed, practice loop, hand and transpose.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SongPrefs {
+    pub speed: f64,
+    pub loop_a: f64,
+    pub loop_b: f64,
+    pub loop_section: bool,
+    pub hands: String,
+    pub transpose: i32,
+}
+impl Default for SongPrefs {
+    fn default() -> Self {
+        Self { speed: 1.0, loop_a: 0.0, loop_b: 0.0, loop_section: false, hands: "both".into(), transpose: 0 }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -320,6 +343,8 @@ impl Default for ExportCfg {
 pub struct LearnCfg {
     /// "off", "play" (play along with a score) or "wait" (the song waits for the right notes).
     pub mode: String,
+    /// The learning mode last picked ("play" or "wait"): what Learn opens a song with.
+    pub last_mode: String,
     /// Which part you play: "both", "right" or "left". The other hand plays itself.
     pub hands: String,
     /// How hands are told apart: "auto", "tracks", "channels" or "pitch" (split at split_note).
@@ -361,6 +386,7 @@ impl Default for LearnCfg {
     fn default() -> Self {
         Self {
             mode: "off".into(),
+            last_mode: "wait".into(),
             hands: "both".into(),
             hand_split: "auto".into(),
             split_note: 60,
@@ -917,6 +943,8 @@ impl Default for PostCfg {
 #[serde(default)]
 pub struct PlaybackCfg {
     pub speed: f64,
+    /// Semitones the song is moved up (or down), -12..12.
+    pub transpose: i32,
     /// Seconds of lead-in before the first note when a file starts.
     pub lead_in: f64,
     pub loop_playback: bool,
@@ -925,7 +953,7 @@ pub struct PlaybackCfg {
 }
 impl Default for PlaybackCfg {
     fn default() -> Self {
-        Self { speed: 1.0, lead_in: 3.0, loop_playback: false, rising_notes_from_file: false }
+        Self { speed: 1.0, transpose: 0, lead_in: 3.0, loop_playback: false, rising_notes_from_file: false }
     }
 }
 
