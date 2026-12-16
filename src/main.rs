@@ -13,6 +13,7 @@
 #[macro_use]
 mod log;
 mod appinfo;
+mod glass;
 mod audio;
 mod gfx;
 mod learn;
@@ -323,7 +324,7 @@ impl App {
                         Err(e) => log!("Background video '{path}': {e}"),
                     },
                     None if self.ffmpeg_rx.is_none() => {
-                        self.flash("video backgrounds need ffmpeg: Play & Record tab > Get ffmpeg".into())
+                        self.flash("video backgrounds need ffmpeg: Menu > Songs > Export video".into())
                     }
                     None => {}
                 }
@@ -1153,7 +1154,15 @@ impl App {
         let window = self.window.clone()?;
         let state = self.ui_state.as_mut()?;
         let raw = state.take_egui_input(&window);
+        // the part of the window above (or below) the keyboard, in egui points
+        let free = {
+            let sz = window.inner_size();
+            let lay = Layout::new(&self.s, sz.width.max(1) as f32, sz.height.max(1) as f32);
+            let ppp = self.ui_ctx.pixels_per_point().max(0.1);
+            if lay.bottom { (0.0, lay.edge / ppp) } else { (lay.edge / ppp, sz.height as f32 / ppp) }
+        };
         let info = UiInfo {
+            free,
             presets: self.mgr.preset_names(),
             active_preset: self.mgr.active_preset,
             midi_connected: self.hub.status.lock().map(|v| v.clone()).unwrap_or_default(),

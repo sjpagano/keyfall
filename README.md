@@ -80,9 +80,9 @@ clips are kept.
 
 - **No sound**: open Menu > Sound and check that a piano sound is chosen, or click *Download piano
   sound*. If your digital piano makes its own sound, untick *Play my keyboard through it*.
-- **Keyboard not found**: close other music apps, unplug and replug it, then look in Menu > Devices.
-- **Crackling sound**: raise the audio buffer in Menu > Devices.
-- **Something else**: Menu > About has a log; `keyfall.log` in the app folder has the same thing.
+- **Keyboard not found**: close other music apps, unplug and replug it, then look in Menu > Sound > Devices.
+- **Crackling sound**: raise the audio buffer in Menu > Sound > Devices.
+- **Something else**: Menu > Settings > About has a log; `keyfall.log` in the app folder has the same thing.
   Please [open an issue](https://github.com/sjpagano/keyfall/issues) with it.
 
 ## The looks
