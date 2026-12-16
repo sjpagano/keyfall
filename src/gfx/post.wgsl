@@ -23,6 +23,8 @@ struct P {
     fx2: vec4<f32>,    // duotone amount, unused...
     duo_lo: vec4<f32>,
     duo_hi: vec4<f32>,
+    glass: array<vec4<f32>, 6>,   // frosted-glass panels in pixels: x0, y0, x1, y1
+    glass_r: array<vec4<f32>, 2>, // corner radii; glass_r[1].z = number of panels
 };
 @group(0) @binding(0) var ta: texture_2d<f32>;
 @group(0) @binding(1) var tb: texture_2d<f32>;
@@ -31,6 +33,26 @@ struct P {
 @group(0) @binding(4) var tc: texture_2d<f32>;
 @group(0) @binding(5) var td: texture_2d<f32>; // light shafts
 @group(0) @binding(6) var te: texture_2d<f32>; // lens dirt
+@group(0) @binding(7) var tg: texture_2d<f32>; // the scene, small and blurred (glass menus)
+
+// 1 inside the glass menus, 0 outside, antialiased at the rounded edges.
+fn glass_mask(px: vec2<f32>) -> f32 {
+    let n = i32(p.glass_r[1].z);
+    var m = 0.0;
+    for (var i = 0; i < 6; i++) {
+        if (i >= n) { break; }
+        let g = p.glass[i];
+        let r = p.glass_r[i / 4][i % 4];
+        let c = (g.xy + g.zw) * 0.5;
+        let hs = (g.zw - g.xy) * 0.5;
+        let q = abs(px - c) - hs + vec2<f32>(r);
+        let d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+        m = max(m, clamp(0.5 - d, 0.0, 1.0));
+    }
+    return m;
+}
+
+fn G(uv: vec2<f32>) -> vec3<f32> { return textureSampleLevel(tg, s, uv, 0.0).rgb; }
 
 struct V { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
 
@@ -184,6 +206,18 @@ fn fs_composite(v: V) -> @location(0) vec4<f32> {
         let st = textureSampleLevel(tc, s, v.uv, 0.0).rgb;
         let lum = dot(st, vec3<f32>(0.3, 0.5, 0.2));
         c += mix(st, p.tint.rgb * lum, 0.6) * p.streaks * unmask;
+    }
+    // frosted glass: behind a menu, show the scene heavily blurred
+    if (p.glass_r[1].z > 0.5) {
+        let gm = glass_mask(v.pos.xy);
+        if (gm > 0.0) {
+            let t = 1.5 / vec2<f32>(textureDimensions(tg));
+            var b = G(v.uv) * 4.0;
+            b += (G(v.uv + vec2<f32>(-t.x, 0.0)) + G(v.uv + vec2<f32>(t.x, 0.0)) + G(v.uv + vec2<f32>(0.0, -t.y)) + G(v.uv + vec2<f32>(0.0, t.y))) * 2.0;
+            b += G(v.uv + vec2<f32>(-t.x, -t.y)) + G(v.uv + vec2<f32>(t.x, -t.y)) + G(v.uv + vec2<f32>(-t.x, t.y)) + G(v.uv + vec2<f32>(t.x, t.y));
+            b = b / 16.0 + bloom;
+            c = mix(c, b, gm);
+        }
     }
     c *= p.exposure;
     if (p.tonemap > 1.5) {

@@ -19,5 +19,5 @@ and the sharp, flat and natural signs from DejaVu Sans (Bitstream Vera / DejaVu 
 rests and note heads on the sheet music come from GNU FreeSerif (GPL with the font exception). They are baked into
 src/gfx/glyphs.r8 by tools/gen_glyphs.py.
 
-The menus use Inter Regular and Inter SemiBold (SIL Open Font License 1.1, Copyright 2016 The Inter Project
-Authors, https://github.com/rsms/inter), subset to the characters Keyfall needs, in assets/fonts.
+The menus use Onest Regular and Onest SemiBold (SIL Open Font License 1.1, Copyright 2021 The Onest Project
+Authors, https://github.com/googlefonts/onest), subset to the characters Keyfall needs, in assets/fonts.

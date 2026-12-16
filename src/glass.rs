@@ -10,7 +10,42 @@ pub const FAINT: Color32 = Color32::from_rgb(118, 113, 158);
 
 /// Frosted panel fill (drawn over the notes).
 pub fn glass_fill() -> Color32 {
-    Color32::from_rgba_unmultiplied(20, 17, 46, 232)
+    Color32::from_rgba_unmultiplied(26, 22, 58, 150)
+}
+
+/// A frosted pane: soft shadow, see-through tint over the blurred scene, a sheen at the top and a
+/// light rim. (The blur itself is done by the renderer for the rects the menu reports.)
+pub fn paint_glass(p: &egui::Painter, r: Rect, radius: f32) {
+    p.add(egui::Shadow { offset: [0, 14], blur: 40, spread: 0, color: Color32::from_black_alpha(90) }.as_shape(r, CornerRadius::same(radius as u8)));
+    p.rect_filled(r, radius, glass_fill());
+    let sheen = Rect::from_min_max(r.min, egui::pos2(r.right(), r.top() + (r.height() * 0.5).min(160.0)));
+    p.add(egui::Shape::mesh(rounded_gradient(sheen, radius, Color32::from_white_alpha(16), Color32::TRANSPARENT, true)));
+    p.rect_stroke(r, radius, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 38)), egui::StrokeKind::Inside);
+}
+
+/// A rounded rectangle filled with a top-to-bottom gradient (only the top corners rounded if `top_only`).
+pub fn rounded_gradient(r: Rect, rad: f32, top: Color32, bot: Color32, top_only: bool) -> egui::Mesh {
+    let rad = rad.min(r.width() / 2.0).min(r.height() / 2.0);
+    let mut pts = vec![];
+    let br = if top_only { 0.0 } else { rad };
+    let corners = [(r.right() - br, r.bottom() - br, 0.0f32, br), (r.left() + br, r.bottom() - br, 90.0, br), (r.left() + rad, r.top() + rad, 180.0, rad), (r.right() - rad, r.top() + rad, 270.0, rad)];
+    for (cx, cy, a0, cr) in corners {
+        for i in 0..=6 {
+            let a = (a0 + 90.0 * i as f32 / 6.0).to_radians();
+            pts.push(egui::pos2(cx + a.cos() * cr, cy + a.sin() * cr));
+        }
+    }
+    let col = |y: f32| lerp_color(top, bot, ((y - r.top()) / r.height()).clamp(0.0, 1.0));
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(r.center(), col(r.center().y));
+    for p in &pts {
+        mesh.colored_vertex(*p, col(p.y));
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    mesh
 }
 
 pub fn glass_stroke() -> Stroke {
@@ -27,21 +62,21 @@ pub fn glass_frame(radius: u8) -> egui::Frame {
         .fill(glass_fill())
         .stroke(glass_stroke())
         .corner_radius(CornerRadius::same(radius))
-        .shadow(egui::Shadow { offset: [0, 14], blur: 40, spread: 0, color: Color32::from_black_alpha(120) })
+        .shadow(egui::Shadow { offset: [0, 14], blur: 40, spread: 0, color: Color32::from_black_alpha(90) })
 }
 
 pub fn semibold(size: f32) -> egui::FontId {
     egui::FontId::new(size, egui::FontFamily::Name("semibold".into()))
 }
 
-/// Inter for text (semibold for titles), egui's own fonts behind it for symbols.
+/// Onest for text (semibold for titles), egui's own fonts behind it for symbols.
 pub fn install_fonts(ctx: &egui::Context) {
     let mut f = egui::FontDefinitions::default();
-    f.font_data.insert("inter".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.otf"))));
-    f.font_data.insert("inter-sb".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-SemiBold.otf"))));
+    f.font_data.insert("ui".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/Onest-Regular.ttf"))));
+    f.font_data.insert("ui-sb".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/Onest-SemiBold.ttf"))));
     let fallback = f.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
-    f.families.get_mut(&egui::FontFamily::Proportional).unwrap().insert(0, "inter".into());
-    let mut sb = vec!["inter-sb".to_string()];
+    f.families.get_mut(&egui::FontFamily::Proportional).unwrap().insert(0, "ui".into());
+    let mut sb = vec!["ui-sb".to_string()];
     sb.extend(fallback);
     f.families.insert(egui::FontFamily::Name("semibold".into()), sb);
     ctx.set_fonts(f);
@@ -172,16 +207,17 @@ pub fn pill_button(ui: &mut Ui, ic: Option<Icon>, text: &str, accent: bool) -> R
     let size = egui::vec2(galley.size().x + iw + 32.0, 40.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let p = ui.painter();
-    p.add(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(90) }.as_shape(rect, CornerRadius::same(20)));
-    let (fill, col) = if accent {
-        (if resp.hovered() { ACCENT_LIGHT } else { ACCENT }, Color32::from_rgb(16, 12, 40))
+    let col = if accent {
+        p.add(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(90) }.as_shape(rect, CornerRadius::same(20)));
+        p.rect_filled(rect, 20.0, if resp.hovered() { ACCENT_LIGHT } else { ACCENT });
+        Color32::from_rgb(16, 12, 40)
     } else {
-        (if resp.hovered() { Color32::from_rgba_unmultiplied(44, 38, 88, 240) } else { glass_fill() }, INK)
+        paint_glass(p, rect, 20.0);
+        if resp.hovered() {
+            p.rect_filled(rect, 20.0, tint(18));
+        }
+        INK
     };
-    p.rect_filled(rect, 20.0, fill);
-    if !accent {
-        p.rect_stroke(rect, 20.0, glass_stroke(), egui::StrokeKind::Inside);
-    }
     let mut x = rect.left() + 16.0;
     if let Some(k) = ic {
         icon(p, k, egui::pos2(x + 9.0, rect.center().y), 18.0, col);

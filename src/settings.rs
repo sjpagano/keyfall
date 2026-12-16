@@ -1330,6 +1330,15 @@ fn mtime(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
+/// A look file on its own (over the built-in defaults), for its preview picture.
+pub fn preset_look(path: &Path) -> Result<Settings, String> {
+    let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let over: toml::Table = toml::from_str(&src).map_err(|e| e.to_string())?;
+    let mut table = toml::Table::try_from(Settings::default()).map_err(|e| e.to_string())?;
+    merge(&mut table, over);
+    toml::Value::Table(table).try_into::<Settings>().map_err(|e| e.to_string())
+}
+
 fn merge(base: &mut toml::Table, over: toml::Table) {
     for (k, v) in over {
         match (base.get_mut(&k), v) {
