@@ -1970,6 +1970,8 @@ fn particles(ui: &mut Ui, s: &mut Settings) {
                 ("dots", "Glowing dots"),
                 ("sparks", "Sparks (streak with speed)"),
                 ("embers", "Embers (flicker)"),
+                ("streaklets", "Streaklets (light threads)"),
+                ("dust", "Glitter dust"),
                 ("stars", "Star glints"),
                 ("bubbles", "Bubbles"),
                 ("confetti", "Confetti"),
@@ -2006,7 +2008,11 @@ fn particles(ui: &mut Ui, s: &mut Settings) {
 fn particles_more(ui: &mut Ui, p: &mut crate::settings::ParticlesCfg) {
     {
         slider(ui, "Curling flames", &mut p.curl, 0.0..=2.0).on_hover_text("Particles rise in twin streams that curl out and back in.");
-        if p.style == "sparks" {
+        slider(ui, "Swirling current", &mut p.flow, 0.0..=2.0).on_hover_text("A smooth current that carries particles into wisps.");
+        if p.flow > 0.0 {
+            slider(ui, "Swirl size", &mut p.flow_scale, 40.0..=600.0);
+        }
+        if p.style == "sparks" || p.style == "streaklets" {
             slider(ui, "Streak length", &mut p.stretch, 0.0..=0.2);
         }
         slider(ui, "Twinkle", &mut p.twinkle, 0.0..=1.0);

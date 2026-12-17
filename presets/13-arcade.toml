@@ -1,26 +1,32 @@
 # Arcade: chunky retro pixels, square sunset-colored notes with bright outlines, pixel bits and a starfield.
 [colors]
 scheme = "palette"
-saturation = 0.95
+black_key_shade = 0.8
+velocity_brightness = 0.15
 palette = ["#ff3d7f", "#ff7a3d", "#ffc83d"]
+saturation = 0.95
 [notes]
 style = "solid"
 corner_radius = 0.0
 gap = 3.0
-emissive = 1.5
-glow_size = 6.0
-glow_strength = 0.35
-edge_highlight = 0.0
-gradient = 0.0
+emissive = 1.0
+glow_size = 8.0
+glow_strength = 0.8
 outline = 2.0
 outline_brightness = 2.0
-contact_flash = 0.8
+outline_color = "#fff6e0"
+edge_highlight = 0.0
+gradient = 0.0
+attack_flash = 0.5
+texture = "none"
+contact_flash = 1.0
 [particles]
 style = "pixels"
 color_mode = "note"
 burst = 20
 emit_rate = 14.0
 speed = 320.0
+speed_jitter = 0.5
 spread_deg = 45.0
 gravity = 900.0
 drag = 0.6
@@ -30,8 +36,25 @@ size = 2.5
 size_jitter = 0.3
 brightness = 1.8
 white_core = 0.0
-[ripples]
-enabled = false
+twinkle = 0.0
+curl = 0.0
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+press_colors = ["#fff0a0", "#ffc83d", "#ff7a3d", "#ff3d7f"]
+light_intensity = 1.0
+edge_line = false
+felt = false
+shadows = true
+led_strip = false
+flare = true
+flare_intensity = 1.4
+flare_size = 0.6
+key_glow = 0.8
+light_spill = 0.35
+hit_flare = 0.6
+hit_flare_size = 0.8
 [background]
 top = "#000000"
 bottom = "#04030f"
@@ -43,15 +66,6 @@ intensity = 0.7
 threshold = 0.9
 radius = 4
 [post]
+tonemap = "none"
 vignette = 0.25
 pixelate = 3.0
-[keys]
-look = "flat"
-white_color = "#d5d4dd"
-black_color = "#2b2937"
-felt = false
-edge_line = false
-light_intensity = 1.0
-press_colors = ["#fff0a0", "#ffc83d", "#ff7a3d", "#ff3d7f"]
-led_strip = true
-edge_line_color = "#ff8a5a"

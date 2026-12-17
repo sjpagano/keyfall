@@ -1,0 +1,72 @@
+# Glowing bars: neon tubes from ice blue through violet to hot pink, each with a white-hot core and a
+# wide soft glow. Every hit throws a fountain of sparks and a short beam of light up from the key.
+[colors]
+scheme = "palette"
+black_key_shade = 0.8
+velocity_brightness = 0.15
+palette = ["#22d3ff", "#4f6bff", "#c24dff", "#ff4fd8"]
+saturation = 0.95
+[notes]
+style = "neon"
+corner_radius = 6.0
+gap = 3.0
+emissive = 1.25
+glow_size = 28.0
+glow_strength = 1.5
+outline = 0.0
+edge_highlight = 0.3
+gradient = 0.0
+attack_flash = 0.4
+texture = "none"
+contact_flash = 0.8
+style_amount = 1.0
+approach_glow = 0.35
+[particles]
+style = "sparks"
+color_mode = "note"
+burst = 36
+emit_rate = 120.0
+speed = 520.0
+speed_jitter = 0.5
+spread_deg = 16.0
+gravity = 700.0
+drag = 0.6
+turbulence = 0.0
+lifetime = 1.0
+size = 1.5
+size_jitter = 0.5
+brightness = 2.4
+white_core = 0.6
+twinkle = 0.0
+curl = 0.0
+stretch = 0.03
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+press_colors = ["#e0faff", "#22d3ff", "#7a5cff", "#ff4fd8"]
+light_intensity = 1.0
+edge_line = false
+felt = false
+shadows = true
+led_strip = false
+flare = true
+flare_intensity = 1.0
+flare_size = 0.5
+key_glow = 0.8
+light_spill = 0.35
+hit_flare = 0.7
+hit_flare_size = 0.7
+beams = true
+beam_intensity = 0.45
+beam_width = 2.0
+beam_length = 0.45
+[background]
+top = "#0a0a0a"
+bottom = "#090909"
+[bloom]
+intensity = 0.9
+threshold = 0.9
+radius = 8
+[post]
+tonemap = "none"

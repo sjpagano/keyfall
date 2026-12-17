@@ -1,0 +1,76 @@
+# Night-sky piano cover: soft sky-blue and lilac notes with crisp edges on deep navy. Pale light
+# threads drift up from each key.
+[colors]
+scheme = "hands"
+black_key_shade = 0.8
+velocity_brightness = 0.15
+left_hand = "#8a9dff"
+right_hand = "#7fd8ff"
+saturation = 0.7
+[notes]
+style = "solid"
+corner_radius = 3.5
+gap = 2.0
+emissive = 1.0
+glow_size = 14.0
+glow_strength = 0.9
+outline = 1.5
+outline_brightness = 1.8
+outline_color = "#f0f6ff"
+edge_highlight = 0.3
+gradient = 0.0
+attack_flash = 0.5
+texture = "none"
+contact_flash = 1.0
+[particles]
+style = "streaklets"
+color_mode = "fade"
+start_color = "#ffffff"
+end_color = "#7f9cff"
+burst = 26
+emit_rate = 80.0
+speed = 160.0
+speed_jitter = 0.6
+spread_deg = 30.0
+gravity = -90.0
+drag = 1.4
+turbulence = 0.0
+lifetime = 2.0
+size = 0.9
+size_jitter = 0.5
+brightness = 2.2
+white_core = 0.5
+twinkle = 0.2
+curl = 0.0
+flow = 0.5
+flow_scale = 140.0
+stretch = 0.04
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+press_colors = ["#eef2ff", "#b0bcff", "#8a9dff", "#4a6cff"]
+light_intensity = 1.0
+edge_line = false
+felt = false
+shadows = true
+led_strip = false
+flare = true
+flare_intensity = 1.4
+flare_size = 0.6
+key_glow = 0.8
+light_spill = 0.35
+hit_flare = 0.9
+hit_flare_size = 0.8
+[background]
+top = "#02030a"
+bottom = "#0b1230"
+stars = 90
+star_brightness = 0.35
+[bloom]
+intensity = 0.75
+threshold = 0.95
+radius = 7
+[post]
+tonemap = "none"
+vignette = 0.45

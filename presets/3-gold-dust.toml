@@ -1,0 +1,78 @@
+# Violet notes sprinkled with starlight, cooling to pale blue as they fall. Each hit releases threads of gold
+# dust that drift and curl on a slow current above a glowing gold line.
+[colors]
+scheme = "screen"
+screen_top = "#8a4dff"
+screen_bottom = "#b8d8ff"
+black_key_shade = 0.8
+velocity_brightness = 0.15
+[notes]
+style = "solid"
+corner_radius = 3.5
+gap = 2.0
+emissive = 1.0
+glow_size = 14.0
+glow_strength = 1.2
+glow_color = "#5a20ff"
+outline = 1.5
+outline_brightness = 1.8
+outline_color = "#f4f0ff"
+edge_highlight = 0.3
+gradient = 0.0
+attack_flash = 0.5
+texture = "stardust"
+texture_amount = 0.8
+texture_scale = 1.6
+texture_speed = 0.5
+contact_flash = 1.0
+[particles]
+style = "streaklets"
+color_mode = "fade"
+start_color = "#fff6d0"
+end_color = "#ff9a1a"
+burst = 36
+emit_rate = 110.0
+speed = 150.0
+speed_jitter = 0.6
+spread_deg = 40.0
+gravity = -90.0
+drag = 1.5
+turbulence = 0.0
+lifetime = 2.1
+size = 1.1
+size_jitter = 0.6
+brightness = 3.0
+white_core = 0.3
+twinkle = 0.3
+curl = 0.0
+flow = 0.6
+flow_scale = 110.0
+stretch = 0.04
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+press_colors = ["#fff6d0", "#ffc84a", "#b07aff", "#6a3cff"]
+light_intensity = 1.0
+edge_line = true
+felt = false
+shadows = true
+led_strip = false
+flare = true
+flare_intensity = 1.4
+flare_size = 0.6
+key_glow = 0.8
+light_spill = 0.35
+hit_flare = 0.9
+hit_flare_size = 0.8
+edge_line_color = "#c27a1a"
+edge_glow = 1.0
+[background]
+top = "#0a0a0a"
+bottom = "#090909"
+[bloom]
+intensity = 0.75
+threshold = 0.95
+radius = 7
+[post]
+tonemap = "none"

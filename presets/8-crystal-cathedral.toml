@@ -1,0 +1,78 @@
+# Bevelled crystal notes with god rays streaming up from every key that plays, and star glints
+# drifting in the light.
+[colors]
+scheme = "hands"
+black_key_shade = 0.8
+velocity_brightness = 0.15
+left_hand = "#b78bff"
+right_hand = "#5fd0ff"
+[notes]
+style = "solid"
+corner_radius = 4.0
+gap = 2.0
+emissive = 1.3
+glow_size = 14.0
+glow_strength = 0.8
+outline = 0.0
+edge_highlight = 0.3
+gradient = 0.0
+attack_flash = 0.5
+texture = "facets"
+texture_amount = 0.3
+texture_scale = 1.6
+texture_speed = 0.5
+contact_flash = 1.0
+bevel = 0.5
+inner_glow = 0.2
+[particles]
+style = "stars"
+color_mode = "fade"
+start_color = "#ffffff"
+end_color = "#9fc8ff"
+burst = 8
+emit_rate = 10.0
+speed = 140.0
+speed_jitter = 0.6
+spread_deg = 30.0
+gravity = -40.0
+drag = 1.2
+turbulence = 0.0
+lifetime = 1.8
+size = 1.6
+size_jitter = 0.5
+brightness = 2.4
+white_core = 0.6
+twinkle = 0.5
+curl = 0.0
+flow = 0.6
+flow_scale = 160.0
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+press_colors = ["#f0e6ff", "#b78bff", "#7f8cff", "#5fd0ff"]
+light_intensity = 1.0
+edge_line = false
+felt = false
+shadows = true
+led_strip = false
+flare = true
+flare_intensity = 1.4
+flare_size = 0.6
+key_glow = 0.8
+light_spill = 0.35
+hit_flare = 0.9
+hit_flare_size = 0.8
+[background]
+top = "#020108"
+bottom = "#070512"
+stars = 120
+star_brightness = 0.4
+[bloom]
+intensity = 0.75
+threshold = 0.95
+radius = 7
+[post]
+tonemap = "none"
+light_shafts = 0.4
+shaft_length = 0.5

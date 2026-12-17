@@ -710,6 +710,7 @@ pub struct ParticlesCfg {
     pub white_core: f32,
     pub max: usize,
     /// "dots" (soft glowing points), "sparks" (streaks that stretch with speed), "embers" (flickering, drifting),
+    /// "streaklets" (fine light threads that trace the flow), "dust" (fine twinkling glitter),
     /// "stars" (four-point glints), "bubbles" (rising rings), "confetti" (tumbling paper),
     /// "ink" (dark drops, for light backgrounds), "pixels" (square glowing chips).
     pub style: String,
@@ -722,6 +723,10 @@ pub struct ParticlesCfg {
     pub twinkle: f32,
     /// Particles rise in curling twin streams, like flame tongues, 0..2.
     pub curl: f32,
+    /// A smooth swirling current that carries particles into wisps and filaments, 0..2.
+    pub flow: f32,
+    /// Size of the swirls in the current, px.
+    pub flow_scale: f32,
     /// color_mode = "fade": color when a particle is born and when it dies.
     pub start_color: String,
     pub end_color: String,
@@ -749,6 +754,8 @@ impl Default for ParticlesCfg {
             stretch: 0.045,
             twinkle: 0.0,
             curl: 0.0,
+            flow: 0.0,
+            flow_scale: 160.0,
             start_color: "#ffe9ff".into(),
             end_color: "#3a0f80".into(),
         }
@@ -996,20 +1003,18 @@ const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout"
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
 pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("1-violet-embers.toml", include_str!("../presets/1-violet-embers.toml")),
-    ("2-rainbow-galaxy.toml", include_str!("../presets/2-rainbow-galaxy.toml")),
-    ("3-aurora-glass.toml", include_str!("../presets/3-aurora-glass.toml")),
-    ("4-gem-galaxy.toml", include_str!("../presets/4-gem-galaxy.toml")),
-    ("5-crystal-cathedral.toml", include_str!("../presets/5-crystal-cathedral.toml")),
-    ("6-frozen.toml", include_str!("../presets/6-frozen.toml")),
-    ("7-stardust.toml", include_str!("../presets/7-stardust.toml")),
-    ("8-fire.toml", include_str!("../presets/8-fire.toml")),
-    ("9-ripples.toml", include_str!("../presets/9-ripples.toml")),
-    ("10-arcade.toml", include_str!("../presets/10-arcade.toml")),
-    ("11-midnight-cover.toml", include_str!("../presets/11-midnight-cover.toml")),
-    ("12-particle-storm.toml", include_str!("../presets/12-particle-storm.toml")),
-    ("13-rose-embers.toml", include_str!("../presets/13-rose-embers.toml")),
-    ("14-tide-glow.toml", include_str!("../presets/14-tide-glow.toml")),
-    ("15-starlight.toml", include_str!("../presets/15-starlight.toml")),
+    ("2-neon-glow.toml", include_str!("../presets/2-neon-glow.toml")),
+    ("3-gold-dust.toml", include_str!("../presets/3-gold-dust.toml")),
+    ("4-rainbow-galaxy.toml", include_str!("../presets/4-rainbow-galaxy.toml")),
+    ("5-solar-glow.toml", include_str!("../presets/5-solar-glow.toml")),
+    ("6-aurora-glass.toml", include_str!("../presets/6-aurora-glass.toml")),
+    ("7-gem-galaxy.toml", include_str!("../presets/7-gem-galaxy.toml")),
+    ("8-crystal-cathedral.toml", include_str!("../presets/8-crystal-cathedral.toml")),
+    ("9-frozen.toml", include_str!("../presets/9-frozen.toml")),
+    ("10-emerald-glow.toml", include_str!("../presets/10-emerald-glow.toml")),
+    ("11-rose-embers.toml", include_str!("../presets/11-rose-embers.toml")),
+    ("12-midnight-cover.toml", include_str!("../presets/12-midnight-cover.toml")),
+    ("13-arcade.toml", include_str!("../presets/13-arcade.toml")),
 ];
 
 /// Built-in presets from earlier versions that are no longer shipped (or were renumbered).
@@ -1022,6 +1027,7 @@ const RETIRED_PRESETS: &[&str] = &[
     "20-noir.toml", "21-confetti-day.toml", "22-glitch.toml", "23-lesson.toml", "24-midnight-cover.toml",
     "25-particle-storm.toml", "26-black-midi.toml", "27-led-rig.toml", "28-lofi-dusk.toml",
     "29-violet-embers.toml",
+    "2-rainbow-galaxy.toml", "3-aurora-glass.toml", "4-gem-galaxy.toml", "5-crystal-cathedral.toml", "6-frozen.toml", "7-stardust.toml", "8-fire.toml", "9-ripples.toml", "10-arcade.toml", "11-midnight-cover.toml", "12-particle-storm.toml", "13-rose-embers.toml", "14-tide-glow.toml", "15-starlight.toml",
 ];
 
 /// FNV-1a hashes of earlier versions of the built-in presets. A preset file that still matches one of
@@ -1105,6 +1111,20 @@ const OLD_PRESET_HASHES: &[u64] = &[
     0x10033e6cc98221eb, // 5-rainbow-galaxy @236f1fe
     0xadfa44f8fff22792, // 7-cinematic-smoke @236f1fe
     0x1a81f57464271ac1, // 6-minimal @a4bb2bd
+    0x583d11ecccf6739a, // 2-rainbow-galaxy @1.4.1
+    0x45f2640dc67b592f, // 3-aurora-glass @1.4.1
+    0x44e8eb6f68bbfadb, // 4-gem-galaxy @1.4.1
+    0x0a3294789007bb0a, // 5-crystal-cathedral @1.4.1
+    0xaaae49d3e192ed43, // 6-frozen @1.4.1
+    0x0304947374478017, // 7-stardust @1.4.1
+    0x69be2d4d817f5e64, // 8-fire @1.4.1
+    0x97ea2572b372f339, // 9-ripples @1.4.1
+    0x26d5851efb22bb12, // 10-arcade @1.4.1
+    0x34e4c602d1291103, // 11-midnight-cover @1.4.1
+    0x9bff2edb14192691, // 12-particle-storm @1.4.1
+    0x2f0a93c2b8ceafc2, // 13-rose-embers @1.4.1
+    0x97356f68469568c6, // 14-tide-glow @1.4.1
+    0xa6967eed0a85f8a9, // 15-starlight @1.4.1
 ];
 
 pub fn preset_hash(text: &str) -> u64 {
@@ -1437,18 +1457,18 @@ mod tests {
             last_check: std::time::Instant::now(),
         };
         m.scan_presets();
-        let i = m.preset_files.iter().position(|p| p.ends_with("9-ripples.toml")).unwrap();
+        let i = m.preset_files.iter().position(|p| p.ends_with("10-emerald-glow.toml")).unwrap();
         m.active_preset = Some(i);
         let s = m.load().unwrap();
         assert_eq!(s.background.style, "gradient");
         assert!(!s.smoke.enabled);
-        assert_eq!(s.notes.texture, "none");
+        assert_eq!(s.notes.style, "neon");
         assert_eq!(s.layout.first_key, 36, "keyboard range is kept");
-        assert_eq!(s.colors.palette[0], "#2fd6c8", "preset applied");
-        // natural order: 10 comes after 9, 15 is last
+        assert_eq!(s.colors.palette[0], "#19ffa0", "preset applied");
+        // natural order: 10 comes after 9, 13 is last
         let names: Vec<String> = m.preset_files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
-        assert_eq!(names[9], "10-arcade.toml");
-        assert_eq!(names.last().unwrap(), "15-starlight.toml");
+        assert_eq!(names[9], "10-emerald-glow.toml");
+        assert_eq!(names.last().unwrap(), "13-arcade.toml");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

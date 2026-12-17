@@ -1,0 +1,75 @@
+# Clear glass notes in violet and mint with bright edges, under a slow aurora. Mint glitter rises from each
+# key and drifts off on the current.
+[colors]
+scheme = "hands"
+black_key_shade = 0.8
+velocity_brightness = 0.15
+left_hand = "#a06bff"
+right_hand = "#3dffc2"
+[notes]
+style = "glass"
+corner_radius = 6.0
+gap = 2.0
+emissive = 1.3
+glow_size = 14.0
+glow_strength = 0.9
+outline = 0.0
+edge_highlight = 0.3
+gradient = 0.0
+attack_flash = 0.5
+texture = "none"
+contact_flash = 1.0
+style_amount = 1.0
+[particles]
+style = "dust"
+color_mode = "fade"
+start_color = "#f0fff8"
+end_color = "#3dffc2"
+burst = 40
+emit_rate = 90.0
+speed = 180.0
+speed_jitter = 0.6
+spread_deg = 30.0
+gravity = -60.0
+drag = 1.3
+turbulence = 0.0
+lifetime = 2.0
+size = 1.4
+size_jitter = 0.6
+brightness = 3.0
+white_core = 0.5
+twinkle = 0.0
+curl = 0.0
+flow = 0.9
+flow_scale = 150.0
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+press_colors = ["#d8fff0", "#3dffc2", "#2fb0c8", "#6a3cff"]
+light_intensity = 1.0
+edge_line = false
+felt = false
+shadows = true
+led_strip = false
+flare = true
+flare_intensity = 1.4
+flare_size = 0.6
+key_glow = 0.8
+light_spill = 0.35
+hit_flare = 0.9
+hit_flare_size = 0.8
+[background]
+top = "#010307"
+bottom = "#030c14"
+style = "aurora"
+accent = "#1fd69a"
+accent2 = "#6a3cff"
+intensity = 0.2
+motion = 0.7
+[bloom]
+intensity = 0.75
+threshold = 0.95
+radius = 7
+[post]
+tonemap = "none"

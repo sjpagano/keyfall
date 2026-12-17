@@ -454,10 +454,19 @@ impl Scene {
         let drag = (-pc.drag * dt).exp();
         let t = now as f32;
         let (w, h) = (lay.w, lay.h);
+        let inv_scale = 1.0 / pc.flow_scale.max(20.0);
+        // swirl speed in px/s^2; with drag this settles to a drift of a few hundred px/s
+        let flow_k = pc.flow * 900.0 * (pc.flow_scale.max(20.0) / 160.0).sqrt();
         for q in self.particles.iter_mut() {
             q.life -= dt;
-            let swirl = (q.y * 0.013 + t * 1.7 + q.seed * 6.28).sin() + 0.5 * (q.y * 0.031 - t * 2.3 + q.x * 0.007).sin();
-            let lift = (q.x * 0.017 + t * 1.3 + q.seed * 3.1).cos() * 0.6;
+            let (swirl, lift) = if pc.turbulence != 0.0 {
+                (
+                    (q.y * 0.013 + t * 1.7 + q.seed * 6.28).sin() + 0.5 * (q.y * 0.031 - t * 2.3 + q.x * 0.007).sin(),
+                    (q.x * 0.017 + t * 1.3 + q.seed * 3.1).cos() * 0.6,
+                )
+            } else {
+                (0.0, 0.0)
+            };
             let mut curl = 0.0;
             if pc.curl > 0.0 {
                 // twin flame tongues: each particle leans out to its side, then curls back in
@@ -466,8 +475,14 @@ impl Scene {
                 let k = (q.seed * 2.0 - 1.0).abs(); // 0..1: which strand of the tongue
                 curl = side * pc.curl * (600.0 + 700.0 * k) * (age * (4.5 + 2.0 * k)).cos();
             }
-            q.vx = (q.vx + (swirl * pc.turbulence + curl) * dt) * drag;
-            q.vy = (q.vy + (ay + lift * pc.turbulence) * dt) * drag;
+            let (mut fx, mut fy) = (0.0, 0.0);
+            if pc.flow > 0.0 {
+                let (cx, cy) = flow_field(q.x * inv_scale, q.y * inv_scale, t * 0.35 + q.seed * 0.15);
+                fx = cx * flow_k;
+                fy = cy * flow_k;
+            }
+            q.vx = (q.vx + (swirl * pc.turbulence + curl + fx) * dt) * drag;
+            q.vy = (q.vy + (ay + lift * pc.turbulence + fy) * dt) * drag;
             q.x += q.vx * dt;
             q.y += q.vy * dt;
         }
@@ -824,11 +839,12 @@ impl Scene {
                 };
                 let col = lerp3(base, [1.0, 1.0, 1.0], pc.white_core * lf * lf);
                 match style.as_str() {
-                    "sparks" => {
+                    "sparks" | "streaklets" => {
                         let sp = (q.vx * q.vx + q.vy * q.vy).sqrt();
                         let (dx, dy) = if sp > 1e-3 { (q.vx / sp, q.vy / sp) } else { (0.0, -1.0) };
-                        let th = q.size * (0.35 + 0.65 * lf) * 1.4;
-                        let len = th * 2.0 + sp * pc.stretch;
+                        let thread = style == "streaklets";
+                        let th = q.size * (0.35 + 0.65 * lf) * if thread { 0.9 } else { 1.4 };
+                        let len = th * 2.0 + sp * pc.stretch * if thread { 1.6 } else { 1.0 };
                         out.push(Quad {
                             rect: [q.x - len * 0.5, q.y - th * 0.5, len, th],
                             color: [col[0] * b, col[1] * b, col[2] * b, lf_a],
@@ -892,10 +908,11 @@ impl Scene {
                         });
                     }
                     _ => {
-                        let flick = if style == "embers" {
-                            0.55 + 0.45 * (now as f32 * (9.0 + q.seed * 14.0) + q.seed * 40.0).sin().abs()
-                        } else {
-                            1.0
+                        let flick = match style.as_str() {
+                            "embers" => 0.55 + 0.45 * (now as f32 * (9.0 + q.seed * 14.0) + q.seed * 40.0).sin().abs(),
+                            // glitter: mostly faint, with brief bright glints
+                            "dust" => 0.35 + 1.6 * (now as f32 * (3.0 + q.seed * 9.0) + q.seed * 77.0).sin().max(0.0).powi(6),
+                            _ => 1.0,
                         };
                         let r = q.size * (0.35 + 0.65 * lf);
                         out.push(Quad {
@@ -1549,6 +1566,29 @@ impl Scene {
             }
         }
     }
+}
+
+/// A divergence-free swirling current (the curl of a few drifting waves): particles carried by it
+/// gather into smooth wisps and filaments instead of spreading out evenly. Returns roughly unit size.
+fn flow_field(x: f32, y: f32, t: f32) -> (f32, f32) {
+    // (kx, ky, speed, phase, amplitude): two scales, directions spread around the circle
+    const W: [(f32, f32, f32, f32, f32); 5] = [
+        (0.91, 0.42, 0.7, 0.0, 1.0),
+        (-0.38, 0.93, -0.5, 1.7, 0.9),
+        (0.55, -0.83, 0.9, 4.1, 0.8),
+        (1.93, 1.12, -1.3, 2.3, 0.45),
+        (-1.41, 1.74, 1.1, 5.2, 0.4),
+    ];
+    // one slow warp shared by all the waves, so the pattern doesn't look like a regular grid
+    let warp = 0.8 * (x * 0.37 - y * 0.41 + t * 0.3).sin();
+    let (mut dx, mut dy) = (0.0f32, 0.0f32);
+    for (kx, ky, sp, ph, a) in W {
+        let c = (kx * x + ky * y + sp * t + ph + warp).cos() * a;
+        dx += kx * c;
+        dy += ky * c;
+    }
+    // curl of the stream function: (d/dy, -d/dx)
+    (dy * 0.45, -dx * 0.45)
 }
 
 fn note_style(s: &str) -> f32 {
