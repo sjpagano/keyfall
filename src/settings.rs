@@ -217,6 +217,8 @@ pub struct DisplayCfg {
     pub look: String,
     /// Size of the settings menu.
     pub ui_scale: f32,
+    /// How much of what's behind the menus shows through their frosted glass (0 solid .. 1 clear).
+    pub glass_clarity: f32,
 }
 impl Default for DisplayCfg {
     fn default() -> Self {
@@ -230,6 +232,7 @@ impl Default for DisplayCfg {
             welcome_done: false,
             look: String::new(),
             ui_scale: 1.0,
+            glass_clarity: 0.75,
         }
     }
 }

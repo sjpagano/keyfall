@@ -9,8 +9,21 @@ pub const DIM: Color32 = Color32::from_rgb(167, 163, 207);
 pub const FAINT: Color32 = Color32::from_rgb(118, 113, 158);
 
 /// Frosted panel fill (drawn over the notes).
+static CLARITY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(600);
+
+/// How see-through the glass is (0 solid .. 1 clear); set from the settings every frame.
+pub fn set_clarity(c: f32) {
+    CLARITY.store((c.clamp(0.0, 1.0) * 1000.0) as u32, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn clarity() -> f32 {
+    CLARITY.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.0
+}
+
 pub fn glass_fill() -> Color32 {
-    Color32::from_rgba_unmultiplied(26, 22, 58, 150)
+    // a light violet veil: the blurred scene's own colors carry the panel
+    let a = egui::lerp(235.0..=70.0, clarity()) as u8;
+    Color32::from_rgba_unmultiplied(34, 28, 74, a)
 }
 
 /// A frosted pane: soft shadow, see-through tint over the blurred scene, a sheen at the top and a
@@ -19,8 +32,11 @@ pub fn paint_glass(p: &egui::Painter, r: Rect, radius: f32) {
     p.add(egui::Shadow { offset: [0, 14], blur: 40, spread: 0, color: Color32::from_black_alpha(90) }.as_shape(r, CornerRadius::same(radius as u8)));
     p.rect_filled(r, radius, glass_fill());
     let sheen = Rect::from_min_max(r.min, egui::pos2(r.right(), r.top() + (r.height() * 0.5).min(160.0)));
-    p.add(egui::Shape::mesh(rounded_gradient(sheen, radius, Color32::from_white_alpha(16), Color32::TRANSPARENT, true)));
-    p.rect_stroke(r, radius, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 38)), egui::StrokeKind::Inside);
+    p.add(egui::Shape::mesh(rounded_gradient(sheen, radius, Color32::from_white_alpha(22), Color32::TRANSPARENT, true)));
+    // a bright rim, strongest along the top edge, like light catching the glass
+    p.rect_stroke(r, radius, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 44)), egui::StrokeKind::Inside);
+    let top = Rect::from_min_max(r.min, egui::pos2(r.right(), r.top() + radius));
+    p.with_clip_rect(top).rect_stroke(r, radius, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 60)), egui::StrokeKind::Inside);
 }
 
 /// A rounded rectangle filled with a top-to-bottom gradient (only the top corners rounded if `top_only`).
