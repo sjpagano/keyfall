@@ -381,6 +381,7 @@ impl SettingsPanel {
     pub fn draw(&mut self, root: &mut Ui, s: &mut Settings, info: &UiInfo) -> Vec<UiAction> {
         let _ = &info.base_dir;
         let mut acts = Vec::new();
+        glass::set_clarity(s.display.glass_clarity);
         self.glass.clear();
         self.want_thumbs = false;
 
@@ -2093,6 +2094,7 @@ fn tab_video(ui: &mut Ui, s: &mut Settings, info: &UiInfo) {
     section(ui, "Window");
     toggle(ui, &mut d.fullscreen, "Fullscreen (F11)");
     slider(ui, "Menu size", &mut d.ui_scale, 0.6..=2.0);
+    slider(ui, "Menu see-through", &mut d.glass_clarity, 0.0..=1.0).on_hover_text("How much of the notes and background shows through the frosted menus");
     toggle(ui, &mut d.show_stats_in_title, "Show performance stats in the window title");
     egui::CollapsingHeader::new("Advanced").show(ui, |ui| {
         ui.weak(format!("{:.0} fps, {}, input to GPU {:.2} ms", info.fps, info.present_mode, info.latency_ms));

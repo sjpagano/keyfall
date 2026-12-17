@@ -211,11 +211,15 @@ fn fs_composite(v: V) -> @location(0) vec4<f32> {
     if (p.glass_r[1].z > 0.5) {
         let gm = glass_mask(v.pos.xy);
         if (gm > 0.0) {
-            let t = 1.5 / vec2<f32>(textureDimensions(tg));
+            let t = 2.0 / vec2<f32>(textureDimensions(tg));
             var b = G(v.uv) * 4.0;
             b += (G(v.uv + vec2<f32>(-t.x, 0.0)) + G(v.uv + vec2<f32>(t.x, 0.0)) + G(v.uv + vec2<f32>(0.0, -t.y)) + G(v.uv + vec2<f32>(0.0, t.y))) * 2.0;
             b += G(v.uv + vec2<f32>(-t.x, -t.y)) + G(v.uv + vec2<f32>(t.x, -t.y)) + G(v.uv + vec2<f32>(-t.x, t.y)) + G(v.uv + vec2<f32>(t.x, t.y));
-            b = b / 16.0 + bloom;
+            b = b / 16.0 + bloom * 0.6;
+            // frosted glass lifts and saturates what's behind it (and keeps bright notes from glaring)
+            let bl = dot(b, vec3<f32>(0.2126, 0.7152, 0.0722));
+            b = max(mix(vec3<f32>(bl), b, 1.35), vec3<f32>(0.0));
+            b = b / (vec3<f32>(1.0) + b * 0.35) + vec3<f32>(0.012, 0.010, 0.026);
             c = mix(c, b, gm);
         }
     }
