@@ -1641,6 +1641,11 @@ impl ApplicationHandler for App {
                 log!("GPU: {} | present mode {:?}", g.info, g.present_mode());
                 let max_tex = g.max_texture_side();
                 self.gfx = Some(g);
+                if let (Ok(dir), Some(gfx)) = (std::env::var("PV_LOOKBOOK"), self.gfx.as_mut()) {
+                    thumbs::lookbook(gfx, &self.mgr.preset_files, std::path::Path::new(&dir));
+                    el.exit();
+                    return;
+                }
                 self.ui_state = Some(egui_winit::State::new(
                     self.ui_ctx.clone(),
                     egui::ViewportId::ROOT,

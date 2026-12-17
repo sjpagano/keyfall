@@ -1,0 +1,80 @@
+# Frosted ice-glass notes, icy keys and a pale shimmer overhead. Each hit scatters white glitter that
+# twinkles as it drifts away.
+[colors]
+scheme = "hands"
+black_key_shade = 0.8
+velocity_brightness = 0.15
+left_hand = "#8fd8ff"
+right_hand = "#d6f4ff"
+saturation = 0.6
+[notes]
+style = "glass"
+corner_radius = 6.0
+gap = 2.0
+emissive = 1.3
+glow_size = 14.0
+glow_strength = 0.9
+glow_color = "#3a9cff"
+outline = 0.0
+edge_highlight = 0.3
+gradient = 0.0
+attack_flash = 0.5
+texture = "frost"
+texture_amount = 0.45
+texture_scale = 1.6
+texture_speed = 0.5
+contact_flash = 1.0
+style_amount = 1.0
+bevel = 0.3
+[particles]
+style = "dust"
+color_mode = "white"
+burst = 40
+emit_rate = 90.0
+speed = 170.0
+speed_jitter = 0.6
+spread_deg = 35.0
+gravity = -40.0
+drag = 1.3
+turbulence = 0.0
+lifetime = 2.1
+size = 1.4
+size_jitter = 0.6
+brightness = 2.9
+white_core = 0.8
+twinkle = 0.0
+curl = 0.0
+flow = 0.9
+flow_scale = 150.0
+[keys]
+look = "flat"
+white_color = "#d3dbe4"
+black_color = "#26303a"
+press_colors = ["#ffffff", "#bfeaff", "#6fc4ff", "#3a7cff"]
+light_intensity = 1.0
+edge_line = false
+felt = false
+shadows = true
+led_strip = false
+flare = true
+flare_intensity = 1.4
+flare_size = 0.6
+key_glow = 0.8
+light_spill = 0.35
+hit_flare = 0.9
+hit_flare_size = 0.8
+[background]
+top = "#01040a"
+bottom = "#051220"
+stars = 150
+star_brightness = 0.45
+style = "aurora"
+accent = "#9fe0ff"
+accent2 = "#e0f6ff"
+intensity = 0.1
+[bloom]
+intensity = 0.75
+threshold = 0.95
+radius = 7
+[post]
+tonemap = "none"

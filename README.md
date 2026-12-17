@@ -48,8 +48,8 @@ clips are kept.
 
 ## What it can do
 
-- **15 built-in looks** with glowing notes, flares, embers, sparks, smoke, ripples, light beams and
-  animated backgrounds, all running on the GPU. Pressed keys light up with the note colors.
+- **13 built-in looks** with glowing bars, flares, embers, sparks, light threads, glitter dust, light beams
+  and animated backgrounds, all running on the GPU. Pressed keys light up with the note colors.
 - **Learn mode**: *Play along* grades every note Perfect, Good or Miss and gives you a score at the end.
   *Wait for me* pauses at each note until you play it. Practice only one hand, loop a section and speed up
   as you improve.
@@ -95,20 +95,18 @@ clips are kept.
 | # | Preset | Look |
 |---|---|---|
 | 1 | Violet embers | Periwinkle bars with crisp white edges and a violet glow that turn lavender as they fall; white flares and curling embers on every hit. |
-| 2 | Rainbow galaxy | Notes from blue through violet to pink and peach, in a purple galaxy full of stars, with motes drifting up. |
-| 3 | Aurora glass | Clear glass notes in violet and mint under a faint aurora. |
-| 4 | Gem galaxy | Sapphire and amethyst gem notes that flash a star glint when they land, over a blue nebula. |
-| 5 | Crystal cathedral | Bevelled crystal notes with god rays streaming up from every key that plays. |
-| 6 | Frozen | Frosted ice-glass notes, a pale shimmer overhead and twinkling frost glints. |
-| 7 | Stardust | Soft pastel blue, lilac and pink pills filled with twinkling stardust, on a plum night sky. |
-| 8 | Fire | Hollow golden outlines, lots of fire embers floating up and warm smoke over a low orange glow. |
-| 9 | Ripples | Teal-to-violet notes on deep teal. Each key sends out a thin ring of light. |
-| 10 | Arcade | Chunky retro pixels, square sunset-colored notes with bright outlines, pixel bits and a starfield. |
-| 11 | Midnight cover | Soft sky-blue and lilac notes with a gentle glow on deep navy, a few fine sparks. |
-| 12 | Particle storm | Glowing blue-to-magenta notes that burst into rising, swirling particles and smoke. |
-| 13 | Rose embers | Hot pink bars warming to peach with a crimson glow; gold-to-rose embers curl up from each hit. |
-| 14 | Tide glow | Cobalt bars brightening to aqua with rippling water light and an electric blue glow. |
-| 15 | Starlight | Violet bars turning pink, filled with stardust, with sparkles bursting up over a faint nebula. |
+| 2 | Neon glow | Glowing bars from ice blue through violet to hot pink with white-hot cores; spark fountains and short light beams from each key. |
+| 3 | Gold dust | Violet notes sprinkled with starlight; threads of gold dust drift and curl on a slow current above a glowing gold line. |
+| 4 | Rainbow galaxy | Blue-to-peach notes with crisp edges in a purple galaxy; glittering motes swirl away from each hit. |
+| 5 | Solar glow | Glowing bars in molten gold and amber; curling embers cool from pale yellow to deep orange. |
+| 6 | Aurora glass | Clear glass notes in violet and mint under a slow aurora, with mint glitter drifting up. |
+| 7 | Gem galaxy | Sapphire and amethyst gem notes over a blue nebula; star glints and fine sparks on every hit. |
+| 8 | Crystal cathedral | Bevelled crystal notes with god rays streaming up from every key that plays. |
+| 9 | Frozen | Frosted ice-glass notes, icy keys and a pale shimmer overhead; white glitter twinkles away from each hit. |
+| 10 | Emerald glow | Glowing bars in emerald and teal on deep green-black; fine light threads spin up from each key. |
+| 11 | Rose embers | Hot pink bars warming to peach with a crimson glow; gold-to-rose embers curl up from each hit. |
+| 12 | Midnight cover | Soft sky-blue and lilac notes with crisp edges on deep navy; pale light threads drift up. |
+| 13 | Arcade | Chunky retro pixels, square sunset-colored notes with bright outlines, pixel bits and a starfield. |
 
 Built-in looks you haven't edited update themselves with new versions.
 

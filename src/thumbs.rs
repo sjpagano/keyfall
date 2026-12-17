@@ -141,64 +141,139 @@ fn render(gfx: &mut Gfx, path: &Path) -> Option<egui::ColorImage> {
         s.layout.keyboard_height = s.layout.keyboard_height.min(0.25);
     }
     s.layout.keyboard_position = "bottom".into();
+    let (bw, bh) = (W * SS, H * SS);
+    // stop mid-phrase: some notes landing, more on the way
+    let mut frames = play(gfx, &mut s, phrase(), bw, bh, &[3.3]);
+    let (buf, bgra) = frames.pop()?;
+    shrink(&buf, bgra, bw, bh, SS)
+}
+
+/// Developer tool (PV_LOOKBOOK=dir): every look drawn full size at a few moments of a song,
+/// saved as PNGs, to compare looks side by side.
+pub fn lookbook(gfx: &mut Gfx, presets: &[PathBuf], dir: &Path) {
+    let _ = std::fs::create_dir_all(dir);
+    let only = std::env::var("PV_LOOKBOOK_ONLY").unwrap_or_default();
+    let times: Vec<f64> = std::env::var("PV_LOOKBOOK_T").unwrap_or("3.3".into()).split(',').filter_map(|t| t.trim().parse().ok()).collect();
+    let (w, h) = std::env::var("PV_LOOKBOOK_SIZE")
+        .ok()
+        .and_then(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))))
+        .unwrap_or((1280u32, 720u32));
+    let song = std::env::var("PV_LOOKBOOK_SONG").ok().and_then(|p| Song::load(Path::new(&p)).ok());
+    for path in presets {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        if !only.is_empty() && !only.split(',').any(|o| stem.contains(o)) {
+            continue;
+        }
+        let Ok(mut s) = crate::settings::preset_look(path) else { continue };
+        if std::env::var("PV_LOOKBOOK_BENCH").is_ok() {
+            // CPU cost of simulating and laying out one frame (what sits between a key press and the GPU)
+            let lay = Layout::new(&s, w as f32, h as f32);
+            let mut scene = Scene::new();
+            let mut player = Player::new(song.clone().unwrap_or_else(phrase), 0.0);
+            let mut list = DrawList::default();
+            let mut due = Vec::new();
+            let dt = 1.0 / 60.0;
+            let (mut sum, mut max, mut n) = (0.0f64, 0.0f64, 0usize);
+            for f in 0..(times.last().copied().unwrap_or(60.0) / dt) as usize {
+                let now = f as f64 * dt;
+                let t0 = std::time::Instant::now();
+                due.clear();
+                player.advance(dt, f64::INFINITY, &mut due);
+                for e in &due {
+                    scene.midi(e.bytes, now, true, &s);
+                }
+                scene.update(now, dt as f32, &s, &lay);
+                scene.build(now, &s, &lay, Some(&player), None, false, &mut list);
+                let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                sum += ms;
+                max = max.max(ms);
+                n += 1;
+            }
+            crate::log!("bench {stem}: {:.3} ms avg, {:.3} ms max per frame", sum / n.max(1) as f64, max);
+            continue;
+        }
+        let frames = play(gfx, &mut s, song.clone().unwrap_or_else(phrase), w, h, &times);
+        for ((buf, bgra), t) in frames.iter().zip(&times) {
+            if let Some(img) = shrink(buf, *bgra, w, h, 1) {
+                let raw: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+                if let Some(b) = image::RgbaImage::from_raw(w, h, raw) {
+                    let _ = b.save(dir.join(format!("{stem}@{t}.png")));
+                }
+            }
+        }
+        crate::log!("lookbook: {stem}");
+    }
+}
+
+/// Play `song` with look `s` off screen and grab the frames at `times` (seconds, ascending).
+fn play(gfx: &mut Gfx, s: &mut crate::settings::Settings, song: Song, bw: u32, bh: u32, times: &[f64]) -> Vec<(Vec<u8>, bool)> {
     s.learn.sheet_music = false;
     s.labels.on_notes = false;
     s.labels.fingers = false;
     s.metronome.visual = false;
-    let (bw, bh) = (W * SS, H * SS);
     let (w, h) = (bw as f32, bh as f32);
-    let lay = Layout::new(&s, w, h);
+    let lay = Layout::new(s, w, h);
     let mut scene = Scene::new();
-    let mut player = Player::new(phrase(), 0.0);
+    let mut player = Player::new(song, 0.0);
     let mut list = DrawList::default();
     let mut off = gfx.offscreen(bw, bh);
     let mut buf = Vec::new();
+    let mut out = Vec::new();
     let dt = 1.0 / 30.0;
-    // stop mid-phrase: some notes landing, more on the way
-    let frames = (3.3 / dt) as usize;
     let smoke = s.smoke.enabled;
     let mut due = Vec::new();
-    for f in 0..=frames {
-        let now = f as f64 * dt;
-        due.clear();
-        player.advance(dt, f64::INFINITY, &mut due);
-        for e in &due {
-            scene.midi(e.bytes, now, true, &s);
+    let mut f = 0usize;
+    for &t in times {
+        let frames = (t / dt) as usize;
+        while f <= frames {
+            let now = f as f64 * dt;
+            due.clear();
+            player.advance(dt, f64::INFINITY, &mut due);
+            for e in &due {
+                scene.midi(e.bytes, now, true, s);
+            }
+            scene.update(now, dt as f32, s, &lay);
+            // smoke builds up over time, so it is drawn every frame near the end; everything else only at the end
+            if (smoke && f + 45 >= frames) || f + 2 >= frames {
+                scene.build(now, s, &lay, Some(&player), None, false, &mut list);
+                list.dt = dt as f32;
+                gfx.render_preview(&mut off, &list, s, now as f32, &mut buf);
+            }
+            f += 1;
         }
-        scene.update(now, dt as f32, &s, &lay);
-        // smoke builds up over time, so it is drawn every frame; everything else only at the end
-        if (smoke && f + 45 >= frames) || f + 2 >= frames {
-            scene.build(now, &s, &lay, Some(&player), None, false, &mut list);
-            list.dt = dt as f32;
-            gfx.render_preview(&mut off, &list, &s, now as f32, &mut buf);
-        }
+        out.push((buf.clone(), off.bgra));
     }
+    out
+}
+
+/// Shrink ss x ss blocks into one pixel (averaging in linear light, as the eye would).
+fn shrink(buf: &[u8], bgra: bool, bw: u32, bh: u32, ss: u32) -> Option<egui::ColorImage> {
+    let (pw, ph) = (bw / ss, bh / ss);
     if buf.len() < (bw * bh * 4) as usize {
         return None;
     }
-    // shrink SS x SS blocks into one pixel (averaging in linear light, as the eye would)
     let lin: Vec<f32> = (0..256).map(|i| (i as f32 / 255.0).powf(2.2)).collect();
-    let (r, b) = if off.bgra { (2, 0) } else { (0, 2) };
-    let mut out = vec![0u8; (W * H * 4) as usize];
-    let n = (SS * SS) as f32;
-    for y in 0..H {
-        for x in 0..W {
+    let (r, b) = if bgra { (2, 0) } else { (0, 2) };
+    let mut out = vec![0u8; (pw * ph * 4) as usize];
+    let n = (ss * ss) as f32;
+    for y in 0..ph {
+        for x in 0..pw {
             let mut acc = [0f32; 3];
-            for dy in 0..SS {
-                let row = ((y * SS + dy) * bw) as usize;
-                for dx in 0..SS {
-                    let i = (row + (x * SS + dx) as usize) * 4;
+            for dy in 0..ss {
+                let row = ((y * ss + dy) * bw) as usize;
+                for dx in 0..ss {
+                    let i = (row + (x * ss + dx) as usize) * 4;
                     acc[0] += lin[buf[i + r] as usize];
                     acc[1] += lin[buf[i + 1] as usize];
                     acc[2] += lin[buf[i + b] as usize];
                 }
             }
-            let o = ((y * W + x) * 4) as usize;
+            let o = ((y * pw + x) * 4) as usize;
             for c in 0..3 {
                 out[o + c] = ((acc[c] / n).powf(1.0 / 2.2) * 255.0 + 0.5) as u8;
             }
             out[o + 3] = 255;
         }
     }
-    Some(egui::ColorImage::from_rgba_unmultiplied([W as usize, H as usize], &out))
+    Some(egui::ColorImage::from_rgba_unmultiplied([pw as usize, ph as usize], &out))
 }

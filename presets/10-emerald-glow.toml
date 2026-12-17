@@ -1,0 +1,74 @@
+# Glowing bars in emerald and teal with white-hot cores and a wide soft glow, on deep green-black.
+# Fine light threads spin up from each key on a slow current.
+[colors]
+scheme = "palette"
+black_key_shade = 0.8
+velocity_brightness = 0.15
+palette = ["#19ffa0", "#14d8c8", "#2aa8ff"]
+saturation = 0.9
+[notes]
+style = "neon"
+corner_radius = 6.0
+gap = 3.0
+emissive = 1.25
+glow_size = 28.0
+glow_strength = 1.5
+outline = 0.0
+edge_highlight = 0.3
+gradient = 0.0
+attack_flash = 0.4
+texture = "none"
+contact_flash = 0.8
+style_amount = 1.0
+approach_glow = 0.35
+[particles]
+style = "streaklets"
+color_mode = "note"
+burst = 32
+emit_rate = 100.0
+speed = 180.0
+speed_jitter = 0.6
+spread_deg = 30.0
+gravity = -100.0
+drag = 1.4
+turbulence = 0.0
+lifetime = 2.0
+size = 1.0
+size_jitter = 0.6
+brightness = 2.6
+white_core = 0.6
+twinkle = 0.2
+curl = 0.0
+flow = 0.6
+flow_scale = 120.0
+stretch = 0.04
+[keys]
+look = "flat"
+white_color = "#d5d4dd"
+black_color = "#2b2937"
+press_colors = ["#e0fff4", "#19ffa0", "#14d8c8", "#2a7cff"]
+light_intensity = 1.0
+edge_line = false
+felt = false
+shadows = true
+led_strip = false
+flare = true
+flare_intensity = 1.0
+flare_size = 0.5
+key_glow = 0.8
+light_spill = 0.35
+hit_flare = 0.7
+hit_flare_size = 0.7
+beams = true
+beam_intensity = 0.35
+beam_width = 2.0
+beam_length = 0.45
+[background]
+top = "#010604"
+bottom = "#020a08"
+[bloom]
+intensity = 0.9
+threshold = 0.9
+radius = 8
+[post]
+tonemap = "none"
