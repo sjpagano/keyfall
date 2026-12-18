@@ -59,6 +59,13 @@ clips are kept.
 - **Finger numbers** on the sheet music and the falling notes: from the file when it has them,
   otherwise Keyfall works out a comfortable fingering for each hand.
 - **Note names** on the falling notes and the keys, chord names, and a sustain pedal light.
+- **Chord wheel**: the circle of fifths with the keys you hold lit up and joined into the chord's
+  shape, and the chord's name on top (C, Am7, Gbmaj7#11...).
+- **Scales and arpeggios** (Learn > Scales and chords): pick a key and a scale (major, the minors,
+  pentatonics, blues, the modes) or an arpeggio, start on the key's note anywhere on the keyboard,
+  and the next key glows while mistakes and run times are counted. *Chords of the key* walks
+  through every chord in the key. *Improvise* lights up the scale over soft backing chords, with
+  the notes of the chord playing now brighter.
 - **Instant replay**: press **F8** to save the last stretch of what you played as a clip, then trim
   it, play it back, practice it or export it.
 - **Record** your playing to a MIDI file, and **export videos** (MP4) of any song with the current

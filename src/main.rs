@@ -25,6 +25,8 @@ mod library;
 mod midi_ble;
 mod clips;
 mod chords;
+mod theory;
+mod practice_ui;
 mod midi;
 mod net;
 mod scene;
@@ -105,6 +107,10 @@ struct App {
     title_extra: String,
     pending_file: Option<PathBuf>,
     demo: Option<Demo>,
+    /// scale / arpeggio / improvising practice
+    trainer: theory::Trainer,
+    /// soft chords to improvise over
+    backing: Option<theory::Backing>,
     export: Option<export::ExportJob>,
     export_msg: String,
     ffmpeg: Option<PathBuf>,
@@ -280,6 +286,8 @@ impl App {
             title_extra: String::new(),
             pending_file,
             demo: None,
+            trainer: theory::Trainer::default(),
+            backing: None,
             export: None,
             export_msg: String::new(),
             ffmpeg: None,
@@ -1142,6 +1150,7 @@ impl App {
                 self.net.join(&t.last_address, &t.name, net::parse_color(&t.color));
             }
             UiAction::TogetherLeave => self.net.leave(),
+            UiAction::PracticeRestart => self.trainer.restart(),
             UiAction::ApplyPreset(i) => self.apply_preset(Some(i)),
             UiAction::SavePreset(name) => match self.mgr.save_preset(&self.s, &name) {
                 Ok(p) => self.flash(format!("saved preset {}", p.display())),
@@ -1350,6 +1359,83 @@ impl App {
         }
     }
 
+    /// What the chord wheel and the practice card show.
+    fn theory_view(&self) -> practice_ui::TheoryView {
+        let now = self.now();
+        let t = &self.trainer;
+        let trainer = t.active().then(|| practice_ui::TrainerView {
+            mode: self.s.theory.mode.clone(),
+            title: t.ex.title.clone(),
+            labels: t.ex.labels.clone(),
+            idx: t.idx,
+            done: t.done_at.is_some(),
+            last: t.last,
+            best: t.best,
+            laps: t.laps,
+            mistakes: t.mistakes,
+            wrong: t.wrong.map(|(p, at)| (p, (now - at) as f32)),
+            groups: t.ex.groups.clone(),
+            root: t.ex.root,
+            pcs: t.ex.pcs.clone(),
+            in_key: (t.in_key, t.played),
+            chord_now: self.backing.as_ref().and_then(|b| b.current().cloned()),
+            chord_next: self.backing.as_ref().and_then(|b| b.upcoming().cloned()).filter(|_| self.backing.as_ref().is_some_and(|b| b.chords.len() > 1)),
+        });
+        practice_ui::TheoryView { sounding: if self.s.theory.wheel { self.scene.sounding() } else { vec![] }, trainer }
+    }
+
+    /// Scale practice for this frame: follow the settings, play the backing chords and light the
+    /// keys to press.
+    fn practice(&mut self, now: f64) {
+        let th = &self.s.theory;
+        let plan = (th.mode != "off").then(|| theory::Plan {
+            mode: th.mode.clone(),
+            key: th.key % 12,
+            scale: th.scale.clone(),
+            arp: th.arp.clone(),
+            octaves: th.octaves.clamp(1, 3),
+            updown: th.updown,
+        });
+        self.trainer.set_plan(plan);
+        // backing chords while improvising
+        let mut out = Vec::new();
+        let want = (th.mode == "improvise" && th.backing).then(|| (th.key % 12, th.scale.clone(), th.progression.clone(), th.bpm.to_bits()));
+        if self.backing.as_ref().map(|b| &b.id) != want.as_ref() {
+            if let Some(mut b) = self.backing.take() {
+                b.stop(&mut out);
+            }
+            if want.is_some() {
+                self.backing = Some(theory::Backing::new(th.key, &th.scale, &th.progression, th.bpm, now));
+            }
+        }
+        if let Some(b) = self.backing.as_mut() {
+            b.tick(now, th.bpm, &mut out);
+        }
+        for m in out {
+            self.audio_tx.midi(m);
+        }
+        // key lights
+        let mut g = [0u8; 128];
+        if th.hints && self.trainer.active() {
+            if self.trainer.improvising() {
+                let tones: Vec<u8> = self.backing.as_ref().and_then(|b| b.current()).map(|c| c.tones.iter().map(|t| (th.key + t) % 12).collect()).unwrap_or_else(|| vec![th.key % 12]);
+                for p in 0..128u8 {
+                    if self.trainer.ex.pcs.contains(&(p % 12)) {
+                        g[p as usize] = if tones.contains(&(p % 12)) { 2 } else { 1 };
+                    }
+                }
+            } else {
+                for p in self.trainer.ahead() {
+                    g[p as usize] = 1;
+                }
+                if let Some(p) = self.trainer.next() {
+                    g[p as usize] = 3;
+                }
+            }
+        }
+        self.scene.guide = g;
+    }
+
     fn key(&mut self, _el: &ActiveEventLoop, key: Key) {
         match key {
             // Esc only ever backs out (of fullscreen); closing the app is the window's X
@@ -1504,6 +1590,7 @@ impl App {
             ripples,
             band_labels,
             keys_bottom,
+            theory: self.theory_view(),
         };
         let mut acts = Vec::new();
         let panel = &mut self.panel;
@@ -1609,6 +1696,9 @@ impl App {
                 }
             }
             if (ev.bytes[0] & 0xF0) == 0x90 && ev.bytes[2] > 0 {
+                self.trainer.on_press(ev.bytes[1] & 0x7F, t);
+            }
+            if (ev.bytes[0] & 0xF0) == 0x90 && ev.bytes[2] > 0 {
                 if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
                     if l.active() && p.playing {
                         // song position at the moment the key went down
@@ -1628,6 +1718,7 @@ impl App {
                 oldest = Some(oldest.map_or(ev.t, |o: Instant| o.min(ev.t)));
             }
         }
+        self.practice(now);
         if let Some(d) = self.demo.as_mut() {
             let mut evs = Vec::new();
             d.tick(now, &mut evs);
@@ -1639,6 +1730,9 @@ impl App {
             }
             for b in evs {
                 self.scene.midi(b, now, false, &self.s);
+                if b[0] & 0xF0 == 0x90 && b[2] > 0 {
+                    self.trainer.on_press(b[1], now);
+                }
                 if self.s.clips.enabled {
                     self.clip_buf.push(Instant::now(), b, 3, self.s.clips.keep_minutes.clamp(0.5, 10.0) * 60.0);
                 }

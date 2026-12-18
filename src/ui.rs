@@ -26,9 +26,10 @@ enum Tab {
     Clips,
     Together,
     About,
+    Scales,
 }
 
-const TABS: [(Tab, &str); 14] = [
+const TABS: [(Tab, &str); 15] = [
     (Tab::Presets, "Looks"),
     (Tab::Notes, "Notes"),
     (Tab::Colors, "Colors"),
@@ -37,6 +38,7 @@ const TABS: [(Tab, &str); 14] = [
     (Tab::Background, "Background"),
     (Tab::Playback, "Songs"),
     (Tab::Learn, "Learn"),
+    (Tab::Scales, "Scales and chords"),
     (Tab::Clips, "Clips"),
     (Tab::Together, "Play together"),
     (Tab::Sound, "Sound"),
@@ -49,7 +51,7 @@ const TABS: [(Tab, &str); 14] = [
 const GROUPS: [(&str, Icon, &[Tab]); 7] = [
     ("Looks", Icon::Look, &[Tab::Presets, Tab::Notes, Tab::Colors, Tab::Keyboard, Tab::Effects, Tab::Background]),
     ("Songs", Icon::Song, &[Tab::Playback]),
-    ("Learn", Icon::Learn, &[Tab::Learn]),
+    ("Learn", Icon::Learn, &[Tab::Learn, Tab::Scales]),
     ("Clips", Icon::Clip, &[Tab::Clips]),
     ("Together", Icon::People, &[Tab::Together]),
     ("Sound", Icon::Sound, &[Tab::Sound, Tab::Devices]),
@@ -62,6 +64,7 @@ fn chip_name(t: Tab) -> &'static str {
     match t {
         Tab::Presets => "Gallery",
         Tab::Keyboard => "Keys",
+        Tab::Learn => "Songs",
         _ => tab_name(t),
     }
 }
@@ -126,6 +129,8 @@ pub enum UiAction {
     TogetherHost,
     TogetherJoin,
     TogetherLeave,
+    /// start the scale / arpeggio run over
+    PracticeRestart,
 }
 
 /// Update / download state for the menu.
@@ -196,6 +201,8 @@ pub struct UiInfo {
     pub ripples: Vec<(f32, f32, [u8; 3], f32, f32)>,
     /// stacked pianos: (player, color, top of their band in points)
     pub band_labels: Vec<(String, [u8; 3], f32)>,
+    /// the chord wheel and scale practice
+    pub theory: crate::practice_ui::TheoryView,
 }
 
 pub struct SettingsPanel {
@@ -466,6 +473,7 @@ impl SettingsPanel {
             });
         });
         together_overlay(&ctx, info, shift);
+        self.theory_overlay(&ctx, s, info, panel);
         if info.show_welcome && !self.open {
             self.welcome(&ctx, s, info, &mut acts);
         }
@@ -593,6 +601,7 @@ impl SettingsPanel {
                         Tab::Learn => self.tab_learn(ui, s, info, &mut acts),
                         Tab::Clips => self.tab_clips(ui, s, info, &mut acts),
                         Tab::Together => tab_together(ui, s, info, &mut acts),
+                        Tab::Scales => crate::practice_ui::tab_scales(ui, s, &mut acts),
                         Tab::About => tab_about(ui, info, s, &mut acts),
                     }
                 });
@@ -2469,7 +2478,7 @@ fn tab_together(ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiA
     }
 }
 
-fn section(ui: &mut Ui, title: &str) {
+pub(crate) fn section(ui: &mut Ui, title: &str) {
     ui.add_space(20.0);
     ui.label(RichText::new(title).font(glass::semibold(15.5)).color(glass::INK));
     ui.add_space(4.0);
@@ -2498,7 +2507,7 @@ fn sound_download(ui: &mut Ui, info: &UiInfo, acts: &mut Vec<UiAction>) {
 const LABEL_W: f32 = 165.0;
 
 /// One settings row: the label in a fixed column on the left, the control filling the rest.
-fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+pub(crate) fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
         let h = ui.spacing().interact_size.y;
         ui.allocate_ui_with_layout(egui::vec2(LABEL_W, h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -2523,7 +2532,7 @@ fn decimals(lo: f64, hi: f64) -> usize {
     }
 }
 
-fn slider(ui: &mut Ui, label: &str, v: &mut f32, r: RangeInclusive<f32>) -> egui::Response {
+pub(crate) fn slider(ui: &mut Ui, label: &str, v: &mut f32, r: RangeInclusive<f32>) -> egui::Response {
     let d = decimals(*r.start() as f64, *r.end() as f64);
     row(ui, label, |ui| glass::knob_slider(ui, v, r, d, false))
 }
@@ -2561,7 +2570,7 @@ fn color(ui: &mut Ui, label: &str, hex: &mut String) {
     });
 }
 
-fn combo_str(ui: &mut Ui, id: &str, label: &str, v: &mut String, opts: &[(&str, &str)]) {
+pub(crate) fn combo_str(ui: &mut Ui, id: &str, label: &str, v: &mut String, opts: &[(&str, &str)]) {
     let cur = opts.iter().find(|o| o.0 == v.as_str()).map(|o| o.1).unwrap_or(v.as_str()).to_string();
     row(ui, label, |ui| {
         egui::ComboBox::from_id_salt(id).width(ui.available_width() - 8.0).selected_text(cur).show_ui(ui, |ui| {

@@ -35,6 +35,58 @@ pub struct Settings {
     pub updates: UpdatesCfg,
     pub library: LibraryCfg,
     pub together: TogetherCfg,
+    pub theory: TheoryCfg,
+}
+
+/// The chord wheel and the scale, arpeggio and improvising trainers.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TheoryCfg {
+    /// Show the circle-of-fifths wheel with the keys you hold and the chord's name.
+    pub wheel: bool,
+    /// Wheel size multiplier.
+    pub wheel_size: f32,
+    /// Which top corner the wheel sits in: "left" or "right".
+    pub wheel_side: String,
+    /// Trainer: "off", "scale", "arpeggio" or "improvise".
+    pub mode: String,
+    /// The key, as a pitch class (0 = C, 1 = C#/Db ... 11 = B).
+    pub key: u8,
+    /// Scale id (see theory::SCALES): "major", "minor", "blues"...
+    pub scale: String,
+    /// Arpeggio id (see theory::ARPS): "key", "maj", "min7"...
+    pub arp: String,
+    /// How many octaves a run covers (1 to 3).
+    pub octaves: u8,
+    /// Come back down after going up.
+    pub updown: bool,
+    /// Light up the next key to press (and the scale's keys when improvising).
+    pub hints: bool,
+    /// Improvising: soft chords to play over.
+    pub backing: bool,
+    /// Backing chord progression id (see theory::PROGRESSIONS).
+    pub progression: String,
+    /// Backing tempo, beats per minute (one chord per 4 beats).
+    pub bpm: f32,
+}
+impl Default for TheoryCfg {
+    fn default() -> Self {
+        Self {
+            wheel: false,
+            wheel_size: 1.0,
+            wheel_side: "left".into(),
+            mode: "off".into(),
+            key: 0,
+            scale: "major".into(),
+            arp: "key".into(),
+            octaves: 1,
+            updown: true,
+            hints: true,
+            backing: true,
+            progression: "pop".into(),
+            bpm: 80.0,
+        }
+    }
 }
 
 /// Play together: rooms with other Keyfalls.

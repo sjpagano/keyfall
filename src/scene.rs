@@ -264,6 +264,9 @@ pub struct Scene {
     pub beat: Option<(f64, bool)>,
     /// chord being shown: (name, when it started, when its keys were let go)
     chord: Option<(String, f64, Option<f64>)>,
+    /// practice lights on keys nobody is pressing: 0 off, 1 in the scale, 2 a chord tone or the
+    /// key's root, 3 the key to press next
+    pub guide: [u8; 128],
 }
 
 impl Scene {
@@ -290,7 +293,20 @@ impl Scene {
             hit_pulse: 0.0,
             beat: None,
             chord: None,
+            guide: [0; 128],
         }
+    }
+
+    /// Keys down now, plus notes the sustain pedal is still holding.
+    pub fn sounding(&self) -> Vec<u8> {
+        let mut on = [false; 128];
+        for p in 0..128usize {
+            on[p] = self.live[p].is_some() || self.file[p].is_some();
+        }
+        for sp in self.spans.iter().filter(|sp| sp.end.is_none()) {
+            on[sp.pitch as usize] = true;
+        }
+        (0..128u8).filter(|&p| on[p as usize]).collect()
     }
 
     fn rand(&mut self) -> f32 {
@@ -387,15 +403,7 @@ impl Scene {
 
     pub fn update(&mut self, now: f64, dt: f32, s: &Settings, lay: &Layout) {
         if s.labels.chords {
-            // held keys, plus notes the sustain pedal is still holding
-            let mut on = [false; 128];
-            for p in 0..128usize {
-                on[p] = self.live[p].is_some() || self.file[p].is_some();
-            }
-            for sp in self.spans.iter().filter(|sp| sp.end.is_none()) {
-                on[sp.pitch as usize] = true;
-            }
-            let held: Vec<u8> = (0..128u8).filter(|&p| on[p as usize]).collect();
+            let held = self.sounding();
             let flats = s.labels.accidentals.eq_ignore_ascii_case("flats");
             match crate::chords::name(&held, flats) {
                 Some(n) => {
@@ -1026,6 +1034,15 @@ impl Scene {
                     None if s.learn.hints && learn.is_some_and(|l| l.hint(p)) => {
                         let pulse = 0.5 + 0.5 * (now as f32 * 5.0).sin();
                         (note_color(s, p, 100, 0), 0.14 + 0.2 * pulse, 0.0)
+                    }
+                    // scale practice: the next key pulses, the scale's keys glow faintly
+                    None if self.guide[p as usize] > 0 => {
+                        let pulse = 0.5 + 0.5 * (now as f32 * 5.0).sin();
+                        match self.guide[p as usize] {
+                            3 => (note_color(s, p, 110, 0), 0.3 + 0.3 * pulse, 0.0),
+                            2 => ([0.62, 0.55, 1.0], 0.26, 0.0),
+                            _ => ([0.5, 0.45, 0.9], 0.11, 0.0),
+                        }
                     }
                     None => ([0.0; 3], 0.0, 0.0),
                 }
