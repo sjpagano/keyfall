@@ -144,6 +144,8 @@ struct App {
     together_sent: Option<String>,
     /// playing along: the shared song loaded here
     together_song: Option<u32>,
+    /// my own recent key presses while in a room (pitch, when), for harmony arcs
+    my_presses: Vec<(u8, Instant)>,
 }
 
 /// `--demo`: plays a looping chord pattern as if from a keyboard, to preview effects without one.
@@ -304,6 +306,7 @@ impl App {
             tv: net::View::default(),
             together_sent: None,
             together_song: None,
+            my_presses: Vec::new(),
         }
     }
 
@@ -1351,6 +1354,9 @@ impl App {
         let together = self.net.snapshot();
         self.tv = together.clone();
         let mut tags = Vec::new();
+        let mut harmony = Vec::new();
+        let mut ripples = Vec::new();
+        let kb_edge;
         let (free, keys_bottom) = {
             let sz = window.inner_size();
             let lay = Layout::new(&self.s, sz.width.max(1) as f32, sz.height.max(1) as f32);
@@ -1370,6 +1376,39 @@ impl App {
                     continue;
                 }
                 tags.push((p.name.clone(), p.color, x, lay.edge / ppp, now.duration_since(t).as_secs_f32()));
+            }
+            kb_edge = lay.edge / ppp;
+            // harmony: two players striking keys together get an arc of light between them
+            let kx = |p: u8| (lay.key_x[p as usize] + lay.key_w[p as usize] / 2.0) / ppp;
+            let in_view = |p: u8| p >= self.s.layout.first_key && p <= self.s.layout.last_key;
+            let me = together.players.iter().find(|p| p.me);
+            let mut presses: Vec<(u8, u8, Instant, [u8; 3])> = Vec::new();
+            for &(slot, pitch, t) in &together.tags {
+                if let Some(p) = together.players.iter().find(|p| p.slot == slot) {
+                    presses.push((slot, pitch, t, p.color));
+                }
+            }
+            if let Some(m) = me {
+                self.my_presses.retain(|x| now.duration_since(x.1) < Duration::from_millis(1500));
+                for &(pitch, t) in &self.my_presses {
+                    presses.push((m.slot, pitch, t, m.color));
+                }
+            }
+            presses.sort_by_key(|x| x.2);
+            for (i, a) in presses.iter().enumerate() {
+                let Some(b) = presses[i + 1..].iter().filter(|b| b.0 != a.0 && b.2.duration_since(a.2) < Duration::from_millis(120)).last() else { continue };
+                if !in_view(a.1) || !in_view(b.1) || harmony.len() >= 6 {
+                    continue;
+                }
+                harmony.push((kx(a.1), a.3, kx(b.1), b.3, now.duration_since(b.2).as_secs_f32()));
+            }
+            // a ring where each friend's note lands, wider the farther it traveled
+            for &(slot, pitch, t) in &together.tags {
+                let age = now.duration_since(t).as_secs_f32();
+                let Some(p) = together.players.iter().find(|p| p.slot == slot) else { continue };
+                if age < 0.7 && in_view(pitch) {
+                    ripples.push((kx(pitch), p.color, age, p.ping_ms.unwrap_or(0.0) / 2.0));
+                }
             }
             (if lay.bottom { (0.0, lay.edge / ppp) } else { (lay.edge / ppp, sz.height as f32 / ppp) }, lay.bottom)
         };
@@ -1410,6 +1449,9 @@ impl App {
             show_welcome: !self.s.display.welcome_done,
             together,
             tags,
+            harmony,
+            ripples,
+            kb_edge,
             keys_bottom,
         };
         let mut acts = Vec::new();
@@ -1496,6 +1538,12 @@ impl App {
                 }
                 continue;
             }
+            if st == 0x90 && ev.bytes[2] > 0 && matches!(self.tv.role, net::Role::Hosting | net::Role::Joined) {
+                self.my_presses.push((ev.bytes[1] & 0x7F, ev.t));
+                if self.my_presses.len() > 64 {
+                    self.my_presses.drain(..32);
+                }
+            }
             if st == 0x80 || (st == 0x90 && ev.bytes[2] == 0) {
                 if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
                     if p.playing {
@@ -1527,6 +1575,12 @@ impl App {
         if let Some(d) = self.demo.as_mut() {
             let mut evs = Vec::new();
             d.tick(now, &mut evs);
+            // test hook: PV_DEMO_SHIFT moves the demo up some semitones (two demos in a room)
+            if let Some(k) = std::env::var("PV_DEMO_SHIFT").ok().and_then(|v| v.parse::<i32>().ok()) {
+                for b in evs.iter_mut().filter(|b| b[0] & 0xE0 == 0x80) {
+                    b[1] = (b[1] as i32 + k).clamp(0, 127) as u8;
+                }
+            }
             for b in evs {
                 self.scene.midi(b, now, false, &self.s);
                 if self.s.clips.enabled {
@@ -1536,6 +1590,9 @@ impl App {
                     self.audio_tx.midi(b);
                 }
                 net::tap(b);
+                if b[0] & 0xF0 == 0x90 && b[2] > 0 && matches!(self.tv.role, net::Role::Hosting | net::Role::Joined) {
+                    self.my_presses.push((b[1], Instant::now()));
+                }
             }
         }
 

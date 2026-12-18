@@ -190,6 +190,12 @@ pub struct UiInfo {
     pub tags: Vec<(String, [u8; 3], f32, f32, f32)>,
     /// the keyboard is at the bottom (tags rise up from it)
     pub keys_bottom: bool,
+    /// two players struck keys together: (x1, color1, x2, color2, age s)
+    pub harmony: Vec<(f32, [u8; 3], f32, [u8; 3], f32)>,
+    /// a friend's note landing: (x, color, age s, one-way delay ms)
+    pub ripples: Vec<(f32, [u8; 3], f32, f32)>,
+    /// y of the keyboard's edge, in points
+    pub kb_edge: f32,
 }
 
 pub struct SettingsPanel {
@@ -2256,12 +2262,48 @@ fn together_overlay(ctx: &egui::Context, info: &UiInfo, shift: f32) {
             }
         });
     });
-    if info.tags.is_empty() {
-        return;
-    }
     let _ = shift;
     let layer = egui::LayerId::new(egui::Order::Background, egui::Id::unique("together-tags"));
     let pnt = ctx.layer_painter(layer);
+    let edge = info.kb_edge;
+    let dir = if info.keys_bottom { -1.0 } else { 1.0 };
+    // arrival rings: a remote note lands with a ring whose size hints at how far it came
+    for &(x, c, age, owd) in &info.ripples {
+        let t = (age / 0.7).clamp(0.0, 1.0);
+        let max = (18.0 + owd * 1.6).min(90.0);
+        let r = 6.0 + max * (1.0 - (1.0 - t).powi(3));
+        let a = (1.0 - t).powf(1.5);
+        pnt.circle_stroke(egui::pos2(x, edge + dir * 4.0), r, egui::Stroke::new(1.5 + 1.5 * (1.0 - t), rgb(c).gamma_multiply(0.8 * a)));
+    }
+    // harmony arcs: two players together light a bridge between their keys
+    for &(x1, c1, x2, c2, age) in &info.harmony {
+        let a = (1.0 - (age - 0.15).max(0.0) / 0.75).clamp(0.0, 1.0);
+        if a <= 0.0 || (x1 - x2).abs() < 4.0 {
+            continue;
+        }
+        let grow = (age / 0.18).min(1.0);
+        let h = ((x2 - x1).abs() * 0.35).clamp(40.0, 220.0) * (0.6 + 0.4 * grow);
+        let n = 40;
+        let pts: Vec<egui::Pos2> = (0..=n)
+            .map(|i| {
+                let t = i as f32 / n as f32;
+                let x = x1 + (x2 - x1) * t;
+                let y = edge + dir * (6.0 + h * 4.0 * t * (1.0 - t));
+                egui::pos2(x, y)
+            })
+            .collect();
+        for w in [10.0, 3.0] {
+            for i in 0..n {
+                let t = i as f32 / n as f32;
+                let col = glass::lerp_color(rgb(c1), rgb(c2), t);
+                let al = if w > 5.0 { 0.25 } else { 0.95 } * a;
+                pnt.line_segment([pts[i], pts[i + 1]], egui::Stroke::new(w, col.gamma_multiply(al)));
+            }
+        }
+    }
+    if info.tags.is_empty() {
+        return;
+    }
     for (name, c, x, y, age) in &info.tags {
         let a = (1.0 - (age - 0.6).max(0.0) / 0.9).clamp(0.0, 1.0);
         if a <= 0.0 {
@@ -2269,7 +2311,6 @@ fn together_overlay(ctx: &egui::Context, info: &UiInfo, shift: f32) {
         }
         // pops up, then drifts away from the keys as it fades
         let pop = (age / 0.12).min(1.0);
-        let dir = if info.keys_bottom { -1.0 } else { 1.0 };
         let cy = y + dir * (26.0 + age * 30.0);
         let g = pnt.layout_no_wrap(name.clone(), glass::semibold(12.5 * (0.8 + 0.2 * pop)), Color32::WHITE);
         let r = egui::Rect::from_center_size(egui::pos2(*x, cy), g.size() + egui::vec2(16.0, 8.0));
