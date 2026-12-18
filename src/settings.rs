@@ -34,6 +34,92 @@ pub struct Settings {
     pub recording: RecordingCfg,
     pub updates: UpdatesCfg,
     pub library: LibraryCfg,
+    pub together: TogetherCfg,
+    pub theory: TheoryCfg,
+}
+
+/// The chord wheel and the scale, arpeggio and improvising trainers.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TheoryCfg {
+    /// Show the circle-of-fifths wheel with the keys you hold and the chord's name.
+    pub wheel: bool,
+    /// Wheel size multiplier.
+    pub wheel_size: f32,
+    /// Which top corner the wheel sits in: "left" or "right".
+    pub wheel_side: String,
+    /// Trainer: "off", "scale", "arpeggio" or "improvise".
+    pub mode: String,
+    /// The key, as a pitch class (0 = C, 1 = C#/Db ... 11 = B).
+    pub key: u8,
+    /// Scale id (see theory::SCALES): "major", "minor", "blues"...
+    pub scale: String,
+    /// Arpeggio id (see theory::ARPS): "key", "maj", "min7"...
+    pub arp: String,
+    /// How many octaves a run covers (1 to 3).
+    pub octaves: u8,
+    /// Come back down after going up.
+    pub updown: bool,
+    /// How to practice a run: "guided" (the next key glows), "falling" (falling notes, scored
+    /// like a song), "memory" (no hints) or "tour" (a clean run moves on around the circle).
+    pub style: String,
+    /// Falling notes: tempo in beats per minute (one note per beat).
+    pub fall_bpm: f32,
+    /// Falling notes: wait for each key (true) or keep going and score timing (false).
+    pub fall_wait: bool,
+    /// Light up the next key to press (and the scale's keys when improvising).
+    pub hints: bool,
+    /// Improvising: soft chords to play over.
+    pub backing: bool,
+    /// Backing chord progression id (see theory::PROGRESSIONS).
+    pub progression: String,
+    /// Backing tempo, beats per minute (one chord per 4 beats).
+    pub bpm: f32,
+}
+impl Default for TheoryCfg {
+    fn default() -> Self {
+        Self {
+            wheel: false,
+            wheel_size: 1.0,
+            wheel_side: "left".into(),
+            mode: "off".into(),
+            key: 0,
+            scale: "major".into(),
+            arp: "key".into(),
+            octaves: 1,
+            updown: true,
+            style: "guided".into(),
+            fall_bpm: 80.0,
+            fall_wait: true,
+            hints: true,
+            backing: true,
+            progression: "pop".into(),
+            bpm: 80.0,
+        }
+    }
+}
+
+/// Play together: rooms with other Keyfalls.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TogetherCfg {
+    /// Your name as others see it.
+    pub name: String,
+    /// Your color as others see it ("#rrggbb").
+    pub color: String,
+    /// Hosting: everyone on one piano (true) or each on their own piano (false).
+    pub shared: bool,
+    /// The address joined last time.
+    pub last_address: String,
+    /// Each on their own piano: a keyboard per player, stacked (yours at the bottom).
+    pub stack: bool,
+}
+impl Default for TogetherCfg {
+    fn default() -> Self {
+        let name = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default();
+        let name: String = name.chars().take(20).collect();
+        Self { name: if name.is_empty() { "Player".into() } else { name }, color: "#3dd6ff".into(), shared: false, last_address: String::new(), stack: true }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]

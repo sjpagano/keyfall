@@ -21,6 +21,12 @@ pub enum AudioCmd {
 
 #[derive(Clone)]
 pub struct AudioTx(Sender<AudioCmd>);
+
+#[cfg(test)]
+pub fn test_sender() -> (AudioTx, Receiver<AudioCmd>) {
+    let (tx, rx) = channel();
+    (AudioTx(tx), rx)
+}
 impl AudioTx {
     #[inline]
     pub fn click(&self, accent: bool, vol: f32) {

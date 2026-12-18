@@ -4,9 +4,7 @@
 **Already have it?** Click the Update button in the top-right corner of the app. Your settings and looks are kept.
 
 ## What's new
-- **Reworked looks.** The big soft glow under every pressed key is gone (on chords it merged into clumpy blobs). Every look now uses the clean, tight hit flare and crisp-edged notes of Violet Embers.
-- **Three new glowing-bar looks:** Neon Glow, Solar Glow and Emerald Glow. Bright tubes with white-hot cores and a wide soft glow, with spark fountains, embers or light threads.
-- **Gold Dust:** threads of gold dust drift and curl above a glowing gold line.
-- **New particles:** *Streaklets* (fine light threads) and *Glitter dust*, carried by a slow swirling current so they gather into wisps instead of spraying evenly. Try them in Looks > Effects (Swirling current).
-- Removed the weaker looks: Stardust, Fire, Ripples, Particle Storm, Tide Glow and Starlight. If you edited one of them, your copy is kept.
-- **No added delay:** every look costs no more processing per frame than Violet Embers.
+- **Play together.** Host a room and send friends the invite link (or, on the same Wi-Fi, your address). Up to 4 players hear and see each other's notes in their own colors with name tags, played on each computer's own piano so the only delay is the network. The host can share a song and it plays in sync for everyone; each player picks a hand to split a duet. Menu > Together.
+- **Chord wheel.** The circle of fifths floats in the middle of the screen: the keys you hold light up, join into the chord's shape, and the chord's name shows on top (C, Am7, Gbmaj7#11...). Menu > Learn > Scales and chords.
+- **Scales and arpeggios.** Pick a key on the circle of fifths and a scale (major, the three minors, pentatonics, blues, the modes) or an arpeggio, including every chord in the key. A little keyboard on screen shows the shape, and you earn up to 3 stars per run. Four ways to practice: *Guided* (the next key glows), *Falling notes* (plays like a song, waits for you or scores your timing), *From memory* (no hints) and *Circle tour* (a clean run moves you on to the next key).
+- **Improvise.** Soft backing chords play while the scale's keys glow, the notes of the chord playing now brightest, so you know where to land.
