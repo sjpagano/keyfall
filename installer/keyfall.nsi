@@ -75,6 +75,11 @@ Section "Keyfall" SecMain
   WriteRegStr HKCU "${UNINST}" "URLInfoAbout" "https://github.com/sjpagano/keyfall"
   WriteRegDWORD HKCU "${UNINST}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST}" "NoRepair" 1
+  ; keyfall://join/... invite links open Keyfall and join the room
+  WriteRegStr HKCU "Software\Classes\keyfall" "" "URL:Keyfall room"
+  WriteRegStr HKCU "Software\Classes\keyfall" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\keyfall\DefaultIcon" "" "$INSTDIR\Keyfall.exe,0"
+  WriteRegStr HKCU "Software\Classes\keyfall\shell\open\command" "" '"$INSTDIR\Keyfall.exe" "%1"'
 SectionEnd
 
 Section "Desktop shortcut" SecDesktop
@@ -110,4 +115,5 @@ Section "Uninstall"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${UNINST}"
   DeleteRegKey HKCU "Software\Keyfall"
+  DeleteRegKey HKCU "Software\Classes\keyfall"
 SectionEnd

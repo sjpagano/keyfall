@@ -65,7 +65,12 @@ pub fn palette_color(stops: &[String], t: f32) -> [f32; 3] {
 
 pub fn note_color(s: &Settings, pitch: u8, vel: u8, ch: u8) -> [f32; 3] {
     let c = &s.colors;
-    let base = match c.scheme.to_lowercase().as_str() {
+    // a friend in a Play together room: their own color
+    let remote = crate::net::player_color(ch);
+    let base = if let Some([r, g, b]) = remote {
+        [srgb(r as f32 / 255.0), srgb(g as f32 / 255.0), srgb(b as f32 / 255.0)]
+    } else {
+        match c.scheme.to_lowercase().as_str() {
         "single" => hex(&c.single),
         // the shader shades by height on screen; this is the color where notes land
         "screen" => hex(&c.screen_bottom),
@@ -94,6 +99,7 @@ pub fn note_color(s: &Settings, pitch: u8, vel: u8, ch: u8) -> [f32; 3] {
                 hex(&c.right_hand)
             }
         }
+    }
     };
     let vb = 1.0 - c.velocity_brightness.clamp(0.0, 1.0) * (1.0 - vel as f32 / 127.0);
     let bk = if is_black(pitch) { c.black_key_shade } else { 1.0 };
@@ -229,6 +235,11 @@ struct Ripple {
 
 pub struct Scene {
     live: [Option<Held>; 128],
+    /// which channels hold each live key (in a Play together room each player has a channel,
+    /// so one person letting go never cuts off another holding the same key)
+    live_mask: [u16; 128],
+    /// channels with the sustain pedal down; `sustain` is any of them
+    sustain_mask: u16,
     file: [Option<Held>; 128],
     sustain: bool,
     /// when the sustain pedal last went down / up
@@ -253,12 +264,17 @@ pub struct Scene {
     pub beat: Option<(f64, bool)>,
     /// chord being shown: (name, when it started, when its keys were let go)
     chord: Option<(String, f64, Option<f64>)>,
+    /// practice lights on keys nobody is pressing: 0 off, 1 in the scale, 2 a chord tone or the
+    /// key's root, 3 the key to press next
+    pub guide: [u8; 128],
 }
 
 impl Scene {
     pub fn new() -> Self {
         Self {
             live: [None; 128],
+            live_mask: [0; 128],
+            sustain_mask: 0,
             file: [None; 128],
             sustain: false,
             pedal_t: -1e9,
@@ -277,7 +293,20 @@ impl Scene {
             hit_pulse: 0.0,
             beat: None,
             chord: None,
+            guide: [0; 128],
         }
+    }
+
+    /// Keys down now, plus notes the sustain pedal is still holding.
+    pub fn sounding(&self) -> Vec<u8> {
+        let mut on = [false; 128];
+        for p in 0..128usize {
+            on[p] = self.live[p].is_some() || self.file[p].is_some();
+        }
+        for sp in self.spans.iter().filter(|sp| sp.end.is_none()) {
+            on[sp.pitch as usize] = true;
+        }
+        (0..128u8).filter(|&p| on[p as usize]).collect()
     }
 
     fn rand(&mut self) -> f32 {
@@ -298,10 +327,11 @@ impl Scene {
                     self.file[d1 as usize] = Some(held);
                 } else {
                     self.live[d1 as usize] = Some(held);
+                    self.live_mask[d1 as usize] |= 1 << ch;
                 }
                 if !from_file || s.playback.rising_notes_from_file {
                     // close any previous span of the same key (re-strike under pedal)
-                    if let Some(sp) = self.spans.iter_mut().rev().find(|sp| sp.pitch == d1 && sp.end.is_none()) {
+                    if let Some(sp) = self.spans.iter_mut().rev().find(|sp| sp.pitch == d1 && sp.ch == ch && sp.end.is_none()) {
                         sp.end = Some(t);
                     }
                     self.spans.push(Span { pitch: d1, vel: d2, ch, start: t, end: None, pedal_hold: false });
@@ -312,11 +342,17 @@ impl Scene {
                 if from_file {
                     self.file[d1 as usize] = None;
                 } else {
-                    self.live[d1 as usize] = None;
+                    let m = &mut self.live_mask[d1 as usize];
+                    *m &= !(1 << ch);
+                    if *m == 0 {
+                        self.live[d1 as usize] = None;
+                    } else if let Some(h) = self.live[d1 as usize].as_mut() {
+                        h.ch = m.trailing_zeros() as u8; // still held by someone else
+                    }
                 }
                 if !from_file || s.playback.rising_notes_from_file {
-                    if let Some(sp) = self.spans.iter_mut().rev().find(|sp| sp.pitch == d1 && sp.end.is_none() && !sp.pedal_hold) {
-                        if self.sustain && s.notes.sustain_extends {
+                    if let Some(sp) = self.spans.iter_mut().rev().find(|sp| sp.pitch == d1 && sp.ch == ch && sp.end.is_none() && !sp.pedal_hold) {
+                        if self.sustain_mask >> ch & 1 == 1 && s.notes.sustain_extends {
                             sp.pedal_hold = true;
                         } else {
                             sp.end = Some(t);
@@ -326,15 +362,22 @@ impl Scene {
             }
             0xB0 if d1 == 64 => {
                 let down = d2 >= 64;
-                if self.sustain && !down {
-                    for sp in self.spans.iter_mut().filter(|sp| sp.pedal_hold && sp.end.is_none()) {
+                let was = self.sustain_mask >> ch & 1 == 1;
+                if was && !down {
+                    for sp in self.spans.iter_mut().filter(|sp| sp.pedal_hold && sp.ch == ch && sp.end.is_none()) {
                         sp.end = Some(t);
                     }
                 }
-                if down != self.sustain {
+                if down {
+                    self.sustain_mask |= 1 << ch;
+                } else {
+                    self.sustain_mask &= !(1 << ch);
+                }
+                let any = self.sustain_mask != 0;
+                if any != self.sustain {
                     self.pedal_t = t;
                 }
-                self.sustain = down;
+                self.sustain = any;
             }
             0xB0 if d1 == 123 || d1 == 120 => {
                 self.release_all(t, from_file);
@@ -348,6 +391,9 @@ impl Scene {
             self.file = [None; 128];
         } else {
             self.live = [None; 128];
+            self.live_mask = [0; 128];
+            self.sustain_mask = 0;
+            self.sustain = false;
             self.file = [None; 128];
             for sp in self.spans.iter_mut().filter(|sp| sp.end.is_none()) {
                 sp.end = Some(t);
@@ -357,15 +403,7 @@ impl Scene {
 
     pub fn update(&mut self, now: f64, dt: f32, s: &Settings, lay: &Layout) {
         if s.labels.chords {
-            // held keys, plus notes the sustain pedal is still holding
-            let mut on = [false; 128];
-            for p in 0..128usize {
-                on[p] = self.live[p].is_some() || self.file[p].is_some();
-            }
-            for sp in self.spans.iter().filter(|sp| sp.end.is_none()) {
-                on[sp.pitch as usize] = true;
-            }
-            let held: Vec<u8> = (0..128u8).filter(|&p| on[p as usize]).collect();
+            let held = self.sounding();
             let flats = s.labels.accidentals.eq_ignore_ascii_case("flats");
             match crate::chords::name(&held, flats) {
                 Some(n) => {
@@ -607,6 +645,10 @@ impl Scene {
             }
         }
 
+        // everything after this starts a new batch, so the background can be told apart
+        out.bg_end = out.batches.len();
+        let n = out.quads.len() as u32;
+        out.batches.push((Blend::Alpha, n..n));
         // octave guide lines
         out.begin(Blend::Alpha);
         if s.layout.octave_lines {
@@ -992,6 +1034,15 @@ impl Scene {
                     None if s.learn.hints && learn.is_some_and(|l| l.hint(p)) => {
                         let pulse = 0.5 + 0.5 * (now as f32 * 5.0).sin();
                         (note_color(s, p, 100, 0), 0.14 + 0.2 * pulse, 0.0)
+                    }
+                    // scale practice: the next key pulses, the scale's keys glow faintly
+                    None if self.guide[p as usize] > 0 => {
+                        let pulse = 0.5 + 0.5 * (now as f32 * 5.0).sin();
+                        match self.guide[p as usize] {
+                            3 => (note_color(s, p, 110, 0), 0.3 + 0.3 * pulse, 0.0),
+                            2 => ([0.62, 0.55, 1.0], 0.26, 0.0),
+                            _ => ([0.5, 0.45, 0.9], 0.11, 0.0),
+                        }
                     }
                     None => ([0.0; 3], 0.0, 0.0),
                 }

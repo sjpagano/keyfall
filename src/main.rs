@@ -25,7 +25,10 @@ mod library;
 mod midi_ble;
 mod clips;
 mod chords;
+mod theory;
+mod practice_ui;
 mod midi;
+mod net;
 mod scene;
 mod settings;
 mod song;
@@ -104,6 +107,14 @@ struct App {
     title_extra: String,
     pending_file: Option<PathBuf>,
     demo: Option<Demo>,
+    /// scale / arpeggio / improvising practice
+    trainer: theory::Trainer,
+    /// soft chords to improvise over
+    backing: Option<theory::Backing>,
+    /// the run loaded as falling notes: (plan, tempo bits, wait mode)
+    practice_song: Option<(theory::Plan, u32, bool)>,
+    /// circle tour: keys played clean this session
+    tour_done: [bool; 12],
     export: Option<export::ExportJob>,
     export_msg: String,
     ffmpeg: Option<PathBuf>,
@@ -136,6 +147,19 @@ struct App {
     update_msg: String,
     sound_dl: Option<updater::Download>,
     sound_msg: String,
+    net: net::Net,
+    /// the room as of this frame
+    tv: net::View,
+    /// hosting: the song file sent to the room
+    together_sent: Option<String>,
+    /// playing along: the shared song loaded here
+    together_song: Option<u32>,
+    /// my own recent key presses while in a room (pitch, when), for harmony arcs
+    my_presses: Vec<(u8, Instant)>,
+    /// stacked pianos: each friend's own scene (slot, scene, its draw list)
+    bands: Vec<(u8, Scene, DrawList)>,
+    /// my band's draw list while stacked
+    band_list: DrawList,
 }
 
 /// `--demo`: plays a looping chord pattern as if from a keyboard, to preview effects without one.
@@ -210,6 +234,14 @@ impl App {
         let play_live = Arc::new(AtomicBool::new(s.audio.enabled && s.audio.play_live_input));
         let hub = MidiHub::start(&s.midi.input_filter, audio_tx.clone(), play_live.clone());
         let midi_out = midi::open_output(&s.midi.playback_output);
+        let net = net::Net::start(audio_tx.clone(), hub.inject.clone());
+        // test hooks: PV_TEST_HOST hosts a room at start, PV_TEST_JOIN=address joins one
+        if std::env::var("PV_TEST_HOST").is_ok() {
+            net.host(&s.together.name, net::parse_color(&s.together.color), s.together.shared);
+        }
+        if let Ok(a) = std::env::var("PV_TEST_JOIN") {
+            net.join(&a, &s.together.name, net::parse_color(&s.together.color));
+        }
         let ui_ctx = egui::Context::default();
         SettingsPanel::style(&ui_ctx);
         ui_ctx.set_zoom_factor(s.display.ui_scale.clamp(0.5, 3.0));
@@ -258,6 +290,10 @@ impl App {
             title_extra: String::new(),
             pending_file,
             demo: None,
+            trainer: theory::Trainer::default(),
+            backing: None,
+            practice_song: None,
+            tour_done: [false; 12],
             export: None,
             export_msg: String::new(),
             ffmpeg: None,
@@ -284,6 +320,13 @@ impl App {
             update_msg: String::new(),
             sound_dl: None,
             sound_msg: String::new(),
+            net,
+            tv: net::View::default(),
+            together_sent: None,
+            together_song: None,
+            my_presses: Vec::new(),
+            bands: Vec::new(),
+            band_list: DrawList::default(),
         }
     }
 
@@ -644,6 +687,125 @@ impl App {
         }
     }
 
+    /// Stacked pianos: a scene for each friend while in a Jam room (each on their own piano).
+    fn sync_bands(&mut self) {
+        let on = self.s.together.stack && matches!(self.tv.role, net::Role::Hosting | net::Role::Joined) && !self.tv.shared;
+        let want: Vec<u8> = if on { self.tv.players.iter().filter(|p| !p.me).map(|p| p.slot).take(3).collect() } else { Vec::new() };
+        if self.bands.iter().map(|b| b.0).eq(want.iter().copied()) {
+            return;
+        }
+        let mut old = std::mem::take(&mut self.bands);
+        for slot in want {
+            match old.iter().position(|b| b.0 == slot) {
+                Some(i) => self.bands.push(old.remove(i)),
+                None => self.bands.push((slot, Scene::new(), DrawList::default())),
+            }
+        }
+    }
+
+    /// Where a player's keyboard edge is (y in px) and the layout their notes use.
+    fn player_band(&self, slot: Option<u8>, w: f32, h: f32) -> (Layout, f32) {
+        if self.bands.is_empty() {
+            return (Layout::new(&self.s, w, h), 0.0);
+        }
+        let bh = (h / (self.bands.len() + 1) as f32).floor().max(1.0);
+        let i = slot.and_then(|s| self.bands.iter().position(|b| b.0 == s)).map_or(0, |i| i + 1);
+        (Layout::new(&self.s, w, bh), h - bh * (i + 1) as f32)
+    }
+
+    /// In a room with a song everyone shares (hosting one, or following the host's).
+    fn together_shared_song(&self) -> bool {
+        match self.tv.role {
+            net::Role::Hosting => self.together_sent.is_some() && self.together_sent == self.song_path,
+            net::Role::Joined => self.together_song.is_some() && self.together_song == self.tv.song.as_ref().map(|s| s.id),
+            _ => false,
+        }
+    }
+
+    /// Play a song together: the host shares its song and where it is; players load it and follow.
+    fn together_song_sync(&mut self) {
+        // the part I play, so the others' copies leave it to me
+        let hand = match (&self.learn, &self.player) {
+            (Some(l), Some(_)) if l.active() => match self.s.learn.hands.to_lowercase().as_str() {
+                "left" => 1,
+                "right" => 2,
+                _ => 3,
+            },
+            _ => 0,
+        };
+        self.net.set_my_hand(hand);
+        match self.tv.role {
+            net::Role::Hosting => {
+                self.together_song = None;
+                if self.song_path.is_some() && self.together_sent != self.song_path {
+                    let path = self.song_path.clone().unwrap_or_default();
+                    match std::fs::read(&path) {
+                        Ok(data) => {
+                            let name = Path::new(&path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "song.mid".into());
+                            self.net.share_song(&name, data);
+                        }
+                        Err(e) => log!("Play together: can't share {path}: {e}"),
+                    }
+                    self.together_sent = self.song_path.clone();
+                }
+                let st = self.player.as_ref().filter(|_| self.together_shared_song()).map(|p| net::SongState {
+                    playing: p.playing,
+                    pos: p.pos,
+                    speed: self.s.playback.speed as f32,
+                    transpose: self.s.playback.transpose.clamp(-12, 12) as i8,
+                });
+                self.net.set_song_state(st);
+            }
+            net::Role::Joined => {
+                self.together_sent = None;
+                let Some(song) = self.tv.song.clone() else { return };
+                if self.together_song != Some(song.id) {
+                    let dir = self.mgr.base_dir.join("together");
+                    let _ = std::fs::create_dir_all(&dir);
+                    let path = dir.join(&song.name);
+                    match std::fs::write(&path, song.data.as_slice()) {
+                        Ok(()) => {
+                            self.load_song(path);
+                            if let Some(p) = self.player.as_mut() {
+                                p.playing = false;
+                            }
+                            self.flash(format!("{} shared {}", self.tv.players.iter().find(|p| p.host).map_or("The host", |p| p.name.as_str()), song.name.trim_end_matches(".mid")));
+                        }
+                        Err(e) => log!("Play together: can't save the shared song: {e}"),
+                    }
+                    self.together_song = Some(song.id);
+                }
+                let Some((id, st)) = self.tv.song_now() else { return };
+                if id != song.id {
+                    return;
+                }
+                self.s.playback.speed = st.speed as f64;
+                self.s.playback.transpose = st.transpose as i32;
+                let Some(p) = self.player.as_mut() else { return };
+                if p.playing != st.playing {
+                    p.playing = st.playing;
+                    if !st.playing {
+                        self.stop_song_sound();
+                    }
+                }
+                let off = self.player.as_ref().map_or(0.0, |p| p.pos - st.pos);
+                // drift is eased out so the music never stutters; a real jump follows the host
+                if off.abs() > 0.08 {
+                    self.seek_to(st.pos);
+                } else if off.abs() > 0.01 {
+                    if let Some(p) = self.player.as_mut() {
+                        p.pos -= off * 0.05;
+                    }
+                }
+            }
+            _ => {
+                self.together_sent = None;
+                self.together_song = None;
+                self.net.set_song_state(None);
+            }
+        }
+    }
+
     /// Watch the last learning run back.
     fn review_take(&mut self) {
         let ok = self.learn.as_mut().is_some_and(|l| l.start_review());
@@ -985,6 +1147,16 @@ impl App {
 
     fn handle_action(&mut self, a: UiAction) {
         match a {
+            UiAction::TogetherHost => {
+                let t = &self.s.together;
+                self.net.host(&t.name, net::parse_color(&t.color), t.shared);
+            }
+            UiAction::TogetherJoin => {
+                let t = &self.s.together;
+                self.net.join(&t.last_address, &t.name, net::parse_color(&t.color));
+            }
+            UiAction::TogetherLeave => self.net.leave(),
+            UiAction::PracticeRestart => self.trainer.restart(),
             UiAction::ApplyPreset(i) => self.apply_preset(Some(i)),
             UiAction::SavePreset(name) => match self.mgr.save_preset(&self.s, &name) {
                 Ok(p) => self.flash(format!("saved preset {}", p.display())),
@@ -1147,7 +1319,8 @@ impl App {
             if app.play_live.load(Ordering::Relaxed) {
                 app.audio_tx.midi(b); // sound first, like a MIDI keyboard
             }
-            let _ = app.hub.inject.send(midi::RawMidi { t: Instant::now(), bytes: b, len: 3 });
+            net::tap(b);
+            let _ = app.hub.inject.send(midi::RawMidi { t: Instant::now(), bytes: b, len: 3, remote: false });
         };
         match code {
             KeyCode::ShiftLeft | KeyCode::ShiftRight => {
@@ -1187,8 +1360,141 @@ impl App {
             if self.play_live.load(Ordering::Relaxed) {
                 self.audio_tx.midi([0x80, p, 0]);
             }
-            let _ = self.hub.inject.send(midi::RawMidi { t: Instant::now(), bytes: [0x80, p, 0], len: 3 });
+            net::tap([0x80, p, 0]);
+            let _ = self.hub.inject.send(midi::RawMidi { t: Instant::now(), bytes: [0x80, p, 0], len: 3, remote: false });
         }
+    }
+
+    /// What the chord wheel and the practice card show.
+    fn theory_view(&self) -> practice_ui::TheoryView {
+        let now = self.now();
+        let t = &self.trainer;
+        let trainer = t.active().then(|| practice_ui::TrainerView {
+            mode: self.s.theory.mode.clone(),
+            title: t.ex.title.clone(),
+            labels: t.ex.labels.clone(),
+            idx: t.idx,
+            done: t.done_at.is_some(),
+            last: t.last,
+            best: t.best,
+            mistakes: t.mistakes,
+            wrong: t.wrong.map(|(p, at)| (p, (now - at) as f32)),
+            groups: t.ex.groups.clone(),
+            root: t.ex.root,
+            pcs: t.ex.pcs.clone(),
+            in_key: (t.in_key, t.played),
+            notes: t.ahead_all(),
+            style: self.s.theory.style.clone(),
+            tour_done: self.tour_done,
+            key: self.s.theory.key % 12,
+            signature: theory::signature(&t.ex),
+            chord_now: self.backing.as_ref().and_then(|b| b.current().cloned()),
+            chord_next: self.backing.as_ref().and_then(|b| b.upcoming().cloned()).filter(|_| self.backing.as_ref().is_some_and(|b| b.chords.len() > 1)),
+        });
+        practice_ui::TheoryView { sounding: if self.s.theory.wheel { self.scene.sounding() } else { vec![] }, trainer }
+    }
+
+    /// Scale practice for this frame: follow the settings, play the backing chords and light the
+    /// keys to press.
+    fn practice(&mut self, now: f64) {
+        let th = &self.s.theory;
+        let plan = (th.mode != "off").then(|| theory::Plan {
+            mode: th.mode.clone(),
+            key: th.key % 12,
+            scale: th.scale.clone(),
+            arp: th.arp.clone(),
+            octaves: th.octaves.clamp(1, 3),
+            updown: th.updown,
+        });
+        self.trainer.set_plan(plan.clone());
+        let style = th.style.clone();
+        let run = plan.as_ref().filter(|p| p.mode != "improvise");
+        // falling notes: the run loaded as a song for Learn to wait for or score
+        let want_song = run.filter(|_| style == "falling").map(|p| (p.clone(), th.fall_bpm.to_bits(), th.fall_wait));
+        if want_song != self.practice_song {
+            if self.practice_song.is_some() {
+                self.stop_song_sound();
+                self.player = None;
+                self.learn = None;
+            }
+            if let Some((_, bpm, wait)) = &want_song {
+                let song = theory::exercise_song(&self.trainer.ex, f32::from_bits(*bpm));
+                self.s.learn.mode = if *wait { "wait".into() } else { "play".into() };
+                self.s.learn.hands = "both".into();
+                self.s.playback.transpose = 0;
+                self.s.playback.speed = 1.0;
+                self.s.learn.loop_section = false;
+                self.set_song(song);
+                if let Some(pl) = self.player.as_mut() {
+                    pl.playing = false;
+                }
+                self.flash("Press Space when you're ready".into());
+            }
+            self.practice_song = want_song;
+        }
+        // circle tour: a clean run moves on to the next key around the circle
+        let th = &self.s.theory;
+        if style == "tour" && run.is_some() {
+            if let (Some(done), Some(lap)) = (self.trainer.done_at, self.trainer.last) {
+                if lap.mistakes == 0 && now - done > 1.6 {
+                    let k = th.key % 12;
+                    self.tour_done[k as usize] = true;
+                    let i = theory::FIFTHS.iter().position(|&x| x == k).unwrap_or(0);
+                    self.s.theory.key = theory::FIFTHS[(i + 1) % 12];
+                    if self.tour_done.iter().all(|d| *d) {
+                        self.flash("All 12 keys, clean. Amazing!".into());
+                        self.tour_done = [false; 12];
+                    }
+                    return;
+                }
+            }
+        }
+        let th = &self.s.theory;
+        // backing chords while improvising
+        let mut out = Vec::new();
+        let want = (th.mode == "improvise" && th.backing).then(|| (th.key % 12, th.scale.clone(), th.progression.clone(), th.bpm.to_bits()));
+        if self.backing.as_ref().map(|b| &b.id) != want.as_ref() {
+            if let Some(mut b) = self.backing.take() {
+                b.stop(&mut out);
+            }
+            if want.is_some() {
+                self.backing = Some(theory::Backing::new(th.key, &th.scale, &th.progression, th.bpm, now));
+            }
+        }
+        if let Some(b) = self.backing.as_mut() {
+            b.tick(now, th.bpm, &mut out);
+        }
+        for m in out {
+            self.audio_tx.midi(m);
+        }
+        // key lights
+        let mut g = [0u8; 128];
+        if th.hints && self.trainer.active() {
+            if self.trainer.improvising() {
+                let tones: Vec<u8> = self.backing.as_ref().and_then(|b| b.current()).map(|c| c.tones.iter().map(|t| (th.key + t) % 12).collect()).unwrap_or_else(|| vec![th.key % 12]);
+                for p in 0..128u8 {
+                    if self.trainer.ex.pcs.contains(&(p % 12)) {
+                        g[p as usize] = if tones.contains(&(p % 12)) { 2 } else { 1 };
+                    }
+                }
+            } else if style == "guided" || style == "tour" {
+                for p in self.trainer.ahead() {
+                    g[p as usize] = 1;
+                }
+                if let Some(p) = self.trainer.next() {
+                    g[p as usize] = 3;
+                }
+            }
+        }
+        // from memory: a wrong key shows the right one for a moment
+        if style == "memory" && self.trainer.active() && !self.trainer.improvising() {
+            if let (Some((_, at)), Some(p)) = (self.trainer.wrong, self.trainer.next()) {
+                if now - at < 0.9 && self.trainer.idx > 0 {
+                    g[p as usize] = 3;
+                }
+            }
+        }
+        self.scene.guide = g;
     }
 
     fn key(&mut self, _el: &ActiveEventLoop, key: Key) {
@@ -1224,11 +1530,85 @@ impl App {
         let state = self.ui_state.as_mut()?;
         let raw = state.take_egui_input(&window);
         // the part of the window above (or below) the keyboard, in egui points
-        let free = {
+        let together = self.net.snapshot();
+        self.tv = together.clone();
+        let mut tags = Vec::new();
+        let mut harmony = Vec::new();
+        let mut ripples = Vec::new();
+        let mut band_labels = Vec::new();
+        let (free, keys_bottom) = {
             let sz = window.inner_size();
-            let lay = Layout::new(&self.s, sz.width.max(1) as f32, sz.height.max(1) as f32);
+            let (ww, wh) = (sz.width.max(1) as f32, sz.height.max(1) as f32);
+            self.my_presses.retain(|x| x.1.elapsed() < Duration::from_millis(1500));
+            let lay = Layout::new(&self.s, ww, wh);
             let ppp = self.ui_ctx.pixels_per_point().max(0.1);
-            if lay.bottom { (0.0, lay.edge / ppp) } else { (lay.edge / ppp, sz.height as f32 / ppp) }
+            // each player's keyboard edge, in points (stacked pianos: each in their own band)
+            let edge_of = |slot: Option<u8>| {
+                let (l, oy) = self.player_band(slot, ww, wh);
+                (oy + l.edge) / ppp
+            };
+            let (my_lay, my_oy) = self.player_band(None, ww, wh);
+            if !self.bands.is_empty() {
+                let bh = (wh / (self.bands.len() + 1) as f32).floor();
+                for (i, b) in self.bands.iter().enumerate() {
+                    if let Some(p) = together.players.iter().find(|p| p.slot == b.0) {
+                        band_labels.push((p.name.clone(), p.color, (wh - bh * (i + 2) as f32) / ppp));
+                    }
+                }
+                if let Some(m) = together.players.iter().find(|p| p.me) {
+                    band_labels.push((m.name.clone(), m.color, (wh - bh) / ppp));
+                }
+            }
+            // name tags over the keys friends just pressed (newest per key)
+            let now = Instant::now();
+            let mut seen = [false; 128];
+            for &(slot, pitch, t) in together.tags.iter().rev() {
+                let Some(p) = together.players.iter().find(|p| p.slot == slot) else { continue };
+                if seen[pitch as usize] || pitch < self.s.layout.first_key || pitch > self.s.layout.last_key {
+                    continue;
+                }
+                seen[pitch as usize] = true;
+                let x = (lay.key_x[pitch as usize] + lay.key_w[pitch as usize] / 2.0) / ppp;
+                // one tag per hand position: a newer tag of the same player nearby covers this one
+                if tags.iter().any(|(n, _, tx, _, _): &(String, [u8; 3], f32, f32, f32)| *n == p.name && (tx - x).abs() < 90.0) {
+                    continue;
+                }
+                tags.push((p.name.clone(), p.color, x, edge_of(Some(slot)), now.duration_since(t).as_secs_f32()));
+            }
+            // harmony: two players striking keys together get an arc of light between them
+            let kx = |p: u8| (lay.key_x[p as usize] + lay.key_w[p as usize] / 2.0) / ppp;
+            let in_view = |p: u8| p >= self.s.layout.first_key && p <= self.s.layout.last_key;
+            let me = together.players.iter().find(|p| p.me);
+            let mut presses: Vec<(u8, u8, Instant, [u8; 3])> = Vec::new();
+            for &(slot, pitch, t) in &together.tags {
+                if let Some(p) = together.players.iter().find(|p| p.slot == slot) {
+                    presses.push((slot, pitch, t, p.color));
+                }
+            }
+            if let Some(m) = me {
+                for &(pitch, t) in &self.my_presses {
+                    presses.push((m.slot, pitch, t, m.color));
+                }
+            }
+            presses.sort_by_key(|x| x.2);
+            for (i, a) in presses.iter().enumerate() {
+                let Some(b) = presses[i + 1..].iter().filter(|b| b.0 != a.0 && b.2.duration_since(a.2) < Duration::from_millis(120)).last() else { continue };
+                if !in_view(a.1) || !in_view(b.1) || harmony.len() >= 6 {
+                    continue;
+                }
+                let ey = |slot: u8| if me.is_some_and(|m| m.slot == slot) { edge_of(None) } else { edge_of(Some(slot)) };
+                harmony.push((kx(a.1), ey(a.0), a.3, kx(b.1), ey(b.0), b.3, now.duration_since(b.2).as_secs_f32()));
+            }
+            // a ring where each friend's note lands, wider the farther it traveled
+            for &(slot, pitch, t) in &together.tags {
+                let age = now.duration_since(t).as_secs_f32();
+                let Some(p) = together.players.iter().find(|p| p.slot == slot) else { continue };
+                if age < 0.7 && in_view(pitch) {
+                    ripples.push((kx(pitch), edge_of(Some(slot)), p.color, age, p.ping_ms.unwrap_or(0.0) / 2.0));
+                }
+            }
+            let my_edge = my_oy + my_lay.edge;
+            (if lay.bottom { (0.0, my_edge / ppp) } else { (my_edge / ppp, wh / ppp) }, lay.bottom)
         };
         let info = UiInfo {
             free,
@@ -1265,6 +1645,13 @@ impl App {
             sound_msg: self.sound_msg.clone(),
             toast: self.toast.as_ref().map(|(m, t)| (m.clone(), t.elapsed().as_secs_f32())).filter(|(_, t)| *t < 3.0),
             show_welcome: !self.s.display.welcome_done,
+            together,
+            tags,
+            harmony,
+            ripples,
+            band_labels,
+            keys_bottom,
+            theory: self.theory_view(),
         };
         let mut acts = Vec::new();
         let panel = &mut self.panel;
@@ -1336,10 +1723,31 @@ impl App {
         let now = self.now();
         let mut oldest: Option<Instant> = None;
         let prev_start = frame_start - Duration::from_secs_f32(dt);
+        self.sync_bands();
         while let Ok(ev) = self.hub.rx.try_recv() {
             let t = ev.t.saturating_duration_since(self.t0).as_secs_f64();
-            self.scene.midi(ev.bytes, t, false, &self.s);
+            let slot = (ev.bytes[0] & 0x0F).wrapping_sub(net::FIRST_CH);
+            match self.bands.iter_mut().find(|b| ev.remote && b.0 == slot) {
+                Some(b) => b.1.midi(ev.bytes, t, false, &self.s),
+                None => self.scene.midi(ev.bytes, t, false, &self.s),
+            }
             let st = ev.bytes[0] & 0xF0;
+            if ev.remote {
+                // a friend's note: shown, heard and clipped, but never scored as yours
+                if let Some(r) = self.recorder.as_mut() {
+                    r.push(ev.t, ev.bytes, ev.len);
+                }
+                if self.s.clips.enabled {
+                    self.clip_buf.push(ev.t, ev.bytes, ev.len, self.s.clips.keep_minutes.clamp(0.5, 10.0) * 60.0);
+                }
+                continue;
+            }
+            if st == 0x90 && ev.bytes[2] > 0 && matches!(self.tv.role, net::Role::Hosting | net::Role::Joined) {
+                self.my_presses.push((ev.bytes[1] & 0x7F, ev.t));
+                if self.my_presses.len() > 64 {
+                    self.my_presses.drain(..32);
+                }
+            }
             if st == 0x80 || (st == 0x90 && ev.bytes[2] == 0) {
                 if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
                     if p.playing {
@@ -1347,6 +1755,9 @@ impl App {
                         l.on_release(ev.bytes[1] & 0x7F, p.pos + since * self.s.playback.speed);
                     }
                 }
+            }
+            if (ev.bytes[0] & 0xF0) == 0x90 && ev.bytes[2] > 0 {
+                self.trainer.on_press(ev.bytes[1] & 0x7F, t);
             }
             if (ev.bytes[0] & 0xF0) == 0x90 && ev.bytes[2] > 0 {
                 if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
@@ -1368,16 +1779,30 @@ impl App {
                 oldest = Some(oldest.map_or(ev.t, |o: Instant| o.min(ev.t)));
             }
         }
+        self.practice(now);
         if let Some(d) = self.demo.as_mut() {
             let mut evs = Vec::new();
             d.tick(now, &mut evs);
+            // test hook: PV_DEMO_SHIFT moves the demo up some semitones (two demos in a room)
+            if let Some(k) = std::env::var("PV_DEMO_SHIFT").ok().and_then(|v| v.parse::<i32>().ok()) {
+                for b in evs.iter_mut().filter(|b| b[0] & 0xE0 == 0x80) {
+                    b[1] = (b[1] as i32 + k).clamp(0, 127) as u8;
+                }
+            }
             for b in evs {
                 self.scene.midi(b, now, false, &self.s);
+                if b[0] & 0xF0 == 0x90 && b[2] > 0 {
+                    self.trainer.on_press(b[1], now);
+                }
                 if self.s.clips.enabled {
                     self.clip_buf.push(Instant::now(), b, 3, self.s.clips.keep_minutes.clamp(0.5, 10.0) * 60.0);
                 }
                 if self.play_live.load(Ordering::Relaxed) {
                     self.audio_tx.midi(b);
+                }
+                net::tap(b);
+                if b[0] & 0xF0 == 0x90 && b[2] > 0 && matches!(self.tv.role, net::Role::Hosting | net::Role::Joined) {
+                    self.my_presses.push((b[1], Instant::now()));
                 }
             }
         }
@@ -1392,6 +1817,7 @@ impl App {
         if std::env::var("PV_TEST_REVIEW").is_ok() && self.learn.as_ref().is_some_and(|l| l.results && !l.review) {
             self.review_take();
         }
+        self.together_song_sync();
         // file playback
         let mut due = Vec::new();
         let mut finished = false;
@@ -1427,7 +1853,13 @@ impl App {
             self.simulate_player(now);
         }
         let mute_mine = self.learn.as_ref().filter(|l| l.active() && !self.s.learn.hear_my_part);
-        let due: Vec<[u8; 3]> = due.iter().filter(|e| !mute_mine.is_some_and(|l| l.is_my_note_event(e))).map(|e| e.bytes).collect();
+        // parts friends in the room are playing live: their keys, not the file, sound them
+        let claimed = if self.together_shared_song() { self.tv.claimed_hands() } else { 0 };
+        let friend_part = |e: &song::SongEvent| -> bool {
+            let st = e.bytes[0] & 0xF0;
+            claimed != 0 && (st == 0x90 || st == 0x80) && self.learn.as_ref().is_some_and(|l| claimed >> l.hand_of(e.track, e.bytes[0] & 0x0F, e.bytes[1] & 0x7F) & 1 == 1)
+        };
+        let due: Vec<[u8; 3]> = due.iter().filter(|e| !mute_mine.is_some_and(|l| l.is_my_note_event(e)) && !friend_part(e)).map(|e| e.bytes).collect();
         for b in &due {
             self.scene.midi(*b, now, true, &self.s);
             if self.s.audio.enabled && self.s.audio.play_files {
@@ -1485,9 +1917,26 @@ impl App {
         }
 
         // 4. simulate, build, render
-        let lay = Layout::new(&self.s, w, h);
-        self.scene.update(now, dt, &self.s, &lay);
-        self.scene.build(now, &self.s, &lay, self.player.as_ref(), self.learn.as_ref().filter(|l| l.active()), has_bg, &mut self.list);
+        if self.bands.is_empty() {
+            let lay = Layout::new(&self.s, w, h);
+            self.scene.update(now, dt, &self.s, &lay);
+            self.scene.build(now, &self.s, &lay, self.player.as_ref(), self.learn.as_ref().filter(|l| l.active()), has_bg, &mut self.list);
+        } else {
+            // stacked pianos: my band at the bottom, each friend's above it
+            let bh = (h / (self.bands.len() + 1) as f32).floor().max(1.0);
+            let lay = Layout::new(&self.s, w, bh);
+            self.scene.update(now, dt, &self.s, &lay);
+            self.scene.build(now, &self.s, &lay, self.player.as_ref(), self.learn.as_ref().filter(|l| l.active()), has_bg, &mut self.band_list);
+            for (_, sc, list) in self.bands.iter_mut() {
+                sc.update(now, dt, &self.s, &lay);
+                sc.build(now, &self.s, &lay, None, None, has_bg, list);
+            }
+            let mut parts: Vec<(&DrawList, f32)> = vec![(&self.band_list, h - bh)];
+            for (i, b) in self.bands.iter().enumerate() {
+                parts.push((&b.2, h - bh * (i + 2) as f32));
+            }
+            self.list.stack(&parts, h / bh);
+        }
         let gfx = self.gfx.as_mut().unwrap();
         self.list.dt = dt;
         gfx.render(frame, &self.list, &self.s, now as f32, ui_paint);
@@ -1720,6 +2169,9 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _el: &ActiveEventLoop) {
+        // say goodbye so the others release your notes at once
+        self.net.leave();
+        std::thread::sleep(Duration::from_millis(60));
         if self.s != self.saved {
             let _ = self.mgr.save_config(&self.s);
         }
@@ -1733,8 +2185,10 @@ fn main() {
     let file = args
         .iter()
         .enumerate()
-        .find(|(i, a)| !a.starts_with("--") && (*i == 0 || !["--preset", "--tab"].contains(&args[i - 1].as_str())))
+        .find(|(i, a)| !a.starts_with("--") && !a.starts_with("keyfall:") && (*i == 0 || !["--preset", "--tab"].contains(&args[i - 1].as_str())))
         .map(|(_, a)| PathBuf::from(a));
+    // a clicked keyfall://join/... invite link
+    let invite = args.iter().find(|a| a.starts_with("keyfall:")).cloned();
     let event_loop = EventLoop::new().expect("event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
     updater::cleanup();
@@ -1760,6 +2214,13 @@ fn main() {
         }
     }
     app.panel.open = menu;
+    if let Some(link) = invite {
+        app.s.together.last_address = link;
+        let t = &app.s.together;
+        app.net.join(&t.last_address, &t.name, net::parse_color(&t.color));
+        app.panel.set_tab("play");
+        app.panel.open = true;
+    }
     if demo {
         app.demo = Some(Demo { next: 0.5, step: 0, offs: Vec::new() });
     }
