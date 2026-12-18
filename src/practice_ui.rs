@@ -173,6 +173,30 @@ fn note_chip(ui: &mut Ui, text: &str, fill: Color32, ink: Color32, stroke: Color
         });
 }
 
+/// Note chips in rows that fit the card (each item: text, fill, ink, outline).
+fn chip_rows(ui: &mut Ui, chips: Vec<(String, Color32, Color32, Color32)>) {
+    let w = ui.available_width();
+    let mut rows: Vec<Vec<(String, Color32, Color32, Color32)>> = vec![vec![]];
+    let mut x = 0.0;
+    for c in chips {
+        let cw = ui.fonts_mut(|f| f.layout_no_wrap(c.0.clone(), glass::semibold(14.0), Color32::WHITE).size().x) + 18.0;
+        if x + cw > w && !rows.last().unwrap().is_empty() {
+            rows.push(vec![]);
+            x = 0.0;
+        }
+        x += cw;
+        rows.last_mut().unwrap().push(c);
+    }
+    for r in rows {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (t, fill, ink, stroke) in r {
+                note_chip(ui, &t, fill, ink, stroke);
+            }
+        });
+    }
+}
+
 fn run_body(ui: &mut Ui, t: &TrainerView) {
     let n = t.labels.len();
     // a "chords of the key" run shows one chord at a time
@@ -187,9 +211,8 @@ fn run_body(ui: &mut Ui, t: &TrainerView) {
         });
         (t.groups[gi].0, end)
     };
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-        for i in from..to {
+    let chips = (from..to)
+        .map(|i| {
             let cur = !t.done && i == t.idx;
             let past = !t.done && i < t.idx;
             let (fill, ink, stroke) = if cur {
@@ -199,9 +222,10 @@ fn run_body(ui: &mut Ui, t: &TrainerView) {
             } else {
                 (glass::tint(10), glass::INK, glass::tint(14))
             };
-            note_chip(ui, &ascii(&t.labels[i]), fill, ink, stroke);
-        }
-    });
+            (ascii(&t.labels[i]), fill, ink, stroke)
+        })
+        .collect();
+    chip_rows(ui, chips);
     let wrong = t.wrong.filter(|w| w.1 < 1.5);
     let line = if t.done {
         let l = t.last.unwrap_or(theory::Lap { secs: 0.0, mistakes: 0 });
