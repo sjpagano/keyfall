@@ -2369,6 +2369,12 @@ fn tab_together(ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiA
                         if p.host {
                             name.push_str("  (host)");
                         }
+                        match p.hand {
+                            1 => name.push_str(" · left hand"),
+                            2 => name.push_str(" · right hand"),
+                            3 => name.push_str(" · both hands"),
+                            _ => {}
+                        }
                         ui.label(RichText::new(name).color(glass::INK));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(RichText::new(ping_text(p)).color(glass::DIM));
@@ -2376,6 +2382,21 @@ fn tab_together(ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiA
                     });
                 }
             });
+            section(ui, "Play a song together");
+            if v.role == Role::Hosting {
+                match &info.song {
+                    Some((name, ..)) => ui.label(format!("Everyone has {name}. Play, pause and seek here, and every screen follows.")),
+                    None => ui.label("Open a song from Songs and everyone gets it, in sync with you."),
+                };
+            } else if let Some((name, f)) = &v.song_progress {
+                ui.label(format!("Getting {} from the host…", name.trim_end_matches(".mid")));
+                ui.add(egui::ProgressBar::new(*f).desired_width(260.0));
+            } else if v.song.is_some() {
+                ui.label("You're following the host's song. They play, pause and seek for everyone.");
+            } else {
+                ui.label("When the host opens a song, it shows up here too.");
+            }
+            ui.weak("To split a duet, each person turns on Learn and picks a hand. The song leaves each part to whoever is playing it.");
             if v.players.len() < 2 {
                 ui.weak("Waiting for someone to join…");
             } else {
