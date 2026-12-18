@@ -637,6 +637,10 @@ impl Scene {
             }
         }
 
+        // everything after this starts a new batch, so the background can be told apart
+        out.bg_end = out.batches.len();
+        let n = out.quads.len() as u32;
+        out.batches.push((Blend::Alpha, n..n));
         // octave guide lines
         out.begin(Blend::Alpha);
         if s.layout.octave_lines {
