@@ -63,6 +63,10 @@ clips are kept.
   it, play it back, practice it or export it.
 - **Record** your playing to a MIDI file, and **export videos** (MP4) of any song with the current
   look and sound.
+- **Play together**: host a room and send friends the invite link (or, on the same Wi-Fi, your
+  address). Up to 4 players hear and see each other's notes, each in their own color with name tags,
+  played on each computer's own piano so the only delay is the network. The host can open a song
+  and it plays in sync on every screen; each player picks a hand in Learn to split a duet.
 - **Backgrounds**: animated scenes, gradients, your own picture or a looping video.
 - **Built-in piano** with reverb, tone controls and a limiter, or turn it off if your digital
   piano makes its own sound.
@@ -157,6 +161,8 @@ src/midi.rs       MIDI input thread (hot-plug), playback output
 src/audio.rs      WASAPI output, rustysynth SF2 synth, reverb
 src/scene.rs      note/key/particle/ripple state, colors, draw list building
 src/song.rs       .mid loading, playback, recording
+src/net/          Play together rooms: note packets, held-key sync, song sharing (mod.rs);
+                  UDP on the local network and iroh over the internet (transport.rs)
 src/learn.rs      learn mode scoring and wait mode
 src/settings.rs   config, presets, hot reload, migration
 src/updater.rs    self-update from GitHub releases, piano sound download
