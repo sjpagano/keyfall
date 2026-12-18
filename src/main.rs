@@ -1790,8 +1790,10 @@ fn main() {
     let file = args
         .iter()
         .enumerate()
-        .find(|(i, a)| !a.starts_with("--") && (*i == 0 || !["--preset", "--tab"].contains(&args[i - 1].as_str())))
+        .find(|(i, a)| !a.starts_with("--") && !a.starts_with("keyfall:") && (*i == 0 || !["--preset", "--tab"].contains(&args[i - 1].as_str())))
         .map(|(_, a)| PathBuf::from(a));
+    // a clicked keyfall://join/... invite link
+    let invite = args.iter().find(|a| a.starts_with("keyfall:")).cloned();
     let event_loop = EventLoop::new().expect("event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
     updater::cleanup();
@@ -1817,6 +1819,13 @@ fn main() {
         }
     }
     app.panel.open = menu;
+    if let Some(link) = invite {
+        app.s.together.last_address = link;
+        let t = &app.s.together;
+        app.net.join(&t.last_address, &t.name, net::parse_color(&t.color));
+        app.panel.set_tab("play");
+        app.panel.open = true;
+    }
     if demo {
         app.demo = Some(Demo { next: 0.5, step: 0, offs: Vec::new() });
     }

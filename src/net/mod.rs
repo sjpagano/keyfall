@@ -14,10 +14,14 @@
 //!   so two people holding the same key never cut each other off, and they take that player's
 //!   color on screen.
 
+mod transport;
+
 use crate::audio::AudioTx;
 use crate::midi::RawMidi;
 use std::collections::VecDeque;
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{ToSocketAddrs, UdpSocket};
+pub use transport::{invite_link, parse_invite};
+use transport::{Link, Transport};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -48,6 +52,8 @@ const HELLO_EVERY: Duration = Duration::from_millis(500);
 const DIRECT_FOR: Duration = Duration::from_millis(3000);
 const PEER_TIMEOUT: Duration = Duration::from_secs(6);
 const JOIN_TIMEOUT: Duration = Duration::from_secs(8);
+/// finding a host by key and getting through two routers can take a while
+const JOIN_TIMEOUT_INTERNET: Duration = Duration::from_secs(25);
 
 /// Player colors by synth channel, packed 0x01RRGGBB (0 = none), read lock-free by the renderer.
 static COLORS: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
@@ -103,6 +109,8 @@ pub struct PlayerView {
     pub ping_ms: Option<f32>,
     /// notes come straight from them (not forwarded by the host)
     pub direct: bool,
+    /// the link goes through a relay server (works, a little slower)
+    pub relayed: bool,
     /// when they last played a note
     pub last_note: Option<Instant>,
 }
@@ -113,15 +121,17 @@ pub struct View {
     pub role: Role,
     pub shared: bool,
     pub players: Vec<PlayerView>,
-    /// addresses others can join this computer at
+    /// addresses others on this network can join at
     pub invite: Vec<String>,
+    /// the link anyone on the internet can join with
+    pub link: Option<String>,
     pub status: String,
     /// recent remote key presses for name tags: (slot, pitch, when)
     pub tags: Vec<(u8, u8, Instant)>,
 }
 
 pub enum Cmd {
-    Host { name: String, color: [u8; 3], shared: bool, port: u16 },
+    Host { name: String, color: [u8; 3], shared: bool, port: u16, internet: bool },
     Join { addr: String, name: String, color: [u8; 3] },
     Leave,
 }
@@ -156,11 +166,11 @@ impl Net {
     }
 
     pub fn host(&self, name: &str, color: [u8; 3], shared: bool) {
-        self.host_on(name, color, shared, PORT);
+        self.host_on(name, color, shared, PORT, true);
     }
 
-    fn host_on(&self, name: &str, color: [u8; 3], shared: bool, port: u16) {
-        let _ = self.cmd.send(Cmd::Host { name: clean_name(name), color, shared, port });
+    fn host_on(&self, name: &str, color: [u8; 3], shared: bool, port: u16, internet: bool) {
+        let _ = self.cmd.send(Cmd::Host { name: clean_name(name), color, shared, port, internet });
     }
 
     pub fn join(&self, addr: &str, name: &str, color: [u8; 3]) {
@@ -194,7 +204,7 @@ struct Peer {
     name: String,
     color: [u8; 3],
     host: bool,
-    addr: Option<SocketAddr>,
+    addr: Option<Link>,
     last_heard: Option<Instant>,
     /// last packet that came from their own address (not forwarded)
     last_direct: Option<Instant>,
@@ -210,7 +220,7 @@ struct Peer {
 }
 
 impl Peer {
-    fn new(slot: u8, name: String, color: [u8; 3], host: bool, addr: Option<SocketAddr>) -> Self {
+    fn new(slot: u8, name: String, color: [u8; 3], host: bool, addr: Option<Link>) -> Self {
         Self { slot, name, color, host, addr, last_heard: None, last_direct: None, rtt: None, last_seq: None, held: 0, sustain: false, hears: 0, last_note: None }
     }
 }
@@ -221,7 +231,7 @@ struct Session {
     me: u8,
     my_name: String,
     my_color: [u8; 3],
-    host_addr: Option<SocketAddr>,
+    host_addr: Option<Link>,
     /// everyone else
     peers: Vec<Peer>,
     epoch: Instant,
@@ -232,6 +242,7 @@ struct Session {
     sustain: bool,
     joined: bool,
     started: Instant,
+    join_timeout: Duration,
 }
 
 impl Session {
@@ -240,8 +251,8 @@ impl Session {
     }
 
     /// where my packets go: every peer with a known address
-    fn targets(&self) -> Vec<SocketAddr> {
-        let mut v: Vec<SocketAddr> = self.peers.iter().filter_map(|p| p.addr).collect();
+    fn targets(&self) -> Vec<Link> {
+        let mut v: Vec<Link> = self.peers.iter().filter_map(|p| p.addr).collect();
         if !self.host {
             if let Some(h) = self.host_addr {
                 if !v.contains(&h) {
@@ -277,7 +288,7 @@ impl Session {
 
 #[derive(Default)]
 struct Shared {
-    sock: Option<Arc<UdpSocket>>,
+    sock: Option<Arc<Transport>>,
     session: Option<Session>,
 }
 
@@ -310,7 +321,7 @@ fn send_loop(rx: Receiver<[u8; 3]>, shared: Arc<Mutex<Shared>>) {
         s.hist.truncate(REPEAT);
         let pkt = s.note_packet();
         for a in s.targets() {
-            let _ = sock.send_to(&pkt, a);
+            sock.send(&pkt, &a);
         }
     }
 }
@@ -336,7 +347,6 @@ struct Timers {
 
 impl Worker {
     fn run(mut self) {
-        let mut buf = [0u8; 1500];
         let now = Instant::now();
         let mut tm = Timers { held: now, ping: now, roster: now, hello: now - HELLO_EVERY, view: now };
         let mut tags: Vec<(u8, u8, Instant)> = Vec::new();
@@ -361,11 +371,8 @@ impl Worker {
                 continue;
             }
             let Some(sock) = sock else { continue };
-            match sock.recv_from(&mut buf) {
-                Ok((n, from)) => self.packet(&sock, &buf[..n], from, &mut tags, &mut status),
-                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
-                // Windows reports an unreachable peer as an error on the next receive; ignore it
-                Err(_) => {}
+            if let Some((d, from)) = sock.recv(Duration::from_millis(20)) {
+                self.packet(&sock, &d, from, &mut tags, &mut status);
             }
             self.timers(&sock, &mut tm, &mut status);
             let now = Instant::now();
@@ -381,10 +388,19 @@ impl Worker {
         self.end_session(true);
         match c {
             Cmd::Leave => String::new(),
-            Cmd::Host { name, color, shared, port } => {
-                let sock = match UdpSocket::bind(("0.0.0.0", port)) {
+            Cmd::Host { name, color, shared, port, internet } => {
+                let mut note = String::new();
+                let sock = match Transport::open(Some(port), internet) {
                     Ok(s) => s,
-                    Err(e) => return format!("Could not open port {port}: {e}. Is another Keyfall already hosting on this computer?"),
+                    Err(e) if internet => match Transport::open(Some(port), false) {
+                        Ok(s) => {
+                            crate::log!("Play together: {e}");
+                            note = "Internet rooms aren't available right now, so only people on this network can join.".into();
+                            s
+                        }
+                        Err(e) => return e,
+                    },
+                    Err(e) => return e,
                 };
                 let s = Session {
                     host: true,
@@ -401,21 +417,31 @@ impl Worker {
                     sustain: false,
                     joined: true,
                     started: Instant::now(),
+                    join_timeout: JOIN_TIMEOUT,
                 };
+                if let Some(id) = sock.iroh_id() {
+                    crate::log!("Play together: internet room {}", invite_link(&id));
+                }
                 self.begin(sock, s);
-                crate::log!("Play together: hosting on port {PORT}");
-                String::new()
+                crate::log!("Play together: hosting on port {port}");
+                note
             }
             Cmd::Join { addr, name, color } => {
-                let target = if addr.contains(':') { addr.clone() } else { format!("{addr}:{PORT}") };
-                let host_addr = match target.to_socket_addrs().ok().and_then(|mut a| a.find(|a| a.is_ipv4()).or_else(|| target.to_socket_addrs().ok()?.next())) {
-                    Some(a) => a,
-                    None => return format!("Couldn't find \"{addr}\". Check the address the host sees in their Play together panel."),
-                };
-                let bind = if host_addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
-                let sock = match UdpSocket::bind(bind) {
-                    Ok(s) => s,
-                    Err(e) => return format!("Could not open a network port: {e}"),
+                let (sock, host_addr, join_timeout) = if let Some(id) = parse_invite(&addr) {
+                    match Transport::open(None, true) {
+                        Ok(s) => (s, Link::Iroh(id), JOIN_TIMEOUT_INTERNET),
+                        Err(e) => return e,
+                    }
+                } else {
+                    let target = if addr.contains(':') { addr.clone() } else { format!("{addr}:{PORT}") };
+                    let host_addr = match target.to_socket_addrs().ok().and_then(|mut a| a.find(|a| a.is_ipv4())) {
+                        Some(a) => a,
+                        None => return format!("Couldn't find \"{addr}\". Paste the invite link, or the address the host sees in their Together page."),
+                    };
+                    match Transport::open(Some(0), false) {
+                        Ok(s) => (s, Link::Udp(host_addr), JOIN_TIMEOUT),
+                        Err(e) => return format!("Could not open a network port: {e}"),
+                    }
                 };
                 let s = Session {
                     host: false,
@@ -432,6 +458,7 @@ impl Worker {
                     sustain: false,
                     joined: false,
                     started: Instant::now(),
+                    join_timeout,
                 };
                 self.begin(sock, s);
                 crate::log!("Play together: joining {host_addr}");
@@ -440,8 +467,7 @@ impl Worker {
         }
     }
 
-    fn begin(&mut self, sock: UdpSocket, s: Session) {
-        let _ = sock.set_read_timeout(Some(Duration::from_millis(20)));
+    fn begin(&mut self, sock: Transport, s: Session) {
         let joined = s.joined;
         if let Ok(mut g) = self.shared.lock() {
             g.sock = Some(Arc::new(sock));
@@ -460,7 +486,7 @@ impl Worker {
                 let mut pkt = header(T_BYE);
                 pkt.push(s.me);
                 for a in s.targets() {
-                    let _ = sock.send_to(&pkt, a);
+                    sock.send(&pkt, &a);
                 }
             }
         }
@@ -525,7 +551,7 @@ impl Worker {
         }
     }
 
-    fn packet(&mut self, sock: &UdpSocket, d: &[u8], from: SocketAddr, tags: &mut Vec<(u8, u8, Instant)>, status: &mut String) {
+    fn packet(&mut self, sock: &Transport, d: &[u8], from: Link, tags: &mut Vec<(u8, u8, Instant)>, status: &mut String) {
         if d.len() < 4 || d[..3] != MAGIC {
             return;
         }
@@ -544,7 +570,7 @@ impl Worker {
                     Some(p) => p.slot,
                     None => {
                         if s.peers.len() + 1 >= MAX_PLAYERS {
-                            let _ = sock.send_to(&header(T_FULL), from);
+                            sock.send(&header(T_FULL), &from);
                             return;
                         }
                         let slot = (1..MAX_PLAYERS as u8).find(|i| !s.peers.iter().any(|p| p.slot == *i)).unwrap_or(1);
@@ -663,12 +689,12 @@ impl Worker {
                 }
                 // the host passes it on to anyone who can't hear this player directly
                 if is_host {
-                    let fwd: Vec<SocketAddr> = s.peers.iter().filter(|q| q.slot != slot && q.hears >> slot & 1 == 0).filter_map(|q| q.addr).collect();
+                    let fwd: Vec<Link> = s.peers.iter().filter(|q| q.slot != slot && q.hears >> slot & 1 == 0).filter_map(|q| q.addr).collect();
                     if !fwd.is_empty() {
                         let mut pkt = header(T_NOTE);
                         pkt.extend_from_slice(d);
                         for a in fwd {
-                            let _ = sock.send_to(&pkt, a);
+                            sock.send(&pkt, &a);
                         }
                     }
                 }
@@ -693,11 +719,11 @@ impl Worker {
                 let host_addr = s.host_addr;
                 let is_host = s.host;
                 if is_host {
-                    let fwd: Vec<SocketAddr> = s.peers.iter().filter(|q| q.slot != slot && q.hears >> slot & 1 == 0).filter_map(|q| q.addr).collect();
+                    let fwd: Vec<Link> = s.peers.iter().filter(|q| q.slot != slot && q.hears >> slot & 1 == 0).filter_map(|q| q.addr).collect();
                     let mut pkt = header(T_HELD);
                     pkt.extend_from_slice(d);
                     for a in fwd {
-                        let _ = sock.send_to(&pkt, a);
+                        sock.send(&pkt, &a);
                     }
                 }
                 let Some(p) = s.peers.iter_mut().find(|p| p.slot == slot) else { return };
@@ -740,7 +766,7 @@ impl Worker {
                 let mut pkt = header(T_PONG);
                 pkt.push(s.me);
                 pkt.extend_from_slice(&d[2..10]);
-                let _ = sock.send_to(&pkt, from);
+                sock.send(&pkt, &from);
             }
             T_PONG => {
                 if d.len() < 9 {
@@ -782,7 +808,7 @@ impl Worker {
         }
     }
 
-    fn timers(&mut self, sock: &UdpSocket, tm: &mut Timers, status: &mut String) {
+    fn timers(&mut self, sock: &Transport, tm: &mut Timers, status: &mut String) {
         let now = Instant::now();
         let mut g = match self.shared.lock() {
             Ok(g) => g,
@@ -790,10 +816,15 @@ impl Worker {
         };
         let Some(s) = g.session.as_mut() else { return };
         if !s.joined {
-            if now.duration_since(s.started) > JOIN_TIMEOUT {
+            if now.duration_since(s.started) > s.join_timeout {
+                let internet = matches!(s.host_addr, Some(Link::Iroh(_)));
                 drop(g);
                 self.end_session(false);
-                *status = "No answer from the host. Check the address, that the host's Keyfall is hosting, and that Windows Firewall allows Keyfall on their computer.".into();
+                *status = if internet {
+                    "No answer from the host. Check that their room is still open and that the link was copied whole.".into()
+                } else {
+                    "No answer from the host. Check the address, that the host's Keyfall is hosting, and that Windows Firewall allows Keyfall on their computer.".into()
+                };
                 return;
             }
             if now.duration_since(tm.hello) >= HELLO_EVERY {
@@ -804,7 +835,7 @@ impl Worker {
                 pkt.push(name.len().min(60) as u8);
                 pkt.extend_from_slice(&name[..name.len().min(60)]);
                 if let Some(h) = s.host_addr {
-                    let _ = sock.send_to(&pkt, h);
+                    sock.send(&pkt, &h);
                 }
             }
             return;
@@ -831,7 +862,7 @@ impl Worker {
             tm.held = now;
             let pkt = s.held_packet();
             for a in s.targets() {
-                let _ = sock.send_to(&pkt, a);
+                sock.send(&pkt, &a);
             }
         }
         if now.duration_since(tm.ping) >= PING_EVERY {
@@ -847,7 +878,7 @@ impl Worker {
             pkt.push(hears);
             pkt.extend_from_slice(&(s.epoch.elapsed().as_micros() as u64).to_le_bytes());
             for a in s.targets() {
-                let _ = sock.send_to(&pkt, a);
+                sock.send(&pkt, &a);
             }
         }
         if s.host && now.duration_since(tm.roster) >= ROSTER_EVERY {
@@ -871,7 +902,7 @@ impl Worker {
         let now = Instant::now();
         let mut v = View { status: status.to_string(), tags: tags.to_vec(), ..Default::default() };
         if let Ok(g) = self.shared.lock() {
-            if let Some(s) = g.session.as_ref() {
+            if let (Some(s), Some(tr)) = (g.session.as_ref(), g.sock.as_ref()) {
                 v.role = if !s.joined {
                     Role::Connecting
                 } else if s.host {
@@ -880,7 +911,7 @@ impl Worker {
                     Role::Joined
                 };
                 v.shared = s.shared;
-                v.players.push(PlayerView { slot: s.me, name: s.my_name.clone(), color: s.my_color, me: true, host: s.host, ping_ms: None, direct: true, last_note: None });
+                v.players.push(PlayerView { slot: s.me, name: s.my_name.clone(), color: s.my_color, me: true, host: s.host, ping_ms: None, direct: true, relayed: false, last_note: None });
                 for p in &s.peers {
                     v.players.push(PlayerView {
                         slot: p.slot,
@@ -890,12 +921,14 @@ impl Worker {
                         host: p.host,
                         ping_ms: p.rtt,
                         direct: p.last_direct.is_some_and(|t| now.duration_since(t) < DIRECT_FOR),
+                        relayed: p.addr.is_some_and(|a| tr.relayed(&a) == Some(true)),
                         last_note: p.last_note,
                     });
                 }
                 v.players.sort_by_key(|p| p.slot);
                 if s.host {
                     v.invite = local_addresses();
+                    v.link = tr.iroh_id().map(|id| invite_link(&id));
                 }
             }
         }
@@ -906,7 +939,7 @@ impl Worker {
 }
 
 /// Note that a packet came from this player, and whether it came straight from them.
-fn heard(p: &mut Peer, from: SocketAddr, host_addr: Option<SocketAddr>, i_am_host: bool, now: Instant) {
+fn heard(p: &mut Peer, from: Link, host_addr: Option<Link>, i_am_host: bool, now: Instant) {
     p.last_heard = Some(now);
     let forwarded = !i_am_host && !p.host && Some(from) == host_addr;
     if !forwarded {
@@ -917,7 +950,7 @@ fn heard(p: &mut Peer, from: SocketAddr, host_addr: Option<SocketAddr>, i_am_hos
 }
 
 /// The host tells each player who is in the room and where to reach them.
-fn send_rosters(sock: &UdpSocket, s: &Session) {
+fn send_rosters(sock: &Transport, s: &Session) {
     for to in &s.peers {
         let Some(addr) = to.addr else { continue };
         let mut pkt = header(T_ROSTER);
@@ -933,11 +966,12 @@ fn send_rosters(sock: &UdpSocket, s: &Session) {
             let nl = name.len().min(60);
             pkt.push(nl as u8);
             pkt.extend_from_slice(&name[..nl]);
-            let a = p.addr.map(|a| a.to_string()).unwrap_or_default();
+            // only links this player can use (a LAN joiner can't dial an iroh key)
+            let a = p.addr.filter(|a| to.addr.is_some_and(|t| std::mem::discriminant(&t) == std::mem::discriminant(a))).map(|a| a.to_string()).unwrap_or_default();
             pkt.push(a.len() as u8);
             pkt.extend_from_slice(a.as_bytes());
         }
-        let _ = sock.send_to(&pkt, addr);
+        sock.send(&pkt, &addr);
     }
 }
 
@@ -948,7 +982,7 @@ fn parse_hello(d: &[u8]) -> Option<(String, [u8; 3])> {
     Some((clean_name(&name), color))
 }
 
-type RosterEntry = (u8, String, [u8; 3], bool, Option<SocketAddr>);
+type RosterEntry = (u8, String, [u8; 3], bool, Option<Link>);
 
 fn parse_roster(d: &[u8]) -> Option<(u8, bool, Vec<RosterEntry>)> {
     let me = *d.first()?;
@@ -964,7 +998,7 @@ fn parse_roster(d: &[u8]) -> Option<(u8, bool, Vec<RosterEntry>)> {
         let name = clean_name(&String::from_utf8_lossy(d.get(i + 6..i + 6 + nl)?));
         i += 6 + nl;
         let al = *d.get(i)? as usize;
-        let addr = std::str::from_utf8(d.get(i + 1..i + 1 + al)?).ok().and_then(|a| a.parse().ok());
+        let addr = std::str::from_utf8(d.get(i + 1..i + 1 + al)?).ok().and_then(|a| a.parse::<Link>().ok());
         i += 1 + al;
         if (slot as usize) < MAX_PLAYERS {
             out.push((slot, name, color, host, addr));
@@ -1015,7 +1049,7 @@ mod tests {
             my_name: "Sam".into(),
             my_color: [1, 2, 3],
             host_addr: None,
-            peers: vec![Peer::new(2, "Ana".into(), [9, 8, 7], false, Some("10.0.0.5:5000".parse().unwrap()))],
+            peers: vec![Peer::new(2, "Ana".into(), [9, 8, 7], false, None)],
             epoch: Instant::now(),
             seq: 0,
             hist: VecDeque::new(),
@@ -1023,10 +1057,11 @@ mod tests {
             sustain: false,
             joined: true,
             started: Instant::now(),
+            join_timeout: JOIN_TIMEOUT,
         };
-        let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let sock = Transport::open(Some(0), false).unwrap();
         let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
-        s.peers[0].addr = Some(rx.local_addr().unwrap());
+        s.peers[0].addr = Some(Link::Udp(rx.local_addr().unwrap()));
         send_rosters(&sock, &s);
         let mut buf = [0u8; 1500];
         rx.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
@@ -1059,6 +1094,7 @@ mod tests {
             sustain: false,
             joined: true,
             started: Instant::now(),
+            join_timeout: JOIN_TIMEOUT,
         };
         for k in 60..66u8 {
             s.seq += 1;
@@ -1099,7 +1135,7 @@ mod tests {
     fn repeats_and_held_map_fix_losses() {
         let port = 47911;
         let (host, host_in, _ha) = pair();
-        host.host_on("Host", [255, 0, 0], false, port);
+        host.host_on("Host", [255, 0, 0], false, port, false);
         std::thread::sleep(Duration::from_millis(300));
         let g = UdpSocket::bind("127.0.0.1:0").unwrap();
         g.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
@@ -1161,7 +1197,7 @@ mod tests {
             return;
         }
         let (host, host_in, _ha) = pair();
-        host.host("Host", [255, 0, 0], false);
+        host.host_on("Host", [255, 0, 0], false, PORT, false);
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(host.snapshot().role, Role::Hosting);
 
