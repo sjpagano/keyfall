@@ -2214,7 +2214,7 @@ fn ping_text(p: &crate::net::PlayerView) -> String {
     match p.ping_ms {
         _ if p.me => "you".into(),
         // one way is about half the round trip
-        Some(ms) => format!("{:.0} ms{}", ms / 2.0, if p.direct { "" } else { " via host" }),
+        Some(ms) => format!("{:.0} ms{}", ms / 2.0, if p.relayed { " · relay" } else if !p.direct { " · via host" } else { "" }),
         None => "…".into(),
     }
 }
@@ -2315,24 +2315,36 @@ fn tab_together(ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiA
             }
             section(ui, "Join a room");
             ui.horizontal(|ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut t.last_address).hint_text("address from the host, like 192.168.1.20").desired_width(300.0));
+                let r = ui.add(egui::TextEdit::singleline(&mut t.last_address).hint_text("invite link, or an address like 192.168.1.20").desired_width(300.0));
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (ui.add_enabled(!t.last_address.trim().is_empty(), egui::Button::new(RichText::new("Join").strong())).clicked() || enter) && !t.last_address.trim().is_empty() {
                     acts.push(UiAction::TogetherJoin);
                 }
             });
-            ui.weak("For now, rooms work between computers on the same home network.");
+            ui.weak("Paste the link the host sends you. Works from anywhere, no router setup needed.");
         }
         Role::Connecting => {
             section(ui, "Joining…");
-            ui.label(format!("Looking for the host at {}", t.last_address.trim()));
+            ui.label(if crate::net::parse_invite(&t.last_address).is_some() { "Finding the host's room. Over the internet this can take a few seconds.".to_string() } else { format!("Looking for the host at {}", t.last_address.trim()) });
             if ui.button("Cancel").clicked() {
                 acts.push(UiAction::TogetherLeave);
             }
         }
         Role::Hosting | Role::Joined => {
             if v.role == Role::Hosting {
-                section(ui, "Friends join with");
+                if let Some(link) = &v.link {
+                    section(ui, "Invite link");
+                    ui.horizontal(|ui| {
+                        // the key is long: show its ends so it reads as a link, copy it whole
+                        let short = if link.len() > 34 { format!("{}…{}", &link[..24], &link[link.len() - 6..]) } else { link.clone() };
+                        ui.label(RichText::new(short).font(glass::semibold(17.0)).color(glass::INK)).on_hover_text(link);
+                        if glass::primary(ui, "Copy link").clicked() {
+                            ui.ctx().copy_text(link.clone());
+                        }
+                    });
+                    ui.weak("Send it to friends anywhere. They paste it under Together > Join a room.");
+                }
+                section(ui, "On this network");
                 for a in &v.invite {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(a.trim_end_matches(&format!(":{}", crate::net::PORT))).font(glass::semibold(22.0)).color(glass::INK));
@@ -2344,7 +2356,7 @@ fn tab_together(ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiA
                 if v.invite.is_empty() {
                     ui.weak("Couldn't find this computer's network address. Check that it's connected.");
                 }
-                ui.weak("They type it under Play together > Join a room. The first time, Windows may ask to let Keyfall through the firewall: allow it on private networks.");
+                ui.weak("People on the same Wi-Fi can type this instead. The first time, Windows may ask to let Keyfall through the firewall: allow it.");
             }
             section(ui, if v.shared { "In the room · one shared piano" } else { "In the room · each on their own piano" });
             card_frame().show(ui, |ui| {
