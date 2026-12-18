@@ -34,6 +34,28 @@ pub struct Settings {
     pub recording: RecordingCfg,
     pub updates: UpdatesCfg,
     pub library: LibraryCfg,
+    pub together: TogetherCfg,
+}
+
+/// Play together: rooms with other Keyfalls.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TogetherCfg {
+    /// Your name as others see it.
+    pub name: String,
+    /// Your color as others see it ("#rrggbb").
+    pub color: String,
+    /// Hosting: everyone on one piano (true) or each on their own piano (false).
+    pub shared: bool,
+    /// The address joined last time.
+    pub last_address: String,
+}
+impl Default for TogetherCfg {
+    fn default() -> Self {
+        let name = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default();
+        let name: String = name.chars().take(20).collect();
+        Self { name: if name.is_empty() { "Player".into() } else { name }, color: "#3dd6ff".into(), shared: false, last_address: String::new() }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]

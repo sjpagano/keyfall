@@ -26,6 +26,7 @@ mod midi_ble;
 mod clips;
 mod chords;
 mod midi;
+mod net;
 mod scene;
 mod settings;
 mod song;
@@ -136,6 +137,7 @@ struct App {
     update_msg: String,
     sound_dl: Option<updater::Download>,
     sound_msg: String,
+    net: net::Net,
 }
 
 /// `--demo`: plays a looping chord pattern as if from a keyboard, to preview effects without one.
@@ -210,6 +212,14 @@ impl App {
         let play_live = Arc::new(AtomicBool::new(s.audio.enabled && s.audio.play_live_input));
         let hub = MidiHub::start(&s.midi.input_filter, audio_tx.clone(), play_live.clone());
         let midi_out = midi::open_output(&s.midi.playback_output);
+        let net = net::Net::start(audio_tx.clone(), hub.inject.clone());
+        // test hooks: PV_TEST_HOST hosts a room at start, PV_TEST_JOIN=address joins one
+        if std::env::var("PV_TEST_HOST").is_ok() {
+            net.host(&s.together.name, net::parse_color(&s.together.color), s.together.shared);
+        }
+        if let Ok(a) = std::env::var("PV_TEST_JOIN") {
+            net.join(&a, &s.together.name, net::parse_color(&s.together.color));
+        }
         let ui_ctx = egui::Context::default();
         SettingsPanel::style(&ui_ctx);
         ui_ctx.set_zoom_factor(s.display.ui_scale.clamp(0.5, 3.0));
@@ -284,6 +294,7 @@ impl App {
             update_msg: String::new(),
             sound_dl: None,
             sound_msg: String::new(),
+            net,
         }
     }
 
@@ -985,6 +996,15 @@ impl App {
 
     fn handle_action(&mut self, a: UiAction) {
         match a {
+            UiAction::TogetherHost => {
+                let t = &self.s.together;
+                self.net.host(&t.name, net::parse_color(&t.color), t.shared);
+            }
+            UiAction::TogetherJoin => {
+                let t = &self.s.together;
+                self.net.join(&t.last_address, &t.name, net::parse_color(&t.color));
+            }
+            UiAction::TogetherLeave => self.net.leave(),
             UiAction::ApplyPreset(i) => self.apply_preset(Some(i)),
             UiAction::SavePreset(name) => match self.mgr.save_preset(&self.s, &name) {
                 Ok(p) => self.flash(format!("saved preset {}", p.display())),
@@ -1147,7 +1167,8 @@ impl App {
             if app.play_live.load(Ordering::Relaxed) {
                 app.audio_tx.midi(b); // sound first, like a MIDI keyboard
             }
-            let _ = app.hub.inject.send(midi::RawMidi { t: Instant::now(), bytes: b, len: 3 });
+            net::tap(b);
+            let _ = app.hub.inject.send(midi::RawMidi { t: Instant::now(), bytes: b, len: 3, remote: false });
         };
         match code {
             KeyCode::ShiftLeft | KeyCode::ShiftRight => {
@@ -1187,7 +1208,8 @@ impl App {
             if self.play_live.load(Ordering::Relaxed) {
                 self.audio_tx.midi([0x80, p, 0]);
             }
-            let _ = self.hub.inject.send(midi::RawMidi { t: Instant::now(), bytes: [0x80, p, 0], len: 3 });
+            net::tap([0x80, p, 0]);
+            let _ = self.hub.inject.send(midi::RawMidi { t: Instant::now(), bytes: [0x80, p, 0], len: 3, remote: false });
         }
     }
 
@@ -1224,11 +1246,29 @@ impl App {
         let state = self.ui_state.as_mut()?;
         let raw = state.take_egui_input(&window);
         // the part of the window above (or below) the keyboard, in egui points
-        let free = {
+        let together = self.net.snapshot();
+        let mut tags = Vec::new();
+        let (free, keys_bottom) = {
             let sz = window.inner_size();
             let lay = Layout::new(&self.s, sz.width.max(1) as f32, sz.height.max(1) as f32);
             let ppp = self.ui_ctx.pixels_per_point().max(0.1);
-            if lay.bottom { (0.0, lay.edge / ppp) } else { (lay.edge / ppp, sz.height as f32 / ppp) }
+            // name tags over the keys friends just pressed (newest per key)
+            let now = Instant::now();
+            let mut seen = [false; 128];
+            for &(slot, pitch, t) in together.tags.iter().rev() {
+                let Some(p) = together.players.iter().find(|p| p.slot == slot) else { continue };
+                if seen[pitch as usize] || pitch < self.s.layout.first_key || pitch > self.s.layout.last_key {
+                    continue;
+                }
+                seen[pitch as usize] = true;
+                let x = (lay.key_x[pitch as usize] + lay.key_w[pitch as usize] / 2.0) / ppp;
+                // one tag per hand position: a newer tag of the same player nearby covers this one
+                if tags.iter().any(|(n, _, tx, _, _): &(String, [u8; 3], f32, f32, f32)| *n == p.name && (tx - x).abs() < 90.0) {
+                    continue;
+                }
+                tags.push((p.name.clone(), p.color, x, lay.edge / ppp, now.duration_since(t).as_secs_f32()));
+            }
+            (if lay.bottom { (0.0, lay.edge / ppp) } else { (lay.edge / ppp, sz.height as f32 / ppp) }, lay.bottom)
         };
         let info = UiInfo {
             free,
@@ -1265,6 +1305,9 @@ impl App {
             sound_msg: self.sound_msg.clone(),
             toast: self.toast.as_ref().map(|(m, t)| (m.clone(), t.elapsed().as_secs_f32())).filter(|(_, t)| *t < 3.0),
             show_welcome: !self.s.display.welcome_done,
+            together,
+            tags,
+            keys_bottom,
         };
         let mut acts = Vec::new();
         let panel = &mut self.panel;
@@ -1340,6 +1383,16 @@ impl App {
             let t = ev.t.saturating_duration_since(self.t0).as_secs_f64();
             self.scene.midi(ev.bytes, t, false, &self.s);
             let st = ev.bytes[0] & 0xF0;
+            if ev.remote {
+                // a friend's note: shown, heard and clipped, but never scored as yours
+                if let Some(r) = self.recorder.as_mut() {
+                    r.push(ev.t, ev.bytes, ev.len);
+                }
+                if self.s.clips.enabled {
+                    self.clip_buf.push(ev.t, ev.bytes, ev.len, self.s.clips.keep_minutes.clamp(0.5, 10.0) * 60.0);
+                }
+                continue;
+            }
             if st == 0x80 || (st == 0x90 && ev.bytes[2] == 0) {
                 if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
                     if p.playing {
@@ -1379,6 +1432,7 @@ impl App {
                 if self.play_live.load(Ordering::Relaxed) {
                     self.audio_tx.midi(b);
                 }
+                net::tap(b);
             }
         }
 
@@ -1720,6 +1774,9 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _el: &ActiveEventLoop) {
+        // say goodbye so the others release your notes at once
+        self.net.leave();
+        std::thread::sleep(Duration::from_millis(60));
         if self.s != self.saved {
             let _ = self.mgr.save_config(&self.s);
         }
