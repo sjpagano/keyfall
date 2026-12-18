@@ -17,6 +17,8 @@ pub struct RawMidi {
     pub t: Instant,
     pub bytes: [u8; 3],
     pub len: u8,
+    /// played by someone else in a Play together room
+    pub remote: bool,
 }
 
 pub struct MidiHub {
@@ -124,10 +126,11 @@ fn scan_loop(
                         if ble_on.load(Ordering::Relaxed) && !dedup.first(t, bytes, 0) {
                             return;
                         }
-                        let ev = RawMidi { t, bytes, len: msg.len() as u8 };
+                        let ev = RawMidi { t, bytes, len: msg.len() as u8, remote: false };
                         if play_live.load(Ordering::Relaxed) {
                             audio.midi(bytes); // audio first: it is what you hear
                         }
+                        crate::net::tap(bytes);
                         let _ = tx.send(ev);
                     },
                     (),
@@ -170,7 +173,8 @@ fn scan_loop(
                     if play_live.load(Ordering::Relaxed) {
                         audio.midi(bytes);
                     }
-                    let _ = tx.send(RawMidi { t, bytes, len: msg.len() as u8 });
+                    crate::net::tap(bytes);
+                    let _ = tx.send(RawMidi { t, bytes, len: msg.len() as u8, remote: false });
                 })
             };
             let skip: Vec<String> = connected.clone();

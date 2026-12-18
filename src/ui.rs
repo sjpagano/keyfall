@@ -24,10 +24,11 @@ enum Tab {
     Playback,
     Learn,
     Clips,
+    Together,
     About,
 }
 
-const TABS: [(Tab, &str); 13] = [
+const TABS: [(Tab, &str); 14] = [
     (Tab::Presets, "Looks"),
     (Tab::Notes, "Notes"),
     (Tab::Colors, "Colors"),
@@ -37,6 +38,7 @@ const TABS: [(Tab, &str); 13] = [
     (Tab::Playback, "Songs"),
     (Tab::Learn, "Learn"),
     (Tab::Clips, "Clips"),
+    (Tab::Together, "Play together"),
     (Tab::Sound, "Sound"),
     (Tab::Devices, "Devices"),
     (Tab::Video, "Display"),
@@ -44,11 +46,12 @@ const TABS: [(Tab, &str); 13] = [
 ];
 
 /// The menu's rail: (name, icon, its pages). Pages after the first show as tabs under the title.
-const GROUPS: [(&str, Icon, &[Tab]); 6] = [
+const GROUPS: [(&str, Icon, &[Tab]); 7] = [
     ("Looks", Icon::Look, &[Tab::Presets, Tab::Notes, Tab::Colors, Tab::Keyboard, Tab::Effects, Tab::Background]),
     ("Songs", Icon::Song, &[Tab::Playback]),
     ("Learn", Icon::Learn, &[Tab::Learn]),
     ("Clips", Icon::Clip, &[Tab::Clips]),
+    ("Together", Icon::People, &[Tab::Together]),
     ("Sound", Icon::Sound, &[Tab::Sound, Tab::Devices]),
     ("Settings", Icon::Gear, &[Tab::Video, Tab::About]),
 ];
@@ -120,6 +123,9 @@ pub enum UiAction {
     LearnSong(PathBuf),
     /// open a song to listen to (learning off)
     ListenSong(PathBuf),
+    TogetherHost,
+    TogetherJoin,
+    TogetherLeave,
 }
 
 /// Update / download state for the menu.
@@ -178,6 +184,12 @@ pub struct UiInfo {
     /// short message to show on screen (text, seconds since)
     pub toast: Option<(String, f32)>,
     pub show_welcome: bool,
+    /// the Play together room
+    pub together: crate::net::View,
+    /// name tags over keys friends just pressed: (name, color, x, y of the keyboard edge, age s)
+    pub tags: Vec<(String, [u8; 3], f32, f32, f32)>,
+    /// the keyboard is at the bottom (tags rise up from it)
+    pub keys_bottom: bool,
 }
 
 pub struct SettingsPanel {
@@ -447,6 +459,7 @@ impl SettingsPanel {
                 }
             });
         });
+        together_overlay(&ctx, info, shift);
         if info.show_welcome && !self.open {
             self.welcome(&ctx, s, info, &mut acts);
         }
@@ -573,6 +586,7 @@ impl SettingsPanel {
                         Tab::Playback => self.tab_playback(ui, s, info, &mut acts),
                         Tab::Learn => self.tab_learn(ui, s, info, &mut acts),
                         Tab::Clips => self.tab_clips(ui, s, info, &mut acts),
+                        Tab::Together => tab_together(ui, s, info, &mut acts),
                         Tab::About => tab_about(ui, info, s, &mut acts),
                     }
                 });
@@ -2191,6 +2205,181 @@ fn tab_about(ui: &mut Ui, info: &UiInfo, s: &mut Settings, acts: &mut Vec<UiActi
 }
 
 // --- helpers -----------------------------------------------------------------------------------
+
+fn rgb(c: [u8; 3]) -> Color32 {
+    Color32::from_rgb(c[0], c[1], c[2])
+}
+
+fn ping_text(p: &crate::net::PlayerView) -> String {
+    match p.ping_ms {
+        _ if p.me => "you".into(),
+        // one way is about half the round trip
+        Some(ms) => format!("{:.0} ms{}", ms / 2.0, if p.direct { "" } else { " via host" }),
+        None => "…".into(),
+    }
+}
+
+/// The room on screen: a card per player along the top, and name tags over friends' keys.
+fn together_overlay(ctx: &egui::Context, info: &UiInfo, shift: f32) {
+    use crate::net::Role;
+    let v = &info.together;
+    if !matches!(v.role, Role::Hosting | Role::Joined) || v.players.len() < 2 {
+        return;
+    }
+    let now = std::time::Instant::now();
+    egui::Area::new(egui::Id::unique("together-strip")).order(egui::Order::Background).anchor(egui::Align2::LEFT_TOP, [18.0, 18.0]).interactable(false).show(ctx, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for p in &v.players {
+                let font = glass::semibold(13.5);
+                let name = ui.painter().layout_no_wrap(p.name.clone(), font, Color32::WHITE);
+                let sub = ui.painter().layout_no_wrap(ping_text(p), egui::FontId::proportional(11.5), Color32::WHITE);
+                let w = 34.0 + name.size().x.max(sub.size().x) + 14.0;
+                let (r, _) = ui.allocate_exact_size(egui::vec2(w, 44.0), egui::Sense::hover());
+                let pnt = ui.painter();
+                let col = rgb(p.color);
+                // glows while they play
+                let hot = p.last_note.map_or(0.0, |t| (1.0 - now.duration_since(t).as_secs_f32() / 0.6).max(0.0));
+                if hot > 0.0 {
+                    pnt.add(egui::Shadow { offset: [0, 0], blur: 22, spread: 2, color: col.gamma_multiply(0.7 * hot) }.as_shape(r, egui::CornerRadius::same(22)));
+                }
+                pnt.rect_filled(r, 22.0, Color32::from_rgba_unmultiplied(16, 14, 34, 215));
+                pnt.rect_stroke(r, 22.0, egui::Stroke::new(1.0 + hot, glass::lerp_color(glass::tint(30), col, 0.35 + 0.65 * hot)), egui::StrokeKind::Inside);
+                let dot = egui::pos2(r.left() + 20.0, r.center().y);
+                pnt.circle_filled(dot, 7.0 + 2.0 * hot, col);
+                let ping_col = match p.ping_ms {
+                    Some(ms) if ms / 2.0 > 40.0 => Color32::from_rgb(255, 170, 110),
+                    _ => glass::DIM,
+                };
+                pnt.galley(egui::pos2(r.left() + 34.0, r.top() + 6.0), name, glass::INK);
+                pnt.galley_with_override_text_color(egui::pos2(r.left() + 34.0, r.top() + 24.0), sub, if p.me || p.host { glass::DIM } else { ping_col });
+            }
+        });
+    });
+    if info.tags.is_empty() {
+        return;
+    }
+    let _ = shift;
+    let layer = egui::LayerId::new(egui::Order::Background, egui::Id::unique("together-tags"));
+    let pnt = ctx.layer_painter(layer);
+    for (name, c, x, y, age) in &info.tags {
+        let a = (1.0 - (age - 0.6).max(0.0) / 0.9).clamp(0.0, 1.0);
+        if a <= 0.0 {
+            continue;
+        }
+        // pops up, then drifts away from the keys as it fades
+        let pop = (age / 0.12).min(1.0);
+        let dir = if info.keys_bottom { -1.0 } else { 1.0 };
+        let cy = y + dir * (26.0 + age * 30.0);
+        let g = pnt.layout_no_wrap(name.clone(), glass::semibold(12.5 * (0.8 + 0.2 * pop)), Color32::WHITE);
+        let r = egui::Rect::from_center_size(egui::pos2(*x, cy), g.size() + egui::vec2(16.0, 8.0));
+        let col = rgb(*c);
+        pnt.rect_filled(r, r.height() / 2.0, col.gamma_multiply(0.85 * a));
+        let ink = if (c[0] as u32 * 299 + c[1] as u32 * 587 + c[2] as u32 * 114) / 1000 > 150 { Color32::from_rgb(16, 12, 30) } else { Color32::WHITE };
+        pnt.galley_with_override_text_color(r.center() - g.size() / 2.0, g, ink.gamma_multiply(a));
+    }
+}
+
+fn tab_together(ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
+    use crate::net::Role;
+    let v = &info.together;
+    ui.label(RichText::new("Play with friends on other computers. Everyone hears and sees everyone's notes, each in their own color, played on each computer's own piano sound so there is no audio delay.").color(glass::DIM));
+    section(ui, "You");
+    let t = &mut s.together;
+    row(ui, "Your name", |ui| {
+        let r = ui.add(egui::TextEdit::singleline(&mut t.name).char_limit(20).desired_width(220.0));
+        r.on_hover_text("What the others see on your notes")
+    });
+    row(ui, "Your color", |ui| {
+        let mut c = crate::net::parse_color(&t.color);
+        if ui.color_edit_button_srgb(&mut c).changed() {
+            t.color = format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+        }
+        ui.weak("your notes on their screens");
+    });
+    match v.role {
+        Role::Off => {
+            section(ui, "Host a room");
+            let mut mode = if t.shared { "shared".to_string() } else { "jam".to_string() };
+            if glass::segmented(ui, &mut mode, &[("jam", "Each on their own piano"), ("shared", "One shared piano")]).changed() {
+                t.shared = mode == "shared";
+            }
+            ui.weak(if t.shared {
+                "Everyone plays the same piano, like four hands on one bench."
+            } else {
+                "Each player's piano sits in its own spot, left to right, so you hear who is who."
+            });
+            ui.add_space(6.0);
+            if glass::primary(ui, "Host a room").clicked() {
+                acts.push(UiAction::TogetherHost);
+            }
+            section(ui, "Join a room");
+            ui.horizontal(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut t.last_address).hint_text("address from the host, like 192.168.1.20").desired_width(300.0));
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (ui.add_enabled(!t.last_address.trim().is_empty(), egui::Button::new(RichText::new("Join").strong())).clicked() || enter) && !t.last_address.trim().is_empty() {
+                    acts.push(UiAction::TogetherJoin);
+                }
+            });
+            ui.weak("For now, rooms work between computers on the same home network.");
+        }
+        Role::Connecting => {
+            section(ui, "Joining…");
+            ui.label(format!("Looking for the host at {}", t.last_address.trim()));
+            if ui.button("Cancel").clicked() {
+                acts.push(UiAction::TogetherLeave);
+            }
+        }
+        Role::Hosting | Role::Joined => {
+            if v.role == Role::Hosting {
+                section(ui, "Friends join with");
+                for a in &v.invite {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(a.trim_end_matches(&format!(":{}", crate::net::PORT))).font(glass::semibold(22.0)).color(glass::INK));
+                        if ui.small_button("Copy").clicked() {
+                            ui.ctx().copy_text(a.trim_end_matches(&format!(":{}", crate::net::PORT)).to_string());
+                        }
+                    });
+                }
+                if v.invite.is_empty() {
+                    ui.weak("Couldn't find this computer's network address. Check that it's connected.");
+                }
+                ui.weak("They type it under Play together > Join a room. The first time, Windows may ask to let Keyfall through the firewall: allow it on private networks.");
+            }
+            section(ui, if v.shared { "In the room · one shared piano" } else { "In the room · each on their own piano" });
+            card_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                for p in &v.players {
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                        ui.painter().circle_filled(r.center(), 6.0, rgb(p.color));
+                        let mut name = p.name.clone();
+                        if p.host {
+                            name.push_str("  (host)");
+                        }
+                        ui.label(RichText::new(name).color(glass::INK));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(ping_text(p)).color(glass::DIM));
+                        });
+                    });
+                }
+            });
+            if v.players.len() < 2 {
+                ui.weak("Waiting for someone to join…");
+            } else {
+                ui.weak("Delay shown is one way. Under about 30 ms feels like playing in the same room; a wired connection helps.");
+            }
+            ui.add_space(8.0);
+            if ui.button(if v.role == Role::Hosting { "End the room" } else { "Leave the room" }).clicked() {
+                acts.push(UiAction::TogetherLeave);
+            }
+        }
+    }
+    if !v.status.is_empty() {
+        ui.add_space(8.0);
+        ui.label(RichText::new(&v.status).color(Color32::from_rgb(255, 180, 120)));
+    }
+}
 
 fn section(ui: &mut Ui, title: &str) {
     ui.add_space(20.0);

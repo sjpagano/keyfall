@@ -305,6 +305,7 @@ pub enum Icon {
     Stop,
     Close,
     Menu,
+    People,
 }
 
 pub fn icon(p: &egui::Painter, kind: Icon, c: Pos2, size: f32, col: Color32) {
@@ -374,6 +375,19 @@ pub fn icon(p: &egui::Painter, kind: Icon, c: Pos2, size: f32, col: Color32) {
             line((5.0, 7.0), (19.0, 7.0));
             line((5.0, 12.0), (19.0, 12.0));
             line((5.0, 17.0), (19.0, 17.0));
+        }
+        Icon::People => {
+            // two heads and shoulders, one a little behind the other
+            p.circle_stroke(pt(9.0, 8.5), 3.2 * s, st);
+            p.circle_stroke(pt(16.0, 9.5), 2.6 * s, st);
+            let arc = |cx: f32, cy: f32, r: f32| -> Vec<Pos2> {
+                (0..=12).map(|i| {
+                    let a = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
+                    pt(cx + a.cos() * r, cy + a.sin() * r)
+                }).collect()
+            };
+            p.add(egui::Shape::line(arc(9.0, 19.5, 5.5), st));
+            p.add(egui::Shape::line(arc(16.5, 19.0, 4.2), st));
         }
     }
 }
