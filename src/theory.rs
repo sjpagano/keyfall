@@ -293,6 +293,49 @@ impl Plan {
     }
 }
 
+/// The run as a song, one note per beat (a beat's rest before each chord of a "chords of the
+/// key" run), to practice as falling notes.
+pub fn exercise_song(ex: &Exercise, bpm: f32) -> crate::song::Song {
+    use crate::song::{Song, SongEvent};
+    let beat = 60.0 / bpm.clamp(30.0, 240.0) as f64;
+    let mut events = Vec::new();
+    let mut k = 0.0;
+    for (i, &p) in ex.notes.iter().enumerate() {
+        if i > 0 && ex.groups.iter().any(|g| g.0 == i) {
+            k += 1.0;
+        }
+        events.push(SongEvent { t: k * beat, bytes: [0x90, p, 84], track: 1 });
+        events.push(SongEvent { t: (k + 0.9) * beat, bytes: [0x80, p, 0], track: 1 });
+        k += 1.0;
+    }
+    events.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap());
+    let duration = (k + 1.0) * beat;
+    let mut song = Song::from_events(ex.title.clone(), events, duration);
+    let bars = (k / 4.0).ceil() as usize + 1;
+    song.beats = (0..bars * 4).map(|b| (b as f64 * beat, b % 4 == 0)).collect();
+    song
+}
+
+/// How many sharps or flats a run's notes use ("2 sharps"), for the key picker.
+pub fn signature(ex: &Exercise) -> String {
+    let mut seen: Vec<&String> = Vec::new();
+    for l in &ex.labels {
+        if !seen.contains(&l) {
+            seen.push(l);
+        }
+    }
+    let sharps = seen.iter().filter(|l| l.contains('#') || l.contains('x')).count();
+    let flats = seen.iter().filter(|l| l.len() > 1 && l.ends_with('b')).count();
+    match (sharps, flats) {
+        (0, 0) => "no sharps or flats".into(),
+        (1, 0) => "1 sharp".into(),
+        (n, 0) => format!("{n} sharps"),
+        (0, 1) => "1 flat".into(),
+        (0, n) => format!("{n} flats"),
+        (a, b) => format!("{a} sharps, {b} flats"),
+    }
+}
+
 /// A finished run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lap {
@@ -357,6 +400,11 @@ impl Trainer {
     pub fn ahead(&self) -> impl Iterator<Item = u8> + '_ {
         let from = if self.done_at.is_some() { 0 } else { self.idx };
         self.ex.notes.iter().skip(from).map(move |&p| (p as i32 + self.shift).clamp(0, 127) as u8)
+    }
+
+    /// Every key of the run where it's being played (moved to the octave you started in).
+    pub fn ahead_all(&self) -> Vec<u8> {
+        self.ex.notes.iter().map(|&p| (p as i32 + self.shift).clamp(0, 127) as u8).collect()
     }
 
     pub fn on_press(&mut self, pitch: u8, t: f64) {
@@ -592,6 +640,17 @@ mod tests {
         }
         assert_eq!(t.best, Some(1.75));
         assert_eq!(t.laps, 2);
+    }
+
+    #[test]
+    fn run_as_song() {
+        let ex = plan("arpeggio", 0, "major", "key").exercise();
+        let song = exercise_song(&ex, 120.0);
+        assert_eq!(song.notes.len(), ex.notes.len());
+        // a beat's rest before the second chord
+        assert!((song.notes[4].start - 2.5).abs() < 1e-9);
+        assert_eq!(signature(&plan("scale", 2, "major", "").exercise()), "2 sharps");
+        assert_eq!(signature(&plan("scale", 3, "minor", "").exercise()), "6 flats");
     }
 
     #[test]

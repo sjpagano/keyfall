@@ -60,6 +60,13 @@ pub struct TheoryCfg {
     pub octaves: u8,
     /// Come back down after going up.
     pub updown: bool,
+    /// How to practice a run: "guided" (the next key glows), "falling" (falling notes, scored
+    /// like a song), "memory" (no hints) or "tour" (a clean run moves on around the circle).
+    pub style: String,
+    /// Falling notes: tempo in beats per minute (one note per beat).
+    pub fall_bpm: f32,
+    /// Falling notes: wait for each key (true) or keep going and score timing (false).
+    pub fall_wait: bool,
     /// Light up the next key to press (and the scale's keys when improvising).
     pub hints: bool,
     /// Improvising: soft chords to play over.
@@ -81,6 +88,9 @@ impl Default for TheoryCfg {
             arp: "key".into(),
             octaves: 1,
             updown: true,
+            style: "guided".into(),
+            fall_bpm: 80.0,
+            fall_wait: true,
             hints: true,
             backing: true,
             progression: "pop".into(),

@@ -601,7 +601,7 @@ impl SettingsPanel {
                         Tab::Learn => self.tab_learn(ui, s, info, &mut acts),
                         Tab::Clips => self.tab_clips(ui, s, info, &mut acts),
                         Tab::Together => tab_together(ui, s, info, &mut acts),
-                        Tab::Scales => crate::practice_ui::tab_scales(ui, s, &mut acts),
+                        Tab::Scales => crate::practice_ui::tab_scales(ui, s, info, &mut acts),
                         Tab::About => tab_about(ui, info, s, &mut acts),
                     }
                 });
