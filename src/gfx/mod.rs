@@ -65,15 +65,80 @@ pub struct DrawList {
     pub glitch: f32,
     /// A band (y from..to, px) kept free of glow, under an opaque overlay panel.
     pub glow_mask: Option<(f32, f32)>,
+    /// Batches before this index are the background (sky, gradient).
+    pub bg_end: usize,
 }
 
 impl DrawList {
+    /// Stack several scenes' draw lists into this one, one band each (Play together: a piano per
+    /// player). `bands[i]` = (list, y offset in px). The first band's background is stretched by
+    /// `bg_stretch` to fill the window; the others' backgrounds are left out.
+    pub fn stack(&mut self, bands: &[(&DrawList, f32)], bg_stretch: f32) {
+        self.clear();
+        let Some(&(first, oy0)) = bands.first() else { return };
+        self.dt = first.dt;
+        self.light = [first.light[0], first.light[1] + oy0];
+        self.light_dir = first.light_dir;
+        self.glitch = first.glitch;
+        self.glow_mask = first.glow_mask.map(|(a, b)| (a + oy0, b + oy0));
+        let push = |dst: &mut DrawList, src: &DrawList, range: std::ops::Range<usize>, f: &dyn Fn(&mut Quad)| {
+            for &(blend, ref r) in &src.batches[range] {
+                let start = dst.quads.len() as u32;
+                for q in &src.quads[r.start as usize..r.end as usize] {
+                    let mut q = *q;
+                    f(&mut q);
+                    dst.quads.push(q);
+                }
+                dst.batches.push((blend, start..dst.quads.len() as u32));
+            }
+        };
+        let shift = |oy: f32| {
+            move |q: &mut Quad| {
+                q.rect[1] += oy;
+                if q.extra3[3] > 0.0 {
+                    q.extra3[0] += oy;
+                    q.extra3[3] += oy;
+                }
+            }
+        };
+        let bg_end = first.bg_end.min(first.batches.len());
+        push(self, first, 0..bg_end, &|q: &mut Quad| {
+            q.rect[1] *= bg_stretch;
+            q.rect[3] *= bg_stretch;
+        });
+        for (i, &(src, oy)) in bands.iter().enumerate() {
+            let pre_end = src.overlay_from.unwrap_or(src.batches.len()).min(src.batches.len());
+            let from = src.bg_end.min(pre_end);
+            if i == 0 {
+                if let Some(sm) = src.smoke_at.filter(|&k| k >= from && k < pre_end) {
+                    self.smoke_at = Some(self.batches.len() + (sm - from));
+                }
+            }
+            push(self, src, from..pre_end, &shift(oy));
+            for sp in &src.vel_splats {
+                self.vel_splats.push(fluid::Splat { pos_r: [sp.pos_r[0], sp.pos_r[1] + oy, sp.pos_r[2], sp.pos_r[3]], value: sp.value });
+            }
+            for sp in &src.dye_splats {
+                self.dye_splats.push(fluid::Splat { pos_r: [sp.pos_r[0], sp.pos_r[1] + oy, sp.pos_r[2], sp.pos_r[3]], value: sp.value });
+            }
+        }
+        for &(src, oy) in bands {
+            if let Some(o) = src.overlay_from.filter(|&o| o < src.batches.len()) {
+                if self.overlay_from.is_none() {
+                    self.overlay_from = Some(self.batches.len());
+                }
+                push(self, src, o..src.batches.len(), &shift(oy));
+            }
+        }
+    }
+
     pub fn clear(&mut self) {
         self.quads.clear();
         self.batches.clear();
         self.overlay_from = None;
         self.smoke_at = None;
         self.glow_mask = None;
+        self.bg_end = 0;
         self.vel_splats.clear();
         self.dye_splats.clear();
     }
@@ -1398,4 +1463,43 @@ fn make_dirt(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
         size,
     );
     tex.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+#[cfg(test)]
+mod stack_tests {
+    use super::*;
+
+    fn band(note_y: f32) -> DrawList {
+        let mut l = DrawList::default();
+        l.begin(Blend::Alpha);
+        l.push(Quad { rect: [0.0, 0.0, 100.0, 50.0], ..Default::default() }); // background
+        l.bg_end = l.batches.len();
+        let n = l.quads.len() as u32;
+        l.batches.push((Blend::Alpha, n..n));
+        l.push(Quad { rect: [10.0, note_y, 5.0, 10.0], extra3: [note_y, 0.0, 0.0, 40.0], ..Default::default() });
+        l.begin_overlay(Blend::Alpha);
+        l.push(Quad { rect: [0.0, 1.0, 1.0, 1.0], ..Default::default() });
+        l
+    }
+
+    /// Bands land at their offsets, only the first band's background is kept (stretched to the
+    /// window), and every band's overlay comes after every band's scene.
+    #[test]
+    fn stacked_bands() {
+        let (a, b) = (band(20.0), band(30.0));
+        let mut out = DrawList::default();
+        out.stack(&[(&a, 50.0), (&b, 0.0)], 2.0);
+        assert_eq!(out.quads.len(), 5);
+        assert_eq!(out.quads[0].rect, [0.0, 0.0, 100.0, 100.0]);
+        assert_eq!(out.quads[1].rect[1], 70.0);
+        assert_eq!(out.quads[1].extra3[0], 70.0);
+        assert_eq!(out.quads[1].extra3[3], 90.0);
+        assert_eq!(out.quads[2].rect[1], 30.0);
+        assert_eq!(out.quads[2].extra3[3], 40.0);
+        let split = out.overlay_from.unwrap();
+        let first_overlay = out.batches[split].1.start as usize;
+        assert_eq!(first_overlay, 3);
+        assert_eq!(out.quads[3].rect[1], 51.0);
+        assert_eq!(out.quads[4].rect[1], 1.0);
+    }
 }

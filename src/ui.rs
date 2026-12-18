@@ -190,12 +190,12 @@ pub struct UiInfo {
     pub tags: Vec<(String, [u8; 3], f32, f32, f32)>,
     /// the keyboard is at the bottom (tags rise up from it)
     pub keys_bottom: bool,
-    /// two players struck keys together: (x1, color1, x2, color2, age s)
-    pub harmony: Vec<(f32, [u8; 3], f32, [u8; 3], f32)>,
-    /// a friend's note landing: (x, color, age s, one-way delay ms)
-    pub ripples: Vec<(f32, [u8; 3], f32, f32)>,
-    /// y of the keyboard's edge, in points
-    pub kb_edge: f32,
+    /// two players struck keys together: (x1, y1, color1, x2, y2, color2, age s)
+    pub harmony: Vec<(f32, f32, [u8; 3], f32, f32, [u8; 3], f32)>,
+    /// a friend's note landing: (x, y of their keyboard edge, color, age s, one-way delay ms)
+    pub ripples: Vec<(f32, f32, [u8; 3], f32, f32)>,
+    /// stacked pianos: (player, color, top of their band in points)
+    pub band_labels: Vec<(String, [u8; 3], f32)>,
 }
 
 pub struct SettingsPanel {
@@ -2265,10 +2265,21 @@ fn together_overlay(ctx: &egui::Context, info: &UiInfo, shift: f32) {
     let _ = shift;
     let layer = egui::LayerId::new(egui::Order::Background, egui::Id::unique("together-tags"));
     let pnt = ctx.layer_painter(layer);
-    let edge = info.kb_edge;
     let dir = if info.keys_bottom { -1.0 } else { 1.0 };
+    // stacked pianos: whose piano each band is
+    for (name, c, top) in &info.band_labels {
+        let g = pnt.layout_no_wrap(name.clone(), glass::semibold(13.0), Color32::WHITE);
+        let y = (top + 14.0).max(76.0);
+        let r = egui::Rect::from_min_size(egui::pos2(18.0, y), g.size() + egui::vec2(26.0, 10.0));
+        pnt.rect_filled(r, r.height() / 2.0, Color32::from_rgba_unmultiplied(16, 14, 34, 190));
+        pnt.circle_filled(egui::pos2(r.left() + 11.0, r.center().y), 4.5, rgb(*c));
+        pnt.galley(egui::pos2(r.left() + 20.0, r.top() + 5.0), g, glass::INK);
+        if *top > 1.0 {
+            pnt.line_segment([egui::pos2(0.0, *top), egui::pos2(ctx.content_rect().width(), *top)], egui::Stroke::new(1.0, rgb(*c).gamma_multiply(0.35)));
+        }
+    }
     // arrival rings: a remote note lands with a ring whose size hints at how far it came
-    for &(x, c, age, owd) in &info.ripples {
+    for &(x, edge, c, age, owd) in &info.ripples {
         let t = (age / 0.7).clamp(0.0, 1.0);
         let max = (18.0 + owd * 1.6).min(90.0);
         let r = 6.0 + max * (1.0 - (1.0 - t).powi(3));
@@ -2276,9 +2287,9 @@ fn together_overlay(ctx: &egui::Context, info: &UiInfo, shift: f32) {
         pnt.circle_stroke(egui::pos2(x, edge + dir * 4.0), r, egui::Stroke::new(1.5 + 1.5 * (1.0 - t), rgb(c).gamma_multiply(0.8 * a)));
     }
     // harmony arcs: two players together light a bridge between their keys
-    for &(x1, c1, x2, c2, age) in &info.harmony {
+    for &(x1, y1, c1, x2, y2, c2, age) in &info.harmony {
         let a = (1.0 - (age - 0.15).max(0.0) / 0.75).clamp(0.0, 1.0);
-        if a <= 0.0 || (x1 - x2).abs() < 4.0 {
+        if a <= 0.0 || ((x1 - x2).abs() < 4.0 && (y1 - y2).abs() < 4.0) {
             continue;
         }
         let grow = (age / 0.18).min(1.0);
@@ -2288,7 +2299,7 @@ fn together_overlay(ctx: &egui::Context, info: &UiInfo, shift: f32) {
             .map(|i| {
                 let t = i as f32 / n as f32;
                 let x = x1 + (x2 - x1) * t;
-                let y = edge + dir * (6.0 + h * 4.0 * t * (1.0 - t));
+                let y = y1 + (y2 - y1) * t + dir * (6.0 + h * 4.0 * t * (1.0 - t));
                 egui::pos2(x, y)
             })
             .collect();
@@ -2400,6 +2411,9 @@ fn tab_together(ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiA
                 ui.weak("People on the same Wi-Fi can type this instead. The first time, Windows may ask to let Keyfall through the firewall: allow it.");
             }
             section(ui, if v.shared { "In the room · one shared piano" } else { "In the room · each on their own piano" });
+            if !v.shared {
+                toggle(ui, &mut t.stack, "A keyboard for each player, stacked (yours at the bottom)");
+            }
             card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 for p in &v.players {

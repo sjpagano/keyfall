@@ -49,12 +49,14 @@ pub struct TogetherCfg {
     pub shared: bool,
     /// The address joined last time.
     pub last_address: String,
+    /// Each on their own piano: a keyboard per player, stacked (yours at the bottom).
+    pub stack: bool,
 }
 impl Default for TogetherCfg {
     fn default() -> Self {
         let name = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default();
         let name: String = name.chars().take(20).collect();
-        Self { name: if name.is_empty() { "Player".into() } else { name }, color: "#3dd6ff".into(), shared: false, last_address: String::new() }
+        Self { name: if name.is_empty() { "Player".into() } else { name }, color: "#3dd6ff".into(), shared: false, last_address: String::new(), stack: true }
     }
 }
 

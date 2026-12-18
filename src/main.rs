@@ -146,6 +146,10 @@ struct App {
     together_song: Option<u32>,
     /// my own recent key presses while in a room (pitch, when), for harmony arcs
     my_presses: Vec<(u8, Instant)>,
+    /// stacked pianos: each friend's own scene (slot, scene, its draw list)
+    bands: Vec<(u8, Scene, DrawList)>,
+    /// my band's draw list while stacked
+    band_list: DrawList,
 }
 
 /// `--demo`: plays a looping chord pattern as if from a keyboard, to preview effects without one.
@@ -307,6 +311,8 @@ impl App {
             together_sent: None,
             together_song: None,
             my_presses: Vec::new(),
+            bands: Vec::new(),
+            band_list: DrawList::default(),
         }
     }
 
@@ -665,6 +671,32 @@ impl App {
                 self.player = Some(Player::new(song, self.s.playback.lead_in));
             }
         }
+    }
+
+    /// Stacked pianos: a scene for each friend while in a Jam room (each on their own piano).
+    fn sync_bands(&mut self) {
+        let on = self.s.together.stack && matches!(self.tv.role, net::Role::Hosting | net::Role::Joined) && !self.tv.shared;
+        let want: Vec<u8> = if on { self.tv.players.iter().filter(|p| !p.me).map(|p| p.slot).take(3).collect() } else { Vec::new() };
+        if self.bands.iter().map(|b| b.0).eq(want.iter().copied()) {
+            return;
+        }
+        let mut old = std::mem::take(&mut self.bands);
+        for slot in want {
+            match old.iter().position(|b| b.0 == slot) {
+                Some(i) => self.bands.push(old.remove(i)),
+                None => self.bands.push((slot, Scene::new(), DrawList::default())),
+            }
+        }
+    }
+
+    /// Where a player's keyboard edge is (y in px) and the layout their notes use.
+    fn player_band(&self, slot: Option<u8>, w: f32, h: f32) -> (Layout, f32) {
+        if self.bands.is_empty() {
+            return (Layout::new(&self.s, w, h), 0.0);
+        }
+        let bh = (h / (self.bands.len() + 1) as f32).floor().max(1.0);
+        let i = slot.and_then(|s| self.bands.iter().position(|b| b.0 == s)).map_or(0, |i| i + 1);
+        (Layout::new(&self.s, w, bh), h - bh * (i + 1) as f32)
     }
 
     /// In a room with a song everyone shares (hosting one, or following the host's).
@@ -1356,11 +1388,30 @@ impl App {
         let mut tags = Vec::new();
         let mut harmony = Vec::new();
         let mut ripples = Vec::new();
-        let kb_edge;
+        let mut band_labels = Vec::new();
         let (free, keys_bottom) = {
             let sz = window.inner_size();
-            let lay = Layout::new(&self.s, sz.width.max(1) as f32, sz.height.max(1) as f32);
+            let (ww, wh) = (sz.width.max(1) as f32, sz.height.max(1) as f32);
+            self.my_presses.retain(|x| x.1.elapsed() < Duration::from_millis(1500));
+            let lay = Layout::new(&self.s, ww, wh);
             let ppp = self.ui_ctx.pixels_per_point().max(0.1);
+            // each player's keyboard edge, in points (stacked pianos: each in their own band)
+            let edge_of = |slot: Option<u8>| {
+                let (l, oy) = self.player_band(slot, ww, wh);
+                (oy + l.edge) / ppp
+            };
+            let (my_lay, my_oy) = self.player_band(None, ww, wh);
+            if !self.bands.is_empty() {
+                let bh = (wh / (self.bands.len() + 1) as f32).floor();
+                for (i, b) in self.bands.iter().enumerate() {
+                    if let Some(p) = together.players.iter().find(|p| p.slot == b.0) {
+                        band_labels.push((p.name.clone(), p.color, (wh - bh * (i + 2) as f32) / ppp));
+                    }
+                }
+                if let Some(m) = together.players.iter().find(|p| p.me) {
+                    band_labels.push((m.name.clone(), m.color, (wh - bh) / ppp));
+                }
+            }
             // name tags over the keys friends just pressed (newest per key)
             let now = Instant::now();
             let mut seen = [false; 128];
@@ -1375,9 +1426,8 @@ impl App {
                 if tags.iter().any(|(n, _, tx, _, _): &(String, [u8; 3], f32, f32, f32)| *n == p.name && (tx - x).abs() < 90.0) {
                     continue;
                 }
-                tags.push((p.name.clone(), p.color, x, lay.edge / ppp, now.duration_since(t).as_secs_f32()));
+                tags.push((p.name.clone(), p.color, x, edge_of(Some(slot)), now.duration_since(t).as_secs_f32()));
             }
-            kb_edge = lay.edge / ppp;
             // harmony: two players striking keys together get an arc of light between them
             let kx = |p: u8| (lay.key_x[p as usize] + lay.key_w[p as usize] / 2.0) / ppp;
             let in_view = |p: u8| p >= self.s.layout.first_key && p <= self.s.layout.last_key;
@@ -1389,7 +1439,6 @@ impl App {
                 }
             }
             if let Some(m) = me {
-                self.my_presses.retain(|x| now.duration_since(x.1) < Duration::from_millis(1500));
                 for &(pitch, t) in &self.my_presses {
                     presses.push((m.slot, pitch, t, m.color));
                 }
@@ -1400,17 +1449,19 @@ impl App {
                 if !in_view(a.1) || !in_view(b.1) || harmony.len() >= 6 {
                     continue;
                 }
-                harmony.push((kx(a.1), a.3, kx(b.1), b.3, now.duration_since(b.2).as_secs_f32()));
+                let ey = |slot: u8| if me.is_some_and(|m| m.slot == slot) { edge_of(None) } else { edge_of(Some(slot)) };
+                harmony.push((kx(a.1), ey(a.0), a.3, kx(b.1), ey(b.0), b.3, now.duration_since(b.2).as_secs_f32()));
             }
             // a ring where each friend's note lands, wider the farther it traveled
             for &(slot, pitch, t) in &together.tags {
                 let age = now.duration_since(t).as_secs_f32();
                 let Some(p) = together.players.iter().find(|p| p.slot == slot) else { continue };
                 if age < 0.7 && in_view(pitch) {
-                    ripples.push((kx(pitch), p.color, age, p.ping_ms.unwrap_or(0.0) / 2.0));
+                    ripples.push((kx(pitch), edge_of(Some(slot)), p.color, age, p.ping_ms.unwrap_or(0.0) / 2.0));
                 }
             }
-            (if lay.bottom { (0.0, lay.edge / ppp) } else { (lay.edge / ppp, sz.height as f32 / ppp) }, lay.bottom)
+            let my_edge = my_oy + my_lay.edge;
+            (if lay.bottom { (0.0, my_edge / ppp) } else { (my_edge / ppp, wh / ppp) }, lay.bottom)
         };
         let info = UiInfo {
             free,
@@ -1451,7 +1502,7 @@ impl App {
             tags,
             harmony,
             ripples,
-            kb_edge,
+            band_labels,
             keys_bottom,
         };
         let mut acts = Vec::new();
@@ -1524,9 +1575,14 @@ impl App {
         let now = self.now();
         let mut oldest: Option<Instant> = None;
         let prev_start = frame_start - Duration::from_secs_f32(dt);
+        self.sync_bands();
         while let Ok(ev) = self.hub.rx.try_recv() {
             let t = ev.t.saturating_duration_since(self.t0).as_secs_f64();
-            self.scene.midi(ev.bytes, t, false, &self.s);
+            let slot = (ev.bytes[0] & 0x0F).wrapping_sub(net::FIRST_CH);
+            match self.bands.iter_mut().find(|b| ev.remote && b.0 == slot) {
+                Some(b) => b.1.midi(ev.bytes, t, false, &self.s),
+                None => self.scene.midi(ev.bytes, t, false, &self.s),
+            }
             let st = ev.bytes[0] & 0xF0;
             if ev.remote {
                 // a friend's note: shown, heard and clipped, but never scored as yours
@@ -1706,9 +1762,26 @@ impl App {
         }
 
         // 4. simulate, build, render
-        let lay = Layout::new(&self.s, w, h);
-        self.scene.update(now, dt, &self.s, &lay);
-        self.scene.build(now, &self.s, &lay, self.player.as_ref(), self.learn.as_ref().filter(|l| l.active()), has_bg, &mut self.list);
+        if self.bands.is_empty() {
+            let lay = Layout::new(&self.s, w, h);
+            self.scene.update(now, dt, &self.s, &lay);
+            self.scene.build(now, &self.s, &lay, self.player.as_ref(), self.learn.as_ref().filter(|l| l.active()), has_bg, &mut self.list);
+        } else {
+            // stacked pianos: my band at the bottom, each friend's above it
+            let bh = (h / (self.bands.len() + 1) as f32).floor().max(1.0);
+            let lay = Layout::new(&self.s, w, bh);
+            self.scene.update(now, dt, &self.s, &lay);
+            self.scene.build(now, &self.s, &lay, self.player.as_ref(), self.learn.as_ref().filter(|l| l.active()), has_bg, &mut self.band_list);
+            for (_, sc, list) in self.bands.iter_mut() {
+                sc.update(now, dt, &self.s, &lay);
+                sc.build(now, &self.s, &lay, None, None, has_bg, list);
+            }
+            let mut parts: Vec<(&DrawList, f32)> = vec![(&self.band_list, h - bh)];
+            for (i, b) in self.bands.iter().enumerate() {
+                parts.push((&b.2, h - bh * (i + 2) as f32));
+            }
+            self.list.stack(&parts, h / bh);
+        }
         let gfx = self.gfx.as_mut().unwrap();
         self.list.dt = dt;
         gfx.render(frame, &self.list, &self.s, now as f32, ui_paint);
