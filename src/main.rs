@@ -138,6 +138,12 @@ struct App {
     sound_dl: Option<updater::Download>,
     sound_msg: String,
     net: net::Net,
+    /// the room as of this frame
+    tv: net::View,
+    /// hosting: the song file sent to the room
+    together_sent: Option<String>,
+    /// playing along: the shared song loaded here
+    together_song: Option<u32>,
 }
 
 /// `--demo`: plays a looping chord pattern as if from a keyboard, to preview effects without one.
@@ -295,6 +301,9 @@ impl App {
             sound_dl: None,
             sound_msg: String::new(),
             net,
+            tv: net::View::default(),
+            together_sent: None,
+            together_song: None,
         }
     }
 
@@ -651,6 +660,99 @@ impl App {
                 self.metro_target = song.notes.first().map(|n| n.start);
                 self.metro_prev = -self.s.playback.lead_in;
                 self.player = Some(Player::new(song, self.s.playback.lead_in));
+            }
+        }
+    }
+
+    /// In a room with a song everyone shares (hosting one, or following the host's).
+    fn together_shared_song(&self) -> bool {
+        match self.tv.role {
+            net::Role::Hosting => self.together_sent.is_some() && self.together_sent == self.song_path,
+            net::Role::Joined => self.together_song.is_some() && self.together_song == self.tv.song.as_ref().map(|s| s.id),
+            _ => false,
+        }
+    }
+
+    /// Play a song together: the host shares its song and where it is; players load it and follow.
+    fn together_song_sync(&mut self) {
+        // the part I play, so the others' copies leave it to me
+        let hand = match (&self.learn, &self.player) {
+            (Some(l), Some(_)) if l.active() => match self.s.learn.hands.to_lowercase().as_str() {
+                "left" => 1,
+                "right" => 2,
+                _ => 3,
+            },
+            _ => 0,
+        };
+        self.net.set_my_hand(hand);
+        match self.tv.role {
+            net::Role::Hosting => {
+                self.together_song = None;
+                if self.song_path.is_some() && self.together_sent != self.song_path {
+                    let path = self.song_path.clone().unwrap_or_default();
+                    match std::fs::read(&path) {
+                        Ok(data) => {
+                            let name = Path::new(&path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "song.mid".into());
+                            self.net.share_song(&name, data);
+                        }
+                        Err(e) => log!("Play together: can't share {path}: {e}"),
+                    }
+                    self.together_sent = self.song_path.clone();
+                }
+                let st = self.player.as_ref().filter(|_| self.together_shared_song()).map(|p| net::SongState {
+                    playing: p.playing,
+                    pos: p.pos,
+                    speed: self.s.playback.speed as f32,
+                    transpose: self.s.playback.transpose.clamp(-12, 12) as i8,
+                });
+                self.net.set_song_state(st);
+            }
+            net::Role::Joined => {
+                self.together_sent = None;
+                let Some(song) = self.tv.song.clone() else { return };
+                if self.together_song != Some(song.id) {
+                    let dir = self.mgr.base_dir.join("together");
+                    let _ = std::fs::create_dir_all(&dir);
+                    let path = dir.join(&song.name);
+                    match std::fs::write(&path, song.data.as_slice()) {
+                        Ok(()) => {
+                            self.load_song(path);
+                            if let Some(p) = self.player.as_mut() {
+                                p.playing = false;
+                            }
+                            self.flash(format!("{} shared {}", self.tv.players.iter().find(|p| p.host).map_or("The host", |p| p.name.as_str()), song.name.trim_end_matches(".mid")));
+                        }
+                        Err(e) => log!("Play together: can't save the shared song: {e}"),
+                    }
+                    self.together_song = Some(song.id);
+                }
+                let Some((id, st)) = self.tv.song_now() else { return };
+                if id != song.id {
+                    return;
+                }
+                self.s.playback.speed = st.speed as f64;
+                self.s.playback.transpose = st.transpose as i32;
+                let Some(p) = self.player.as_mut() else { return };
+                if p.playing != st.playing {
+                    p.playing = st.playing;
+                    if !st.playing {
+                        self.stop_song_sound();
+                    }
+                }
+                let off = self.player.as_ref().map_or(0.0, |p| p.pos - st.pos);
+                // drift is eased out so the music never stutters; a real jump follows the host
+                if off.abs() > 0.08 {
+                    self.seek_to(st.pos);
+                } else if off.abs() > 0.01 {
+                    if let Some(p) = self.player.as_mut() {
+                        p.pos -= off * 0.05;
+                    }
+                }
+            }
+            _ => {
+                self.together_sent = None;
+                self.together_song = None;
+                self.net.set_song_state(None);
             }
         }
     }
@@ -1247,6 +1349,7 @@ impl App {
         let raw = state.take_egui_input(&window);
         // the part of the window above (or below) the keyboard, in egui points
         let together = self.net.snapshot();
+        self.tv = together.clone();
         let mut tags = Vec::new();
         let (free, keys_bottom) = {
             let sz = window.inner_size();
@@ -1446,6 +1549,7 @@ impl App {
         if std::env::var("PV_TEST_REVIEW").is_ok() && self.learn.as_ref().is_some_and(|l| l.results && !l.review) {
             self.review_take();
         }
+        self.together_song_sync();
         // file playback
         let mut due = Vec::new();
         let mut finished = false;
@@ -1481,7 +1585,13 @@ impl App {
             self.simulate_player(now);
         }
         let mute_mine = self.learn.as_ref().filter(|l| l.active() && !self.s.learn.hear_my_part);
-        let due: Vec<[u8; 3]> = due.iter().filter(|e| !mute_mine.is_some_and(|l| l.is_my_note_event(e))).map(|e| e.bytes).collect();
+        // parts friends in the room are playing live: their keys, not the file, sound them
+        let claimed = if self.together_shared_song() { self.tv.claimed_hands() } else { 0 };
+        let friend_part = |e: &song::SongEvent| -> bool {
+            let st = e.bytes[0] & 0xF0;
+            claimed != 0 && (st == 0x90 || st == 0x80) && self.learn.as_ref().is_some_and(|l| claimed >> l.hand_of(e.track, e.bytes[0] & 0x0F, e.bytes[1] & 0x7F) & 1 == 1)
+        };
+        let due: Vec<[u8; 3]> = due.iter().filter(|e| !mute_mine.is_some_and(|l| l.is_my_note_event(e)) && !friend_part(e)).map(|e| e.bytes).collect();
         for b in &due {
             self.scene.midi(*b, now, true, &self.s);
             if self.s.audio.enabled && self.s.audio.play_files {

@@ -22,7 +22,7 @@ use std::collections::VecDeque;
 use std::net::{ToSocketAddrs, UdpSocket};
 pub use transport::{invite_link, parse_invite};
 use transport::{Link, Transport};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -42,6 +42,16 @@ const T_PING: u8 = b'P';
 const T_PONG: u8 = b'O';
 const T_BYE: u8 = b'B';
 const T_FULL: u8 = b'F';
+const T_SONG_META: u8 = b'S';
+const T_SONG_CHUNK: u8 = b'C';
+const T_SONG_NACK: u8 = b'Q';
+const T_SONG_STATE: u8 = b'T';
+/// song files travel in pieces small enough for one packet
+const CHUNK: usize = 1000;
+const MAX_SONG: usize = 4 << 20;
+const SONG_STATE_EVERY: Duration = Duration::from_millis(250);
+const SONG_META_EVERY: Duration = Duration::from_millis(1500);
+const NACK_EVERY: Duration = Duration::from_millis(300);
 /// notes per packet: the new one plus the 3 before it
 const REPEAT: usize = 4;
 const HELD_EVERY: Duration = Duration::from_millis(250);
@@ -58,6 +68,8 @@ const JOIN_TIMEOUT_INTERNET: Duration = Duration::from_secs(25);
 /// Player colors by synth channel, packed 0x01RRGGBB (0 = none), read lock-free by the renderer.
 static COLORS: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// which part you play in a shared song: 0 none, 1 left hand, 2 right hand, 3 both
+static MY_HAND: AtomicU8 = AtomicU8::new(0);
 static TAP: OnceLock<Mutex<Sender<[u8; 3]>>> = OnceLock::new();
 
 /// The color of the remote player whose notes come on synth channel `ch`, if any.
@@ -113,6 +125,26 @@ pub struct PlayerView {
     pub relayed: bool,
     /// when they last played a note
     pub last_note: Option<Instant>,
+    /// the part they play in the shared song (0 none, 1 left, 2 right, 3 both)
+    pub hand: u8,
+}
+
+/// Where the host's song is: everyone follows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SongState {
+    pub playing: bool,
+    /// song position in seconds
+    pub pos: f64,
+    pub speed: f32,
+    pub transpose: i8,
+}
+
+/// A song the host shared, as a player received it.
+#[derive(Clone, Debug)]
+pub struct SharedSong {
+    pub id: u32,
+    pub name: String,
+    pub data: Arc<Vec<u8>>,
 }
 
 /// What the menu and the screen show about the room.
@@ -128,26 +160,56 @@ pub struct View {
     pub status: String,
     /// recent remote key presses for name tags: (slot, pitch, when)
     pub tags: Vec<(u8, u8, Instant)>,
+    /// the song the host shared (players only)
+    pub song: Option<SharedSong>,
+    /// receiving a song: (name, 0..1)
+    pub song_progress: Option<(String, f32)>,
+    /// the host's song position: (song id, state, when it arrived, one-way delay in s)
+    pub song_state: Option<(u32, SongState, Instant, f32)>,
+}
+
+impl View {
+    /// Where the host's song is right now, allowing for the time it took to get here.
+    pub fn song_now(&self) -> Option<(u32, SongState)> {
+        let (id, mut st, at, owd) = self.song_state?;
+        if st.playing {
+            st.pos += (at.elapsed().as_secs_f64() + owd as f64) * st.speed as f64;
+        }
+        Some((id, st))
+    }
+
+    /// Hands other players have claimed (bit 0 left, bit 1 right).
+    pub fn claimed_hands(&self) -> u8 {
+        self.players.iter().filter(|p| !p.me).fold(0, |a, p| a | p.hand)
+    }
 }
 
 pub enum Cmd {
     Host { name: String, color: [u8; 3], shared: bool, port: u16, internet: bool },
     Join { addr: String, name: String, color: [u8; 3] },
     Leave,
+    ShareSong { name: String, data: Vec<u8> },
 }
 
 pub struct Net {
     cmd: Sender<Cmd>,
+    #[cfg(test)]
+    tap: Sender<[u8; 3]>,
     pub view: Arc<Mutex<View>>,
+    /// the host's song position, written by the app each frame
+    host_song: Arc<Mutex<Option<SongState>>>,
 }
 
 impl Net {
     pub fn start(audio: AudioTx, inject: Sender<RawMidi>) -> Self {
         let (cmd, cmd_rx) = channel();
         let (tap_tx, tap_rx) = channel();
-        let _ = TAP.set(Mutex::new(tap_tx));
+        let _ = TAP.set(Mutex::new(tap_tx.clone()));
+        #[cfg(test)]
+        let tap = tap_tx;
         let view = Arc::new(Mutex::new(View::default()));
         let shared = Arc::new(Mutex::new(Shared::default()));
+        let host_song: Arc<Mutex<Option<SongState>>> = Arc::default();
         {
             let shared = shared.clone();
             std::thread::Builder::new()
@@ -159,10 +221,38 @@ impl Net {
             let view = view.clone();
             std::thread::Builder::new()
                 .name("net-recv".into())
-                .spawn(move || Worker { shared, view, audio, inject, cmd: cmd_rx }.run())
+                .spawn({
+                    let host_song = host_song.clone();
+                    move || Worker { shared, view, audio, inject, cmd: cmd_rx, host_song, in_song: None, out_song: None }.run()
+                })
                 .expect("spawn net thread");
         }
-        Self { cmd, view }
+        Self {
+            cmd,
+            view,
+            host_song,
+            #[cfg(test)]
+            tap,
+        }
+    }
+
+    /// Hosting: send this song file to everyone (and to anyone who joins later).
+    pub fn share_song(&self, name: &str, data: Vec<u8>) {
+        if data.len() <= MAX_SONG {
+            let _ = self.cmd.send(Cmd::ShareSong { name: name.to_string(), data });
+        }
+    }
+
+    /// Hosting: where the shared song is now (None: no song open).
+    pub fn set_song_state(&self, st: Option<SongState>) {
+        if let Ok(mut g) = self.host_song.lock() {
+            *g = st;
+        }
+    }
+
+    /// The part you play in the shared song: 0 none, 1 left hand, 2 right hand, 3 both.
+    pub fn set_my_hand(&self, hand: u8) {
+        MY_HAND.store(hand, Ordering::Relaxed);
     }
 
     pub fn host(&self, name: &str, color: [u8; 3], shared: bool) {
@@ -217,11 +307,12 @@ struct Peer {
     /// players they hear directly (bit per slot), as they last reported
     hears: u8,
     last_note: Option<Instant>,
+    hand: u8,
 }
 
 impl Peer {
     fn new(slot: u8, name: String, color: [u8; 3], host: bool, addr: Option<Link>) -> Self {
-        Self { slot, name, color, host, addr, last_heard: None, last_direct: None, rtt: None, last_seq: None, held: 0, sustain: false, hears: 0, last_note: None }
+        Self { slot, name, color, host, addr, last_heard: None, last_direct: None, rtt: None, last_seq: None, held: 0, sustain: false, hears: 0, last_note: None, hand: 0 }
     }
 }
 
@@ -335,6 +426,68 @@ struct Worker {
     audio: AudioTx,
     inject: Sender<RawMidi>,
     cmd: Receiver<Cmd>,
+    host_song: Arc<Mutex<Option<SongState>>>,
+    /// players: the song coming from the host
+    in_song: Option<InSong>,
+    /// host: the song being shared
+    out_song: Option<OutSong>,
+}
+
+struct OutSong {
+    id: u32,
+    name: String,
+    data: Arc<Vec<u8>>,
+    /// last state sent and when
+    sent: Option<(SongState, Instant)>,
+    meta_at: Instant,
+}
+
+impl OutSong {
+    fn meta(&self) -> Vec<u8> {
+        let mut p = header(T_SONG_META);
+        p.extend_from_slice(&self.id.to_le_bytes());
+        p.extend_from_slice(&(self.data.len() as u32).to_le_bytes());
+        let name = self.name.as_bytes();
+        let nl = name.len().min(200);
+        p.push(nl as u8);
+        p.extend_from_slice(&name[..nl]);
+        p
+    }
+
+    fn chunk(&self, i: usize) -> Option<Vec<u8>> {
+        let a = i * CHUNK;
+        if a >= self.data.len() {
+            return None;
+        }
+        let mut p = header(T_SONG_CHUNK);
+        p.extend_from_slice(&self.id.to_le_bytes());
+        p.extend_from_slice(&(i as u16).to_le_bytes());
+        p.extend_from_slice(&self.data[a..(a + CHUNK).min(self.data.len())]);
+        Some(p)
+    }
+
+    fn chunks(&self) -> usize {
+        self.data.len().div_ceil(CHUNK)
+    }
+}
+
+struct InSong {
+    id: u32,
+    name: String,
+    size: usize,
+    parts: Vec<Option<Vec<u8>>>,
+    done: Option<Arc<Vec<u8>>>,
+    nack_at: Instant,
+}
+
+fn state_packet(id: u32, st: &SongState) -> Vec<u8> {
+    let mut p = header(T_SONG_STATE);
+    p.extend_from_slice(&id.to_le_bytes());
+    p.push(st.playing as u8);
+    p.extend_from_slice(&st.pos.to_le_bytes());
+    p.extend_from_slice(&st.speed.to_le_bytes());
+    p.push(st.transpose as u8);
+    p
 }
 
 struct Timers {
@@ -385,9 +538,24 @@ impl Worker {
     }
 
     fn command(&mut self, c: Cmd) -> String {
+        if let Cmd::ShareSong { name, data } = c {
+            let id = (self.out_song.as_ref().map_or(0, |o| o.id) + 1).max(1);
+            let o = OutSong { id, name, data: Arc::new(data), sent: None, meta_at: Instant::now() - SONG_META_EVERY };
+            if let Ok(g) = self.shared.lock() {
+                if let (Some(tr), Some(s)) = (g.sock.as_ref(), g.session.as_ref()) {
+                    if s.host {
+                        crate::log!("Play together: sharing {} ({} bytes)", o.name, o.data.len());
+                        send_song(tr, s, &o, None);
+                    }
+                }
+            }
+            self.out_song = Some(o);
+            return String::new();
+        }
         self.end_session(true);
+        self.in_song = None;
         match c {
-            Cmd::Leave => String::new(),
+            Cmd::Leave | Cmd::ShareSong { .. } => String::new(),
             Cmd::Host { name, color, shared, port, internet } => {
                 let mut note = String::new();
                 let sock = match Transport::open(Some(port), internet) {
@@ -576,6 +744,9 @@ impl Worker {
                         let slot = (1..MAX_PLAYERS as u8).find(|i| !s.peers.iter().any(|p| p.slot == *i)).unwrap_or(1);
                         crate::log!("Play together: {name} joined from {from}");
                         s.peers.push(Peer::new(slot, name.clone(), color, false, Some(from)));
+                        if let Some(o) = &self.out_song {
+                            send_song(sock, s, o, Some(from));
+                        }
                         slot
                     }
                 };
@@ -762,6 +933,7 @@ impl Worker {
                 if let Some(p) = s.peers.iter_mut().find(|p| p.slot == slot) {
                     heard(p, from, host_addr, is_host, now);
                     p.hears = d[1];
+                    p.hand = d.get(10).copied().unwrap_or(0) & 3;
                 }
                 let mut pkt = header(T_PONG);
                 pkt.push(s.me);
@@ -784,6 +956,66 @@ impl Worker {
                     if rtt < 5000.0 {
                         p.rtt = Some(p.rtt.map_or(rtt, |r| r * 0.8 + rtt * 0.2));
                     }
+                }
+            }
+            T_SONG_NACK if s.host => {
+                let Some(o) = &self.out_song else { return };
+                if d.len() < 4 || u32::from_le_bytes([d[0], d[1], d[2], d[3]]) != o.id {
+                    return;
+                }
+                for w in d[4..].chunks_exact(2).take(64) {
+                    if let Some(p) = o.chunk(u16::from_le_bytes([w[0], w[1]]) as usize) {
+                        sock.send(&p, &from);
+                    }
+                }
+            }
+            T_SONG_META if !s.host && Some(from) == s.host_addr => {
+                if d.len() < 9 {
+                    return;
+                }
+                let id = u32::from_le_bytes([d[0], d[1], d[2], d[3]]);
+                let size = u32::from_le_bytes([d[4], d[5], d[6], d[7]]) as usize;
+                let nl = d[8] as usize;
+                let Some(name) = d.get(9..9 + nl) else { return };
+                if size == 0 || size > MAX_SONG || self.in_song.as_ref().is_some_and(|i| i.id == id) {
+                    return;
+                }
+                // keep only the file name: it is saved under the app's folder
+                let name = String::from_utf8_lossy(name).replace(['/', '\\', ':'], "_");
+                self.in_song = Some(InSong { id, name, size, parts: vec![None; size.div_ceil(CHUNK)], done: None, nack_at: now });
+            }
+            T_SONG_CHUNK if !s.host && Some(from) == s.host_addr => {
+                if d.len() < 6 {
+                    return;
+                }
+                let id = u32::from_le_bytes([d[0], d[1], d[2], d[3]]);
+                let i = u16::from_le_bytes([d[4], d[5]]) as usize;
+                let Some(inc) = self.in_song.as_mut().filter(|x| x.id == id && x.done.is_none()) else { return };
+                if i < inc.parts.len() {
+                    inc.parts[i] = Some(d[6..].to_vec());
+                }
+                if inc.parts.iter().all(|p| p.is_some()) {
+                    let data: Vec<u8> = inc.parts.iter().flatten().flatten().copied().collect();
+                    if data.len() == inc.size {
+                        crate::log!("Play together: received {} ({} bytes)", inc.name, data.len());
+                        inc.done = Some(Arc::new(data));
+                    } else {
+                        inc.parts.iter_mut().for_each(|p| *p = None);
+                    }
+                }
+            }
+            T_SONG_STATE if !s.host && Some(from) == s.host_addr => {
+                if d.len() < 18 {
+                    return;
+                }
+                let id = u32::from_le_bytes([d[0], d[1], d[2], d[3]]);
+                let mut pb = [0u8; 8];
+                pb.copy_from_slice(&d[5..13]);
+                let st = SongState { playing: d[4] != 0, pos: f64::from_le_bytes(pb), speed: f32::from_le_bytes([d[13], d[14], d[15], d[16]]), transpose: d[17] as i8 };
+                let owd = s.peers.iter().find(|p| p.host).and_then(|p| p.rtt).unwrap_or(0.0) / 2000.0;
+                drop(g);
+                if let Ok(mut v) = self.view.lock() {
+                    v.song_state = Some((id, st, now, owd));
                 }
             }
             T_BYE => {
@@ -877,8 +1109,49 @@ impl Worker {
             pkt.push(s.me);
             pkt.push(hears);
             pkt.extend_from_slice(&(s.epoch.elapsed().as_micros() as u64).to_le_bytes());
+            pkt.push(MY_HAND.load(Ordering::Relaxed));
             for a in s.targets() {
                 sock.send(&pkt, &a);
+            }
+        }
+        if s.host {
+            let st = self.host_song.lock().ok().and_then(|g| *g);
+            if let Some(o) = self.out_song.as_mut() {
+                if now.duration_since(o.meta_at) >= SONG_META_EVERY {
+                    o.meta_at = now;
+                    let m = o.meta();
+                    for a in s.targets() {
+                        sock.send(&m, &a);
+                    }
+                }
+                if let Some(st) = st {
+                    // on any change at once, else a few times a second
+                    let due = match o.sent {
+                        None => true,
+                        Some((last, at)) => {
+                            let el = now.duration_since(at).as_secs_f64();
+                            let expect = if last.playing { last.pos + el * last.speed as f64 } else { last.pos };
+                            last.playing != st.playing || last.speed != st.speed || last.transpose != st.transpose || (st.pos - expect).abs() > 0.15 || now.duration_since(at) >= SONG_STATE_EVERY
+                        }
+                    };
+                    if due {
+                        o.sent = Some((st, now));
+                        let p = state_packet(o.id, &st);
+                        for a in s.targets() {
+                            sock.send(&p, &a);
+                        }
+                    }
+                }
+            }
+        } else if let (Some(inc), Some(h)) = (self.in_song.as_mut(), s.host_addr) {
+            if inc.done.is_none() && now.duration_since(inc.nack_at) >= NACK_EVERY {
+                inc.nack_at = now;
+                let mut p = header(T_SONG_NACK);
+                p.extend_from_slice(&inc.id.to_le_bytes());
+                for (i, _) in inc.parts.iter().enumerate().filter(|(_, x)| x.is_none()).take(64) {
+                    p.extend_from_slice(&(i as u16).to_le_bytes());
+                }
+                sock.send(&p, &h);
             }
         }
         if s.host && now.duration_since(tm.roster) >= ROSTER_EVERY {
@@ -900,7 +1173,14 @@ impl Worker {
 
     fn publish(&self, tags: &[(u8, u8, Instant)], status: &str) {
         let now = Instant::now();
-        let mut v = View { status: status.to_string(), tags: tags.to_vec(), ..Default::default() };
+        let keep_state = self.view.lock().ok().and_then(|v| v.song_state);
+        let mut v = View { status: status.to_string(), tags: tags.to_vec(), song_state: keep_state, ..Default::default() };
+        if let Some(inc) = &self.in_song {
+            match &inc.done {
+                Some(data) => v.song = Some(SharedSong { id: inc.id, name: inc.name.clone(), data: data.clone() }),
+                None => v.song_progress = Some((inc.name.clone(), inc.parts.iter().filter(|p| p.is_some()).count() as f32 / inc.parts.len().max(1) as f32)),
+            }
+        }
         if let Ok(g) = self.shared.lock() {
             if let (Some(s), Some(tr)) = (g.session.as_ref(), g.sock.as_ref()) {
                 v.role = if !s.joined {
@@ -911,7 +1191,7 @@ impl Worker {
                     Role::Joined
                 };
                 v.shared = s.shared;
-                v.players.push(PlayerView { slot: s.me, name: s.my_name.clone(), color: s.my_color, me: true, host: s.host, ping_ms: None, direct: true, relayed: false, last_note: None });
+                v.players.push(PlayerView { slot: s.me, name: s.my_name.clone(), color: s.my_color, me: true, host: s.host, ping_ms: None, direct: true, relayed: false, last_note: None, hand: MY_HAND.load(Ordering::Relaxed) });
                 for p in &s.peers {
                     v.players.push(PlayerView {
                         slot: p.slot,
@@ -923,6 +1203,7 @@ impl Worker {
                         direct: p.last_direct.is_some_and(|t| now.duration_since(t) < DIRECT_FOR),
                         relayed: p.addr.is_some_and(|a| tr.relayed(&a) == Some(true)),
                         last_note: p.last_note,
+                        hand: p.hand,
                     });
                 }
                 v.players.sort_by_key(|p| p.slot);
@@ -931,6 +1212,9 @@ impl Worker {
                     v.link = tr.iroh_id().map(|id| invite_link(&id));
                 }
             }
+        }
+        if v.role != Role::Joined && v.role != Role::Connecting {
+            v.song_state = None;
         }
         if let Ok(mut out) = self.view.lock() {
             *out = v;
@@ -946,6 +1230,25 @@ fn heard(p: &mut Peer, from: Link, host_addr: Option<Link>, i_am_host: bool, now
         p.last_direct = Some(now);
         // their packets reach us from here: answer to the same place (NAT, or a LAN address)
         p.addr = Some(from);
+    }
+}
+
+/// Send the whole song file: to one player who just joined, or to everyone.
+fn send_song(tr: &Transport, s: &Session, o: &OutSong, only: Option<Link>) {
+    let to: Vec<Link> = match only {
+        Some(a) => vec![a],
+        None => s.targets(),
+    };
+    let m = o.meta();
+    for a in &to {
+        tr.send(&m, a);
+    }
+    for i in 0..o.chunks() {
+        if let Some(p) = o.chunk(i) {
+            for a in &to {
+                tr.send(&p, a);
+            }
+        }
     }
 }
 
@@ -1190,6 +1493,49 @@ mod tests {
         host.leave();
     }
 
+    /// The host shares a song file several packets long; the player gets it whole, then
+    /// follows the host's play position.
+    #[test]
+    fn shared_song_arrives_and_follows() {
+        let port = 47913;
+        let (host, _hi, _ha) = pair();
+        host.host_on("Host", [255, 0, 0], false, port, false);
+        std::thread::sleep(Duration::from_millis(200));
+        let (guest, _gi, _ga) = pair();
+        guest.join(&format!("127.0.0.1:{port}"), "Guest", [0, 0, 255]);
+        let t = Instant::now();
+        while guest.snapshot().role != Role::Joined {
+            assert!(t.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let data: Vec<u8> = (0..5500u32).map(|i| (i * 7 % 251) as u8).collect();
+        host.share_song("duet.mid", data.clone());
+        host.set_song_state(Some(SongState { playing: true, pos: 12.5, speed: 0.75, transpose: -2 }));
+        let t = Instant::now();
+        loop {
+            let v = guest.snapshot();
+            if let (Some(song), Some((_, st))) = (&v.song, v.song_now()) {
+                assert_eq!(song.name, "duet.mid");
+                assert_eq!(*song.data, data);
+                assert!(st.playing);
+                assert_eq!(st.speed, 0.75);
+                assert_eq!(st.transpose, -2);
+                assert!(st.pos >= 12.5 && st.pos < 14.0, "{}", st.pos);
+                break;
+            }
+            assert!(t.elapsed() < Duration::from_secs(5), "song never arrived: {:?}", v.song_progress);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // pausing reaches the player at once
+        host.set_song_state(Some(SongState { playing: false, pos: 13.0, speed: 0.75, transpose: -2 }));
+        std::thread::sleep(Duration::from_millis(150));
+        let (_, st) = guest.snapshot().song_now().unwrap();
+        assert!(!st.playing);
+        assert_eq!(st.pos, 13.0);
+        guest.leave();
+        host.leave();
+    }
+
     #[test]
     fn host_and_join_over_loopback() {
         // the real port may be taken on a dev machine; skip quietly then
@@ -1212,9 +1558,9 @@ mod tests {
         let hv = host.snapshot();
         assert_eq!(hv.players.len(), 2);
         assert!(hv.players.iter().any(|p| p.name == "Guest" && p.color == [0, 0, 255]));
-        // both processes share the statics in a test; tap reaches both senders' sessions only
-        // through their own Shared, so send directly through each tap channel instead
-        tap([0x90, 60, 100]);
+        // the host plays middle C (straight into its own sender: the app-wide tap belongs to
+        // whichever test started first)
+        let _ = host.tap.send([0x90, 60, 100]);
         let got = |rx: &Receiver<RawMidi>| -> Vec<[u8; 3]> {
             let mut v = Vec::new();
             let t = Instant::now();
@@ -1226,25 +1572,22 @@ mod tests {
             }
             v
         };
-        let a = got(&host_in);
         let b = got(&guest_in);
-        // whichever side's sender took the tap, the other side heard middle C on its channel
-        let heard_host = a.iter().any(|m| m[0] == 0x90 | (FIRST_CH + 1) && m[1] == 60);
-        let heard_guest = b.iter().any(|m| m[0] == 0x90 | FIRST_CH && m[1] == 60);
-        assert!(heard_host ^ heard_guest, "host {a:?} guest {b:?}");
-        // no key-up was ever sent, but the held-keys map from the player says nothing is held:
-        // nothing (the key is still held by the player), so no stray note-off arrives
-        let quiet_a = got(&host_in);
-        let quiet_b = got(&guest_in);
-        assert!(quiet_a.iter().chain(quiet_b.iter()).all(|m| m[0] & 0xF0 != 0x80), "{quiet_a:?} {quiet_b:?}");
+        assert!(b.iter().any(|m| m[0] == 0x90 | FIRST_CH && m[1] == 60), "guest {b:?}");
+        assert!(got(&host_in).is_empty());
+        // the guest plays E; the host hears it on the guest's channel
+        let _ = guest.tap.send([0x90, 64, 80]);
+        let a = got(&host_in);
+        assert!(a.iter().any(|m| m[0] == 0x90 | (FIRST_CH + 1) && m[1] == 64), "host {a:?}");
+        // the held-keys maps say both keys are still held: no stray key-ups
+        let quiet: Vec<_> = got(&host_in).into_iter().chain(got(&guest_in)).collect();
+        assert!(quiet.iter().all(|m| m[0] & 0xF0 != 0x80), "{quiet:?}");
         guest.leave();
         std::thread::sleep(Duration::from_millis(400));
         assert_eq!(host.snapshot().players.len(), 1);
         // the guest's held note was released on the host when they left
         let after = got(&host_in);
-        if heard_host {
-            assert!(after.iter().any(|m| m[0] == 0x80 | (FIRST_CH + 1) && m[1] == 60), "{after:?}");
-        }
+        assert!(after.iter().any(|m| m[0] == 0x80 | (FIRST_CH + 1) && m[1] == 64), "{after:?}");
         host.leave();
     }
 }
