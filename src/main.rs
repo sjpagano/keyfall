@@ -111,6 +111,10 @@ struct App {
     trainer: theory::Trainer,
     /// soft chords to improvise over
     backing: Option<theory::Backing>,
+    /// the run loaded as falling notes: (plan, tempo bits, wait mode)
+    practice_song: Option<(theory::Plan, u32, bool)>,
+    /// circle tour: keys played clean this session
+    tour_done: [bool; 12],
     export: Option<export::ExportJob>,
     export_msg: String,
     ffmpeg: Option<PathBuf>,
@@ -288,6 +292,8 @@ impl App {
             demo: None,
             trainer: theory::Trainer::default(),
             backing: None,
+            practice_song: None,
+            tour_done: [false; 12],
             export: None,
             export_msg: String::new(),
             ffmpeg: None,
@@ -1371,13 +1377,17 @@ impl App {
             done: t.done_at.is_some(),
             last: t.last,
             best: t.best,
-            laps: t.laps,
             mistakes: t.mistakes,
             wrong: t.wrong.map(|(p, at)| (p, (now - at) as f32)),
             groups: t.ex.groups.clone(),
             root: t.ex.root,
             pcs: t.ex.pcs.clone(),
             in_key: (t.in_key, t.played),
+            notes: t.ahead_all(),
+            style: self.s.theory.style.clone(),
+            tour_done: self.tour_done,
+            key: self.s.theory.key % 12,
+            signature: theory::signature(&t.ex),
             chord_now: self.backing.as_ref().and_then(|b| b.current().cloned()),
             chord_next: self.backing.as_ref().and_then(|b| b.upcoming().cloned()).filter(|_| self.backing.as_ref().is_some_and(|b| b.chords.len() > 1)),
         });
@@ -1396,7 +1406,50 @@ impl App {
             octaves: th.octaves.clamp(1, 3),
             updown: th.updown,
         });
-        self.trainer.set_plan(plan);
+        self.trainer.set_plan(plan.clone());
+        let style = th.style.clone();
+        let run = plan.as_ref().filter(|p| p.mode != "improvise");
+        // falling notes: the run loaded as a song for Learn to wait for or score
+        let want_song = run.filter(|_| style == "falling").map(|p| (p.clone(), th.fall_bpm.to_bits(), th.fall_wait));
+        if want_song != self.practice_song {
+            if self.practice_song.is_some() {
+                self.stop_song_sound();
+                self.player = None;
+                self.learn = None;
+            }
+            if let Some((_, bpm, wait)) = &want_song {
+                let song = theory::exercise_song(&self.trainer.ex, f32::from_bits(*bpm));
+                self.s.learn.mode = if *wait { "wait".into() } else { "play".into() };
+                self.s.learn.hands = "both".into();
+                self.s.playback.transpose = 0;
+                self.s.playback.speed = 1.0;
+                self.s.learn.loop_section = false;
+                self.set_song(song);
+                if let Some(pl) = self.player.as_mut() {
+                    pl.playing = false;
+                }
+                self.flash("Press Space when you're ready".into());
+            }
+            self.practice_song = want_song;
+        }
+        // circle tour: a clean run moves on to the next key around the circle
+        let th = &self.s.theory;
+        if style == "tour" && run.is_some() {
+            if let (Some(done), Some(lap)) = (self.trainer.done_at, self.trainer.last) {
+                if lap.mistakes == 0 && now - done > 1.6 {
+                    let k = th.key % 12;
+                    self.tour_done[k as usize] = true;
+                    let i = theory::FIFTHS.iter().position(|&x| x == k).unwrap_or(0);
+                    self.s.theory.key = theory::FIFTHS[(i + 1) % 12];
+                    if self.tour_done.iter().all(|d| *d) {
+                        self.flash("All 12 keys, clean. Amazing!".into());
+                        self.tour_done = [false; 12];
+                    }
+                    return;
+                }
+            }
+        }
+        let th = &self.s.theory;
         // backing chords while improvising
         let mut out = Vec::new();
         let want = (th.mode == "improvise" && th.backing).then(|| (th.key % 12, th.scale.clone(), th.progression.clone(), th.bpm.to_bits()));
@@ -1424,11 +1477,19 @@ impl App {
                         g[p as usize] = if tones.contains(&(p % 12)) { 2 } else { 1 };
                     }
                 }
-            } else {
+            } else if style == "guided" || style == "tour" {
                 for p in self.trainer.ahead() {
                     g[p as usize] = 1;
                 }
                 if let Some(p) = self.trainer.next() {
+                    g[p as usize] = 3;
+                }
+            }
+        }
+        // from memory: a wrong key shows the right one for a moment
+        if style == "memory" && self.trainer.active() && !self.trainer.improvising() {
+            if let (Some((_, at)), Some(p)) = (self.trainer.wrong, self.trainer.next()) {
+                if now - at < 0.9 && self.trainer.idx > 0 {
                     g[p as usize] = 3;
                 }
             }
