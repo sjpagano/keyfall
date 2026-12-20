@@ -630,6 +630,26 @@ pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBa
             base[p as usize][j] = vals[vals.len() / 2];
         }
     }
+    // How much of a key's width has changed, across its lower body: the glow of a lit key
+    // often spills onto its neighbor, and a lit key should be mostly covered.
+    let cover = |p: u8, b: &[f32]| -> f32 {
+        let (cx, cy, half) = if is_black(p) {
+            let wi = whites.iter().position(|&q| q == p + 1).unwrap_or(0) as f64;
+            (x0 + wi * ww, top + 0.4 * key_len, 0.22 * ww)
+        } else {
+            let wi = whites.iter().position(|&q| q == p).unwrap_or(0) as f64;
+            (x0 + (wi + 0.5) * ww, top + 0.7 * key_len, 0.38 * ww)
+        };
+        let n = 5;
+        let hits = (0..n)
+            .filter(|&j| {
+                let x = cx - half + 2.0 * half * j as f64 / (n - 1) as f64;
+                patch(x, cy).is_some_and(|(v, c)| changed(b, v, c).0)
+            })
+            .count();
+        hits as f32 / n as f32
+    };
+    let mut strength = [0.0f32; 128];
     for p in k.lo..=k.hi {
         let i = p as usize;
         let s = seen[i];
@@ -643,13 +663,33 @@ pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBa
             if off0 || off1 {
                 lit[i] = false;
             }
-        } else if on0 && on1 {
+        } else if on0 && on1 && cover(p, &b[2..4]) >= 0.6 {
             lit[i] = true;
         } else {
             // follow slow changes in the picture
             for j in 0..4 {
                 b[j] += (s[j] - b[j]) * 0.05;
             }
+        }
+        if lit[i] {
+            // mostly how much brighter it got (color alone jumps in dark, tinted pictures)
+            let rise = (s[0] - b[0]).max(0.0) + (s[2] - b[2]).max(0.0) + 0.25 * ((s[1] - b[1]).abs() + (s[3] - b[3]).abs());
+            strength[i] = cover(p, &b[2..4]) * rise;
+        }
+    }
+    // Two white keys side by side with no black key between them (E and F, B and C) both
+    // lit, one clearly weaker: that's one note's glow spilling over, so only the key it
+    // mostly sits on stays lit.
+    for p in k.lo..k.hi {
+        let q = p + 1;
+        if is_black(p) || is_black(q) || !lit[p as usize] || !lit[q as usize] {
+            continue;
+        }
+        let (sp, sq) = (strength[p as usize], strength[q as usize]);
+        if sp < 0.75 * sq {
+            lit[p as usize] = false;
+        } else if sq < 0.75 * sp {
+            lit[q as usize] = false;
         }
     }
 }
@@ -997,6 +1037,30 @@ mod tests {
         lit_keys(&img, w, h, &k, &mut base, &mut lit);
         let on: Vec<usize> = (0..128).filter(|&i| lit[i]).collect();
         assert_eq!(on, vec![60, 61]);
+    }
+
+    #[test]
+    fn a_glow_over_two_keys_lights_the_one_it_mostly_covers() {
+        let (w, h) = (1280, 720);
+        let mut img = draw_keyboard(w, h, 0.0, 1280.0, 600, 21, 108);
+        let k = VideoKeys { left: 0.0, right: 1.0, top: 600.0 / 720.0, lo: 21, hi: 108 };
+        let (mut base, mut lit) = (super::LIT_BASE, [false; 128]);
+        lit_keys(&img, w, h, &k, &mut base, &mut lit);
+        // E4 is white index 25 and F4 26 (no black key between them): a purple column over
+        // all of E4 and over half of F4, as a note's glow spills onto its neighbor
+        let ww = 1280.0f32 / 52.0;
+        for y in 600..720 {
+            for x in (25.0 * ww) as usize..(26.55 * ww) as usize {
+                let i = (y * w + x) * 4;
+                if img[i] > 128 {
+                    // the black keys stay as they are
+                    img[i..i + 3].copy_from_slice(&[170, 120, 255]);
+                }
+            }
+        }
+        lit_keys(&img, w, h, &k, &mut base, &mut lit);
+        let on: Vec<usize> = (0..128).filter(|&i| lit[i]).collect();
+        assert_eq!(on, vec![64]);
     }
 
     #[test]
