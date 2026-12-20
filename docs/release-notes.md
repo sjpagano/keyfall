@@ -4,4 +4,4 @@
 **Already have it?** Click the Update button in the top-right corner of the app. Your settings and looks are kept.
 
 ## What's new
-- **Learn from a video.** Paste a YouTube link (or open a video file) and the tutorial plays behind your keyboard. Keyfall finds the keyboard in the video and lines it up with yours, so its falling notes land right on your keys. Slow it down (the sound keeps its pitch), drag along the timeline, jump 5 s, 1 s or a single frame, and press M to set checkpoints: number keys jump straight back to them and L loops the part between two. Menu > Learn > Videos.
+- **Learn from a video.** Paste a YouTube link (or open a video file) and the tutorial plays behind your keyboard. Keyfall finds the keyboard in the video and lines it up with yours, so its falling notes land right on your keys. Slow it down (the sound keeps its pitch), drag along the timeline, jump 5 s, 1 s or a single frame, and press M to set checkpoints: number keys jump straight back to them and L loops the part between two. Your keys light up as the video's keys do, and a slider makes them see-through so you can watch the player's hands. Menu > Learn > Videos.

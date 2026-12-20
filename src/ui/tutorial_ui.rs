@@ -203,6 +203,9 @@ impl SettingsPanel {
         ui.weak("Slowed down, the sound keeps its pitch. Up and Down change the speed too.");
         nslider(ui, "Sound", &mut s.tutorial.volume, 0.0..=2.0);
         nslider(ui, "Brightness", &mut s.tutorial.brightness, 0.0..=1.5);
+        nslider(ui, "Your keys solid", &mut s.tutorial.key_opacity, 0.0..=1.0);
+        ui.weak("Lower it to see the video's own keyboard through yours.");
+        toggle(ui, &mut s.tutorial.light_keys, "Light up my keys when the video's keys light up");
         let prefs = s.tutorial.videos.entry(t.path.clone()).or_default();
 
         section(ui, "Checkpoints");
@@ -279,7 +282,10 @@ impl SettingsPanel {
 
     #[allow(clippy::too_many_arguments)]
     fn tutorial_dock(&mut self, ctx: &egui::Context, scr: egui::Rect, panel: egui::Rect, s: &mut Settings, info: &UiInfo, t: &TutorialView, acts: &mut Vec<UiAction>) {
-        let right = if self.open { panel.left() - 16.0 } else { scr.right() };
+        // at the top of the screen, out of the way of the falling notes (while lining up, at the
+        // bottom, under the fitted video); clear of the Menu button
+        let top = !t.calibrating;
+        let right = if self.open { panel.left() - 16.0 } else if top { scr.right() - 130.0 } else { scr.right() };
         let avail = right - scr.left();
         if avail < 480.0 {
             return;
@@ -288,7 +294,7 @@ impl SettingsPanel {
         let (ft, fb) = info.free;
         let bottom = if fb - ft > 200.0 { fb - 16.0 } else { scr.bottom() - 16.0 };
         let h = 64.0;
-        let min = egui::pos2(scr.left() + (avail - w) / 2.0, bottom - h);
+        let min = egui::pos2(scr.left() + (avail - w) / 2.0, if top { scr.top() + 14.0 } else { bottom - h });
         let prefs = s.tutorial.videos.entry(t.path.clone()).or_default();
         let r = egui::Area::new(egui::Id::unique("tutorial-dock")).fixed_pos(min).constrain(false).show(ctx, |ui| {
             let (r, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click_and_drag());

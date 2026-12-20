@@ -271,13 +271,21 @@ pub fn detect_keys(rgba: &[u8], w: usize, h: usize) -> Option<(f32, VideoKeys)> 
     let runs = |y: usize| -> Vec<(f32, f32)> {
         let (min_w, max_w) = (w as f32 * 0.0025, w as f32 * 0.03);
         let row: Vec<i32> = (0..w).map(|x| lum(x, y) as i32).collect();
+        // the white-key level nearby: the upper quartile of a window (a lit key or a glow line
+        // can't raise it the way a maximum would), every 8 px
         let win = (w / 40).max(4);
-        let mut near = vec![0i32; w];
-        for (x, m) in near.iter_mut().enumerate() {
-            *m = row[x.saturating_sub(win)..(x + win + 1).min(w)].iter().copied().max().unwrap_or(0);
-        }
-        let bright = |x: usize| near[x] >= 110 && row[x] * 100 >= near[x] * 82;
-        let dark = |x: usize| near[x] >= 110 && row[x] * 100 <= near[x] * 55;
+        let step = 8;
+        let levels: Vec<i32> = (0..w.div_ceil(step))
+            .map(|i| {
+                let x = i * step;
+                let mut v: Vec<i32> = row[x.saturating_sub(win)..(x + win + 1).min(w)].to_vec();
+                v.sort_unstable();
+                v[v.len() * 3 / 4]
+            })
+            .collect();
+        let near: Vec<i32> = (0..w).map(|x| levels[x / step]).collect();
+        let bright = |x: usize| near[x] >= 35 && row[x] * 100 >= near[x] * 80;
+        let dark = |x: usize| near[x] >= 35 && row[x] * 100 <= near[x] * 50;
         let darkish = |x: usize| row[x] * 100 <= near[x] * 68;
         let mut out = Vec::new();
         let mut x = 0;
@@ -440,7 +448,7 @@ pub fn detect_keys(rgba: &[u8], w: usize, h: usize) -> Option<(f32, VideoKeys)> 
         for &x in &xs {
             let (l, r) = ((x as f64 - ww * 0.5).max(0.0) as usize, ((x as f64 + ww * 0.5) as usize).min(w - 1));
             let side = lum(l, y).max(lum(r, y)) as i32;
-            if (lum(x as usize, y) as i32) + 35 < side {
+            if side >= 30 && (lum(x as usize, y) as i32) * 100 < side * 65 {
                 n += 1;
             }
         }
@@ -451,9 +459,16 @@ pub fn detect_keys(rgba: &[u8], w: usize, h: usize) -> Option<(f32, VideoKeys)> 
     }
     // the white keys run on past the outer black keys: find where the brightness ends
     let white_y = (band_bot + band_h / 3).min(h - 1);
+    // how bright the white keys are there (keyboards can be drawn dark or tinted)
+    let white_level = {
+        let (a, b) = ((xs[0] as usize).min(w - 1), (xs[xs.len() - 1] as usize).min(w - 1));
+        let mut v: Vec<u8> = (a..=b).map(|x| lum(x, white_y)).collect();
+        v.sort_unstable();
+        v[v.len() * 3 / 4] as i32
+    };
     let row_bright = |x: f64| -> bool {
         let xi = x.round();
-        xi >= 0.0 && (xi as usize) < w && lum(xi as usize, white_y) >= 130
+        xi >= 0.0 && (xi as usize) < w && white_level >= 25 && (lum(xi as usize, white_y) as i32) * 100 >= white_level * 55
     };
     let first_u = (7 * named[0].1) as f64 + black_u(named[0].0) as f64;
     let last_u = (7 * named[named.len() - 1].1) as f64 + black_u(named[named.len() - 1].0) as f64;
@@ -469,7 +484,7 @@ pub fn detect_keys(rgba: &[u8], w: usize, h: usize) -> Option<(f32, VideoKeys)> 
             return false;
         }
         let side = lum(l as usize, mid).max(lum(r as usize, mid)) as i32;
-        (lum(x as usize, mid) as i32) + 30 < side
+        side >= 30 && (lum(x as usize, mid) as i32) * 100 < side * 60
     };
     // white edges sit at whole numbers of white keys from C; walk out a key at a time
     // (a black key or two hidden by a lit note is stepped over, as long as more follow)
@@ -494,8 +509,18 @@ pub fn detect_keys(rgba: &[u8], w: usize, h: usize) -> Option<(f32, VideoKeys)> 
         }
         good
     };
-    let lo_u = walk(first_u.floor(), -1.0);
-    let hi_u = walk(last_u.ceil(), 1.0);
+    let mut lo_u = walk(first_u.floor(), -1.0);
+    let mut hi_u = walk(last_u.ceil(), 1.0);
+    // most tutorials show a whole 88-key piano (52 white keys): when nearly all of one is found
+    // and the rest would fit in the picture, the last dim or hidden keys are there too
+    if hi_u - lo_u >= 44.0 && hi_u - lo_u < 52.0 {
+        let k = (lo_u.round() as i64).rem_euclid(7);
+        if k == 5 && c + ww * (lo_u + 52.0) <= w as f64 * 1.01 {
+            hi_u = lo_u + 52.0; // starts on an A: up to C8
+        } else if (hi_u.round() as i64).rem_euclid(7) == 0 && c + ww * (hi_u - 52.0) >= -(w as f64) * 0.01 {
+            lo_u = hi_u - 52.0; // ends after a C: down to A0
+        }
+    }
     // middle C: the C nearest a key and a half left of the middle of the keyboard
     let mid_u = (lo_u + hi_u) / 2.0 - 1.5;
     let mut c4_oct = (mid_u / 7.0).round() as i32;
@@ -522,6 +547,116 @@ pub fn detect_keys(rgba: &[u8], w: usize, h: usize) -> Option<(f32, VideoKeys)> 
     let score = (1.0 - rel as f32 * 3.0).clamp(0.0, 1.0) * (named.len() as f32 / 30.0).min(1.0);
     Some((score, keys))
 }
+
+/// Which of the video's keys are lit up right now. Each key is sampled where it is plain in the
+/// video (white keys below the black ones, black keys near their back) and called lit when it is
+/// much brighter or more colorful than it usually is (hands over the keys are neither). `base`
+/// learns each key's usual (brightness, colorfulness).
+pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBase, lit: &mut [bool; 128]) {
+    if rgba.len() < w * h * 4 || k.hi <= k.lo {
+        return;
+    }
+    let whites: Vec<u8> = (k.lo..=k.hi).filter(|p| !is_black(*p)).collect();
+    if whites.is_empty() {
+        return;
+    }
+    let (x0, x1) = (k.left as f64 * w as f64, k.right as f64 * w as f64);
+    let ww = (x1 - x0) / whites.len() as f64;
+    let top = k.top as f64 * h as f64;
+    let key_len = (h as f64 - top).min(5.5 * ww).max(2.0);
+    let patch = |cx: f64, cy: f64| -> Option<(f32, f32)> {
+        let r = (ww * 0.15).clamp(1.0, 4.0) as i64;
+        let (mut sr, mut sg, mut sb, mut n) = (0u32, 0u32, 0u32, 0u32);
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let (x, y) = (cx as i64 + dx, cy as i64 + dy);
+                if x < 0 || y < 0 || x >= w as i64 || y >= h as i64 {
+                    continue;
+                }
+                let i = (y as usize * w + x as usize) * 4;
+                sr += rgba[i] as u32;
+                sg += rgba[i + 1] as u32;
+                sb += rgba[i + 2] as u32;
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return None;
+        }
+        let (r, g, b) = (sr as f32 / n as f32, sg as f32 / n as f32, sb as f32 / n as f32);
+        let mx = r.max(g).max(b);
+        let mn = r.min(g).min(b);
+        // brightness, and colorfulness (saturation, ignoring near-black). Skin tones (reddish
+        // orange, the player's hands) don't count as color, so hands over keys don't light them.
+        let skin = r >= g && g >= b && r - b > 20.0 && (g - b) < 0.75 * (r - b);
+        let c = if mx < 60.0 || skin { 0.0 } else { (mx - mn) / mx };
+        Some((mx / 255.0, c))
+    };
+    // Each key is watched at two spots, each against its own slowly learned look: a black
+    // key on its upper body, a white key in the narrow strip between the black keys and on
+    // its lower body. A key lights only when both spots change, so a hand resting on part of
+    // a key (often tinted by the glow of the notes) doesn't count.
+    let changed = |b: &[f32], v: f32, c: f32| -> (bool, bool) {
+        let (dv, dc) = (v - b[0], c - b[1]);
+        (dv > 0.3 || (dc > 0.3 && dv > -0.3), dv < 0.15 && dc < 0.15)
+    };
+    let mut seen = [[f32::NAN; 4]; 128];
+    for p in k.lo..=k.hi {
+        let spots = if is_black(p) {
+            let wi = whites.iter().position(|&q| q == p + 1).unwrap_or(0) as f64;
+            [(x0 + wi * ww, top + 0.2 * key_len), (x0 + wi * ww, top + 0.4 * key_len)]
+        } else {
+            let wi = whites.iter().position(|&q| q == p).unwrap_or(0) as f64;
+            let cx = x0 + (wi + 0.5) * ww;
+            [(cx, top + 0.25 * key_len), (cx, top + 0.7 * key_len)]
+        };
+        if let (Some(s0), Some(s1)) = (patch(spots[0].0, spots[0].1), patch(spots[1].0, spots[1].1)) {
+            seen[p as usize] = [s0.0, s0.1, s1.0, s1.1];
+        }
+    }
+    // A key's first look: the middle look of its nearby keys of the same color (most keys
+    // are up at any moment), so a key already lit when the video starts or jumps still counts.
+    for p in k.lo..=k.hi {
+        if base[p as usize][0] >= 0.0 || seen[p as usize][0].is_nan() {
+            continue;
+        }
+        let near: Vec<usize> = (k.lo..=k.hi)
+            .filter(|&q| is_black(q) == is_black(p) && (q as i32 - p as i32).abs() <= 9 && !seen[q as usize][0].is_nan())
+            .map(|q| q as usize)
+            .collect();
+        for j in 0..4 {
+            let mut vals: Vec<f32> = near.iter().map(|&q| seen[q][j]).collect();
+            vals.sort_by(|a, b| a.total_cmp(b));
+            base[p as usize][j] = vals[vals.len() / 2];
+        }
+    }
+    for p in k.lo..=k.hi {
+        let i = p as usize;
+        let s = seen[i];
+        if s[0].is_nan() || base[i][0] < 0.0 {
+            continue;
+        }
+        let b = &mut base[i];
+        let (on0, off0) = changed(&b[0..2], s[0], s[1]);
+        let (on1, off1) = changed(&b[2..4], s[2], s[3]);
+        if lit[i] {
+            if off0 || off1 {
+                lit[i] = false;
+            }
+        } else if on0 && on1 {
+            lit[i] = true;
+        } else {
+            // follow slow changes in the picture
+            for j in 0..4 {
+                b[j] += (s[j] - b[j]) * 0.05;
+            }
+        }
+    }
+}
+
+/// The learned look of each key, for `lit_keys`: start with `LIT_BASE`.
+pub type LitBase = [[f32; 4]; 128];
+pub const LIT_BASE: LitBase = [[-1.0; 4]; 128];
 
 /// x of a white key's left edge on the screen keyboard (also past either end of it).
 fn white_left(lay: &Layout, first_key: u8, p: u8) -> f32 {
@@ -840,6 +975,31 @@ mod tests {
     }
 
     #[test]
+    fn sees_lit_keys() {
+        let (w, h) = (1280, 720);
+        let mut img = draw_keyboard(w, h, 0.0, 1280.0, 600, 21, 108);
+        let k = VideoKeys { left: 0.0, right: 1.0, top: 600.0 / 720.0, lo: 21, hi: 108 };
+        let (mut base, mut lit) = (super::LIT_BASE, [false; 128]);
+        lit_keys(&img, w, h, &k, &mut base, &mut lit);
+        assert!(lit.iter().all(|l| !l));
+        // light middle C (white, index 23) and C#4 (black) in blue
+        let ww = 1280.0 / 52.0;
+        let mut paint = |x0: f32, x1: f32, y0: usize, y1: usize| {
+            for y in y0..y1 {
+                for x in x0 as usize..x1 as usize {
+                    let i = (y * w + x) * 4;
+                    img[i..i + 3].copy_from_slice(&[60, 140, 255]);
+                }
+            }
+        };
+        paint(23.0 * ww + 2.0, 24.0 * ww - 8.0, 600, 720);
+        paint(24.0 * ww - 5.0, 24.0 * ww + 5.0, 600, 660);
+        lit_keys(&img, w, h, &k, &mut base, &mut lit);
+        let on: Vec<usize> = (0..128).filter(|&i| lit[i]).collect();
+        assert_eq!(on, vec![60, 61]);
+    }
+
+    #[test]
     fn nothing_in_a_plain_picture() {
         let img = vec![40u8; 640 * 360 * 4];
         assert!(detect_keys(&img, 640, 360).is_none());
@@ -899,5 +1059,36 @@ mod clock_check {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         println!("pos {:.3} after {:.3}s, {frames} frames", t.pos(), start.elapsed().as_secs_f64());
+    }
+}
+
+#[cfg(test)]
+mod lit_check {
+    /// PV_DETECT=video.mp4 PV_AT=52 cargo test lit_in_a_real_video -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn lit_in_a_real_video() {
+        let Ok(f) = std::env::var("PV_DETECT") else { return };
+        let at: f64 = std::env::var("PV_AT").ok().and_then(|v| v.parse().ok()).unwrap_or(30.0);
+        let ff = std::path::Path::new("ffmpeg");
+        let info = super::probe(ff, &f).unwrap();
+        let (w, h) = info.decode_size();
+        let k = super::detect_keys(&super::grab(ff, &f, at, &info).unwrap(), w as usize, h as usize).unwrap().1;
+        let mut v = super::VideoStream::start(ff, &f, at, &info).unwrap();
+        let (mut base, mut lit) = (super::LIT_BASE, [false; 128]);
+        let mut n = 0;
+        while n < 240 {
+            let t = at + n as f64 / info.fps;
+            let Some(img) = v.frame_for(t) else {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                continue;
+            };
+            super::lit_keys(&img, w as usize, h as usize, &k, &mut base, &mut lit);
+            if n % 20 == 0 {
+                let on: Vec<String> = (0..128).filter(|&i| lit[i]).map(|i| crate::ui::note_name(i as u8)).collect();
+                println!("{t:.2}: {on:?}");
+            }
+            n += 1;
+        }
     }
 }

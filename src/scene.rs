@@ -236,6 +236,8 @@ struct Ripple {
 pub struct Scene {
     /// a tutorial video is the background: leave out the animated sky and stars
     pub video_bg: bool,
+    /// how solid the keyboard is drawn, 0..1 (lowered to see a tutorial video's keys)
+    pub keys_alpha: f32,
     live: [Option<Held>; 128],
     /// which channels hold each live key (in a Play together room each player has a channel,
     /// so one person letting go never cuts off another holding the same key)
@@ -275,6 +277,7 @@ impl Scene {
     pub fn new() -> Self {
         Self {
             video_bg: false,
+            keys_alpha: 1.0,
             live: [None; 128],
             live_mask: [0; 128],
             sustain_mask: 0,
@@ -1018,6 +1021,7 @@ impl Scene {
 
         // keyboard (drawn after the bloom source so bright keys don't haze the image)
         if lay.kb_h > 0.0 {
+            let kb_q0 = out.quads.len();
             if out.overlay_from.is_none() {
                 out.begin_overlay(Blend::Alpha);
             } else {
@@ -1229,6 +1233,12 @@ impl Scene {
                         extra: [0.0; 4],
                         ..Default::default()
                     });
+                }
+            }
+            // a tutorial video's own keyboard shows through
+            if self.keys_alpha < 0.999 {
+                for q in &mut out.quads[kb_q0..] {
+                    q.color[3] *= self.keys_alpha;
                 }
             }
         }

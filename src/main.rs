@@ -171,6 +171,9 @@ struct App {
     fetch_msg: String,
     /// a video asked for while ffmpeg is still being looked for (opened at start)
     pending_tutorial: Option<String>,
+    /// the video's keys that are lit up (shown on your keys), and how colorful each usually is
+    tutorial_lit: [bool; 128],
+    tutorial_base: tutorial::LitBase,
 }
 
 /// `--demo`: plays a looping chord pattern as if from a keyboard, to preview effects without one.
@@ -343,6 +346,8 @@ impl App {
             fetch: None,
             fetch_msg: String::new(),
             pending_tutorial: None,
+            tutorial_lit: [false; 128],
+            tutorial_base: tutorial::LIT_BASE,
         }
     }
 
@@ -2098,6 +2103,7 @@ impl App {
                 }
                 self.tutorial = Some(t);
                 self.tutorial_loop = None;
+                self.release_video_keys();
                 let r = &mut self.s.tutorial.recent;
                 r.retain(|x| x != path);
                 r.insert(0, path.to_string());
@@ -2120,6 +2126,8 @@ impl App {
         self.audio.set_track(None);
         self.tutorial_loop = None;
         self.scene.video_bg = false;
+        self.scene.keys_alpha = 1.0;
+        self.release_video_keys();
         if let Some(g) = self.gfx.as_mut() {
             g.image_view = None;
             g.set_background(None);
@@ -2354,12 +2362,41 @@ impl App {
         let lay = Layout::new(&self.s, w, h);
         let view = if calibrating { tutorial::fitted(aspect, &lay).0 } else { tutorial::lined_up(&prefs.keys.unwrap(), aspect, &lay, self.s.layout.first_key) };
         let k = self.s.tutorial.brightness.clamp(0.0, 1.5);
+        self.scene.keys_alpha = if calibrating { 1.0 } else { self.s.tutorial.key_opacity.clamp(0.0, 1.0) };
         if let Some(g) = self.gfx.as_mut() {
-            if let Some(f) = frame {
-                g.update_background(fw, fh, &f);
+            if let Some(f) = &frame {
+                g.update_background(fw, fh, f);
             }
             g.image_view = Some((view.0, view.1, k));
         }
+        // the video's lit keys light up yours
+        match (&frame, prefs.keys, self.s.tutorial.light_keys && !calibrating) {
+            (Some(f), Some(keys), true) => {
+                let before = self.tutorial_lit;
+                tutorial::lit_keys(f, fw as usize, fh as usize, &keys, &mut self.tutorial_base, &mut self.tutorial_lit);
+                let now = self.now();
+                for p in 0..128u8 {
+                    let (was, is) = (before[p as usize], self.tutorial_lit[p as usize]);
+                    if is && !was {
+                        self.scene.midi([0x90, p, 90], now, true, &self.s);
+                    } else if was && !is {
+                        self.scene.midi([0x80, p, 0], now, true, &self.s);
+                    }
+                }
+            }
+            (_, _, false) if self.tutorial_lit.iter().any(|l| *l) => self.release_video_keys(),
+            _ => {}
+        }
+    }
+
+    fn release_video_keys(&mut self) {
+        let now = self.now();
+        for p in 0..128u8 {
+            if std::mem::take(&mut self.tutorial_lit[p as usize]) {
+                self.scene.midi([0x80, p, 0], now, true, &self.s);
+            }
+        }
+        self.tutorial_base = tutorial::LIT_BASE;
     }
 
     fn tutorial_view(&self, ww: f32, wh: f32, ppp: f32) -> Option<ui::TutorialView> {

@@ -485,7 +485,7 @@ impl SettingsPanel {
         let panel = self.panel_rect(scr, info);
         // on-screen notes: export progress, update offer, short messages
         let shift = if self.open { -(scr.right() - panel.left()) / 2.0 } else { 0.0 };
-        egui::Area::new(egui::Id::unique("top-center")).anchor(egui::Align2::CENTER_TOP, [shift, 18.0]).interactable(false).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique("top-center")).anchor(egui::Align2::CENTER_TOP, [shift, if info.tutorial.is_some() { 90.0 } else { 18.0 }]).interactable(false).show(&ctx, |ui| {
             ui.vertical_centered(|ui| {
                 if let (Some((p, msg)), false) = (&info.export, self.open) {
                     let r = glass::glass_frame(16).inner_margin(egui::Margin::same(16)).show(ui, |ui| {
