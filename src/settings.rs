@@ -102,12 +102,10 @@ pub struct VideoPrefs {
     pub speed: f64,
     /// where it was left
     pub last_pos: f64,
-    /// replay the stretch between the checkpoints around the play position
-    pub loop_part: bool,
 }
 impl Default for VideoPrefs {
     fn default() -> Self {
-        Self { title: String::new(), url: String::new(), keys: None, checkpoints: Vec::new(), speed: 1.0, last_pos: 0.0, loop_part: false }
+        Self { title: String::new(), url: String::new(), keys: None, checkpoints: Vec::new(), speed: 1.0, last_pos: 0.0 }
     }
 }
 

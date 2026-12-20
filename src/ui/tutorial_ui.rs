@@ -192,7 +192,8 @@ impl SettingsPanel {
         }
 
         section(ui, "Video");
-        row(ui, "Speed", |ui| {
+        ui.label(RichText::new("Speed").color(Color32::from_rgb(206, 203, 230)));
+        ui.horizontal_wrapped(|ui| {
             for (v, label) in SPEEDS {
                 if glass::chip(ui, label, (prefs.speed - v).abs() < 0.001).clicked() {
                     prefs.speed = v;
@@ -463,26 +464,35 @@ impl SettingsPanel {
                 };
                 let r = ui.interact(rect, egui::Id::unique(("tut-line", id)), egui::Sense::drag()).on_hover_cursor(cur);
                 if r.dragged() {
-                    let d = r.drag_delta();
-                    if vertical {
-                        *v += d.x / vr.width();
-                    } else {
-                        *v += d.y / vr.height();
+                    if let Some(pp) = r.interact_pointer_pos() {
+                        *v = if vertical { (pp.x - vr.left()) / vr.width() } else { (pp.y - vr.top()) / vr.height() };
+                        *v = v.clamp(-0.2, 1.2);
                     }
-                    *v = v.clamp(-0.2, 1.2);
                 }
                 let col = if r.hovered() || r.dragged() { Color32::WHITE } else { accent };
                 let p = ui.painter();
+                // labels on a dark pill, readable over any video
+                let tag = |pos: egui::Pos2, align: egui::Align2| {
+                    let g = p.layout_no_wrap(label.to_string(), glass::semibold(12.5), col);
+                    let r = align.anchor_size(pos, g.size()).expand2(egui::vec2(7.0, 3.0));
+                    p.rect_filled(r, 8.0, Color32::from_black_alpha(190));
+                    p.galley(r.min + egui::vec2(7.0, 3.0), g, col);
+                };
                 if vertical {
                     let x = px(*v);
-                    p.vline(x, egui::Rangef::new(py(ktop) - 24.0, vr.bottom()), egui::Stroke::new(2.0, col));
-                    p.circle_filled(egui::pos2(x, py(ktop) - 24.0), 6.0, col);
-                    p.text(egui::pos2(x, py(ktop) - 34.0), egui::Align2::CENTER_BOTTOM, label, glass::semibold(12.5), col);
+                    let hy = py(ktop) - 24.0;
+                    p.vline(x, egui::Rangef::new(hy, vr.bottom()), egui::Stroke::new(2.0, col));
+                    p.circle_filled(egui::pos2(x, hy), 6.0, col);
+                    if id == "left" {
+                        tag(egui::pos2(x + 10.0, hy), egui::Align2::LEFT_CENTER);
+                    } else {
+                        tag(egui::pos2(x - 10.0, hy), egui::Align2::RIGHT_CENTER);
+                    }
                 } else {
                     let y = py(*v);
                     p.hline(egui::Rangef::new(vr.left() - 10.0, vr.right() + 10.0), y, egui::Stroke::new(2.0, col));
                     p.circle_filled(egui::pos2(vr.left() - 10.0, y), 6.0, col);
-                    p.text(egui::pos2(vr.left() + 8.0, y - 6.0), egui::Align2::LEFT_BOTTOM, label, glass::semibold(12.5), col);
+                    tag(egui::pos2(vr.center().x, y - 8.0), egui::Align2::CENTER_BOTTOM);
                 }
             };
             let (lo, hi) = (note_name(k.lo), note_name(k.hi));

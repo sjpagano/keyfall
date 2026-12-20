@@ -140,6 +140,24 @@ fn deno(tools: &Path, say: &Sender<Msg>) -> Result<PathBuf, String> {
     Ok(local)
 }
 
+/// yt-dlp's error without its boilerplate: "[youtube] id: Video unavailable; please report..."
+/// -> "Video unavailable".
+fn short_error(line: &str) -> String {
+    let mut e = line.trim_start_matches("ERROR:").trim();
+    if e.starts_with('[') {
+        if let Some(i) = e.find(": ") {
+            e = &e[i + 2..];
+        }
+    }
+    let e = e.split("; please report").next().unwrap_or(e);
+    let e = e.split(" (caused by").next().unwrap_or(e).trim();
+    if e.chars().count() > 160 {
+        format!("{}...", e.chars().take(160).collect::<String>())
+    } else {
+        e.to_string()
+    }
+}
+
 /// "[download]  42.3% of ..." -> 0.423
 fn parse_progress(line: &str) -> Option<f32> {
     let rest = line.trim().strip_prefix("[download]")?.trim_start();
@@ -190,7 +208,7 @@ fn run(base_dir: &Path, ffmpeg: &Path, url: &str, folder: &Path, say: &Sender<Ms
                 if let Some(p) = parse_progress(&line) {
                     let _ = s2.send(Msg::Progress(p));
                 } else if line.starts_with("ERROR") {
-                    last_err = line.trim_start_matches("ERROR:").trim().to_string();
+                    last_err = short_error(&line);
                 }
             }
         }
@@ -228,10 +246,42 @@ mod tests {
     }
 
     #[test]
+    fn errors() {
+        assert_eq!(short_error("ERROR: [youtube] abc: Video unavailable. This video is private; please report this issue on ..."), "Video unavailable. This video is private");
+    }
+
+    #[test]
     fn links() {
         assert!(is_link("https://www.youtube.com/watch?v=abcdefghijk"));
         assert!(is_link(" https://youtu.be/abcdefghijk "));
         assert!(!is_link("C:\\videos\\x.mp4"));
         assert!(!is_link("https://a b"));
+    }
+}
+
+#[cfg(test)]
+mod live {
+    /// PV_FETCH=<link> cargo test fetch_a_link -- --ignored --nocapture (downloads yt-dlp and Deno)
+    #[test]
+    #[ignore]
+    fn fetch_a_link() {
+        let Ok(url) = std::env::var("PV_FETCH") else { return };
+        let dir = std::env::temp_dir().join("keyfall-fetch-test");
+        let mut f = super::start(dir.clone(), "ffmpeg".into(), url, dir.join("tutorials"));
+        let t0 = std::time::Instant::now();
+        loop {
+            if let Some(r) = f.poll() {
+                println!("result: {r:?}");
+                break;
+            }
+            if t0.elapsed().as_secs() > 300 {
+                panic!("timed out: {}", f.status);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        println!("last status: {}", f.status);
+        for e in std::fs::read_dir(dir.join("tools")).unwrap().flatten() {
+            println!("tool: {}", e.path().display());
+        }
     }
 }

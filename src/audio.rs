@@ -1331,3 +1331,96 @@ mod tests {
         crate::log!("fuzz ok, peak {peak}");
     }
 }
+
+#[cfg(test)]
+mod track_tests {
+    use super::*;
+
+    /// 440 Hz for `secs` seconds, stereo, at 48 kHz.
+    fn tone(secs: f64) -> Arc<Track> {
+        let n = (48000.0 * secs) as usize;
+        let mut s = Vec::with_capacity(n * 2);
+        for i in 0..n {
+            let v = ((i as f64 / 48000.0 * 440.0 * std::f64::consts::TAU).sin() * 12000.0) as i16;
+            s.push(v);
+            s.push(v);
+        }
+        let t = Arc::new(Track::new(s, 48000));
+        t.ctl.playing.store(true, Ordering::Relaxed);
+        t
+    }
+
+    fn play(t: &Arc<Track>, secs: f64) -> Vec<f32> {
+        let mut p = TrackPlayer::new(t.clone());
+        let mut out = Vec::new();
+        let (mut l, mut r) = (vec![0.0; 512], vec![0.0; 512]);
+        while (out.len() as f64) < secs * 48000.0 {
+            p.render(&mut l, &mut r, 48000.0);
+            out.extend_from_slice(&l);
+        }
+        out
+    }
+
+    fn crossings(x: &[f32]) -> usize {
+        x.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count()
+    }
+
+    #[test]
+    fn plays_straight_at_normal_speed() {
+        let t = tone(3.0);
+        let out = play(&t, 1.0);
+        assert!((t.ctl.pos() - 1.0).abs() < 0.02, "{}", t.ctl.pos());
+        assert!((crossings(&out[..48000]) as i32 - 440).abs() <= 2);
+    }
+
+    #[test]
+    fn slowed_down_keeps_its_pitch() {
+        let t = tone(3.0);
+        t.ctl.set_speed(0.5);
+        let out = play(&t, 2.0);
+        // two seconds played cover one second of the video
+        assert!((t.ctl.pos() - 1.0).abs() < 0.08, "{}", t.ctl.pos());
+        // and the tone is still 440 Hz (skip the start while the first grains fill in)
+        let c = crossings(&out[9600..9600 + 48000]);
+        assert!((c as i32 - 440).abs() <= 6, "{c}");
+        let rms = (out[9600..57600].iter().map(|x| x * x).sum::<f32>() / 48000.0).sqrt();
+        assert!(rms > 0.2, "{rms}"); // no big dips where grains overlap
+    }
+
+    #[test]
+    fn jumps() {
+        let t = tone(5.0);
+        t.ctl.seek(3.0);
+        let _ = play(&t, 0.5);
+        assert!((t.ctl.pos() - 3.5).abs() < 0.02, "{}", t.ctl.pos());
+    }
+}
+
+#[cfg(test)]
+mod stretch_sample {
+    /// PV_STRETCH_IN=raw.s16 PV_STRETCH_OUT=out.wav PV_STRETCH_SPEED=0.6 cargo test write_stretched -- --ignored
+    #[test]
+    #[ignore]
+    fn write_stretched() {
+        use super::*;
+        let (Ok(i), Ok(o)) = (std::env::var("PV_STRETCH_IN"), std::env::var("PV_STRETCH_OUT")) else { return };
+        let speed: f32 = std::env::var("PV_STRETCH_SPEED").ok().and_then(|v| v.parse().ok()).unwrap_or(0.6);
+        let raw = std::fs::read(i).unwrap();
+        let s: Vec<i16> = raw.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        let secs = s.len() as f64 / 2.0 / 48000.0;
+        let t = Arc::new(Track::new(s, 48000));
+        t.ctl.playing.store(true, Ordering::Relaxed);
+        t.ctl.set_speed(speed);
+        let mut p = TrackPlayer::new(t.clone());
+        let (mut l, mut r) = (vec![0.0; 512], vec![0.0; 512]);
+        let mut out = Vec::new();
+        while (out.len() as f64) < secs / speed as f64 * 48000.0 * 2.0 {
+            p.render(&mut l, &mut r, 48000.0);
+            for k in 0..512 {
+                out.push((l[k] * 32767.0) as i16);
+                out.push((r[k] * 32767.0) as i16);
+            }
+        }
+        write_wav(std::path::Path::new(&o), &out).unwrap();
+    }
+}

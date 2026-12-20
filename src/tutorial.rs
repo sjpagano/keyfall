@@ -554,10 +554,12 @@ pub fn lined_up(k: &VideoKeys, aspect: f32, lay: &Layout, first_key: u8) -> ([f3
 /// The whole video fitted into the screen above the keyboard (while lining up by hand), and the
 /// rectangle (px) it fills.
 pub fn fitted(aspect: f32, lay: &Layout) -> (([f32; 2], [f32; 2]), [f32; 4]) {
-    let (aw, ah) = (lay.w * 0.92, (lay.edge * 0.9).max(10.0));
+    // room above for the instructions card, below for the play bar
+    let (top, bottom) = ((lay.edge * 0.1).max(80.0), (lay.edge * 0.15).max(100.0));
+    let (aw, ah) = (lay.w * 0.92, (lay.edge - top - bottom).max(10.0));
     let (dw, dh) = if aw / ah > aspect { (ah * aspect, ah) } else { (aw, aw / aspect) };
     let ox = (lay.w - dw) / 2.0;
-    let oy = (lay.edge - dh) / 2.0;
+    let oy = top + (ah - dh) / 2.0;
     (([lay.w / dw, lay.h / dh], [-ox / dw, -oy / dh]), [ox, oy, dw, dh])
 }
 
@@ -655,11 +657,12 @@ impl Tutorial {
     }
 
     /// Move the clock on; returns the picture to show, if a new one is due.
-    pub fn tick(&mut self, dt: f64, audio_running: bool) -> Option<Vec<u8>> {
+    pub fn tick(&mut self, audio_running: bool) -> Option<Vec<u8>> {
         if let Some(t) = self.pending_seek {
             if self.last_restart.elapsed().as_secs_f64() > 0.12 {
                 self.pending_seek = None;
                 self.restart_video(t);
+                self.audio_seen = (self.pos, Instant::now());
             }
         }
         let clock = self.sound_clock(audio_running).map(|t| t.ctl.pos());
@@ -673,7 +676,8 @@ impl Tutorial {
                     let ahead = (self.audio_seen.1.elapsed().as_secs_f64() * self.speed).min(0.08);
                     self.pos = self.audio_seen.0 + ahead;
                 }
-                None => self.pos += dt * self.speed,
+                // no sound to follow: the wall clock (frame times can be uneven or capped)
+                None => self.pos = self.audio_seen.0 + self.audio_seen.1.elapsed().as_secs_f64() * self.speed,
             }
             if self.pos >= self.info.duration {
                 self.pos = self.info.duration;
@@ -703,6 +707,7 @@ impl Tutorial {
 
     pub fn set_speed(&mut self, v: f64) {
         self.speed = v.clamp(0.25, 2.0);
+        self.audio_seen = (self.pos, Instant::now());
         if let Some(t) = &self.track {
             t.ctl.set_speed(self.speed as f32);
         }
@@ -873,5 +878,26 @@ mod real_videos {
             let img = super::grab(ff, &f, t, &info).unwrap();
             println!("t={t:.1}: {:?}", super::detect_keys(&img, w as usize, h as usize));
         }
+    }
+}
+
+#[cfg(test)]
+mod clock_check {
+    /// PV_DETECT=video.mp4 cargo test clock_follows_the_wall -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn clock_follows_the_wall() {
+        let Ok(f) = std::env::var("PV_DETECT") else { return };
+        let mut t = super::Tutorial::open(std::path::Path::new("ffmpeg"), &f, 48000, 0.0).unwrap();
+        t.set_playing(true);
+        let start = std::time::Instant::now();
+        let mut frames = 0;
+        while start.elapsed().as_secs_f64() < 3.0 {
+            if t.tick(false).is_some() {
+                frames += 1;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        println!("pos {:.3} after {:.3}s, {frames} frames", t.pos(), start.elapsed().as_secs_f64());
     }
 }

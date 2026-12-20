@@ -169,6 +169,8 @@ struct App {
     /// fetching a tutorial video from a link
     fetch: Option<ytdl::Fetch>,
     fetch_msg: String,
+    /// a video asked for while ffmpeg is still being looked for (opened at start)
+    pending_tutorial: Option<String>,
 }
 
 /// `--demo`: plays a looping chord pattern as if from a keyboard, to preview effects without one.
@@ -340,6 +342,7 @@ impl App {
             tutorial_loop: None,
             fetch: None,
             fetch_msg: String::new(),
+            pending_tutorial: None,
         }
     }
 
@@ -1967,7 +1970,7 @@ impl App {
             }
         }
 
-        self.tutorial_frame(dt as f64, w, h);
+        self.tutorial_frame(w, h);
         let has_bg = has_bg || self.tutorial.as_ref().is_some_and(|t| t.shown);
 
         // 4. simulate, build, render
@@ -2060,6 +2063,10 @@ impl App {
 impl App {
     fn open_tutorial(&mut self, path: &str) {
         let Some(ff) = self.ffmpeg.clone() else {
+            if self.ffmpeg_rx.is_some() || self.ffmpeg_dl.is_some() {
+                self.pending_tutorial = Some(path.to_string());
+                return;
+            }
             self.fetch_msg = "Videos need ffmpeg (free). Get it below.".into();
             self.flash("Tutorial videos need ffmpeg: Menu > Learn > Videos".into());
             self.panel.set_tab("videos");
@@ -2167,6 +2174,7 @@ impl App {
         let on = !t.playing;
         t.set_playing(on);
         let pos = t.pos();
+        log!("Tutorial {} at {pos:.2}", if on { "plays" } else { "paused" });
         if !on {
             if let Some(p) = self.s.tutorial.videos.get_mut(&t.path) {
                 p.last_pos = pos;
@@ -2289,8 +2297,13 @@ impl App {
     }
 
     /// Each frame: sound, keyboard finding, the loop, and the picture lined up with the keys.
-    fn tutorial_frame(&mut self, dt: f64, w: f32, h: f32) {
+    fn tutorial_frame(&mut self, w: f32, h: f32) {
         self.poll_fetch();
+        if self.pending_tutorial.is_some() && self.ffmpeg_rx.is_none() && self.ffmpeg_dl.is_none() {
+            if let Some(p) = self.pending_tutorial.take() {
+                self.open_tutorial(&p);
+            }
+        }
         let rate = self.audio.sample_rate();
         let running = self.audio.running();
         let Some(t) = self.tutorial.as_mut() else { return };
@@ -2333,7 +2346,7 @@ impl App {
                 t.seek(a, true);
             }
         }
-        let frame = t.tick(dt, running);
+        let frame = t.tick(running);
         let aspect = t.info.aspect();
         let (fw, fh) = t.info.decode_size();
         let calibrating = t.calibrating || prefs.keys.is_none();
