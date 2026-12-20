@@ -299,9 +299,12 @@ fn fs_shafts(v: V) -> @location(0) vec4<f32> {
     return vec4<f32>(acc * (p.intensity / f32(SHAFT_STEPS)), 1.0);
 }
 
-// Background picture, "cover" fit. dir = visible uv span, intensity = brightness.
+// Background picture: picture uv = screen uv * dir + texel ("cover" fit, or a tutorial video lined
+// up with the keyboard). Outside the picture is black. intensity = brightness.
 @fragment
 fn fs_image(v: V) -> @location(0) vec4<f32> {
-    let uv = vec2<f32>(0.5) + (v.uv - vec2<f32>(0.5)) * p.dir;
-    return vec4<f32>(textureSample(ta, s, uv).rgb * p.intensity, 1.0);
+    let uv = v.uv * p.dir + p.texel;
+    let c = textureSampleLevel(ta, s, clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
+    let inside = all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0));
+    return vec4<f32>(select(vec3<f32>(0.0), c * p.intensity, inside), 1.0);
 }

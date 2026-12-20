@@ -20,6 +20,8 @@ mod gfx;
 mod learn;
 mod export;
 mod bgvideo;
+mod tutorial;
+mod ytdl;
 mod updater;
 mod library;
 mod midi_ble;
@@ -160,6 +162,13 @@ struct App {
     bands: Vec<(u8, Scene, DrawList)>,
     /// my band's draw list while stacked
     band_list: DrawList,
+    /// learning from a tutorial video
+    tutorial: Option<tutorial::Tutorial>,
+    /// the stretch the tutorial loops over (between two checkpoints)
+    tutorial_loop: Option<(f64, f64)>,
+    /// fetching a tutorial video from a link
+    fetch: Option<ytdl::Fetch>,
+    fetch_msg: String,
 }
 
 /// `--demo`: plays a looping chord pattern as if from a keyboard, to preview effects without one.
@@ -327,6 +336,10 @@ impl App {
             my_presses: Vec::new(),
             bands: Vec::new(),
             band_list: DrawList::default(),
+            tutorial: None,
+            tutorial_loop: None,
+            fetch: None,
+            fetch_msg: String::new(),
         }
     }
 
@@ -392,7 +405,7 @@ impl App {
             self.ui_ctx.set_zoom_factor(self.s.display.ui_scale.clamp(0.5, 3.0));
             self.applied_display = self.s.display.clone();
         }
-        if self.s.background.image != self.bg_requested && self.gfx.is_some() {
+        if self.s.background.image != self.bg_requested && self.gfx.is_some() && self.tutorial.is_none() {
             self.bg_requested = self.s.background.image.clone();
             let path = self.bg_requested.clone();
             self.bg_video = None;
@@ -431,7 +444,7 @@ impl App {
                 });
             }
         }
-        if let (Some(v), Some(g)) = (&self.bg_video, self.gfx.as_mut()) {
+        if let (Some(v), Some(g), None) = (&self.bg_video, self.gfx.as_mut(), &self.tutorial) {
             if let Some(frame) = v.latest() {
                 g.update_background(bgvideo::W, bgvideo::H, &frame);
             }
@@ -619,6 +632,7 @@ impl App {
             "png" | "jpg" | "jpeg" | "webp" | "bmp" => {
                 self.s.background.image = path.to_string_lossy().into_owned();
             }
+            _ if tutorial::is_video(&path) => self.open_tutorial(&path.to_string_lossy()),
             "zip" => match library::install_pack(&self.mgr.base_dir, &path) {
                 Ok((name, n)) => {
                     self.panel.rescan_library();
@@ -658,6 +672,9 @@ impl App {
     }
 
     fn set_song(&mut self, song: Song) {
+        if self.tutorial.is_some() {
+            self.close_tutorial();
+        }
         self.song_path = None;
         self.song_base = Some(song.clone());
         self.applied_transpose = self.s.playback.transpose;
@@ -1157,6 +1174,31 @@ impl App {
             }
             UiAction::TogetherLeave => self.net.leave(),
             UiAction::PracticeRestart => self.trainer.restart(),
+            UiAction::TutorialOpen(p) => self.open_tutorial(&p.to_string_lossy()),
+            UiAction::TutorialFetch(url) => self.fetch_tutorial(url),
+            UiAction::TutorialCancelFetch => {
+                self.fetch = None;
+                self.fetch_msg = "Download stopped".into();
+            }
+            UiAction::TutorialClose => self.close_tutorial(),
+            UiAction::TutorialPlayPause => self.tutorial_play_pause(),
+            UiAction::TutorialSeek(t, done) => {
+                if let Some(tu) = self.tutorial.as_mut() {
+                    tu.seek(t, done);
+                }
+            }
+            UiAction::TutorialAddCheckpoint => self.add_checkpoint(),
+            UiAction::TutorialLoop => self.toggle_tutorial_loop(),
+            UiAction::TutorialDetect => {
+                if let Some(tu) = self.tutorial.as_mut() {
+                    tu.detect();
+                }
+            }
+            UiAction::TutorialCalibrate(on) => {
+                if let Some(tu) = self.tutorial.as_mut() {
+                    tu.calibrating = on;
+                }
+            }
             UiAction::ApplyPreset(i) => self.apply_preset(Some(i)),
             UiAction::SavePreset(name) => match self.mgr.save_preset(&self.s, &name) {
                 Ok(p) => self.flash(format!("saved preset {}", p.display())),
@@ -1498,6 +1540,9 @@ impl App {
     }
 
     fn key(&mut self, _el: &ActiveEventLoop, key: Key) {
+        if self.tutorial.is_some() && self.tutorial_key(&key) {
+            return;
+        }
         match key {
             // Esc only ever backs out (of fullscreen); closing the app is the window's X
             Key::Named(NamedKey::Escape) if self.panel.show_keys => self.panel.show_keys = false,
@@ -1652,6 +1697,12 @@ impl App {
             band_labels,
             keys_bottom,
             theory: self.theory_view(),
+            tutorial: {
+                let sz = window.inner_size();
+                self.tutorial_view(sz.width.max(1) as f32, sz.height.max(1) as f32, self.ui_ctx.pixels_per_point().max(0.1))
+            },
+            fetch: self.fetch.as_ref().map(|f| (f.status.clone(), f.progress)),
+            fetch_msg: self.fetch_msg.clone(),
         };
         let mut acts = Vec::new();
         let panel = &mut self.panel;
@@ -1916,6 +1967,9 @@ impl App {
             }
         }
 
+        self.tutorial_frame(dt as f64, w, h);
+        let has_bg = has_bg || self.tutorial.as_ref().is_some_and(|t| t.shown);
+
         // 4. simulate, build, render
         if self.bands.is_empty() {
             let lay = Layout::new(&self.s, w, h);
@@ -1999,6 +2053,322 @@ impl App {
         self.lat_n = 0;
         self.lat_max = 0.0;
         self.stat_t = Instant::now();
+    }
+}
+
+/// Learning from a tutorial video.
+impl App {
+    fn open_tutorial(&mut self, path: &str) {
+        let Some(ff) = self.ffmpeg.clone() else {
+            self.fetch_msg = "Videos need ffmpeg (free). Get it below.".into();
+            self.flash("Tutorial videos need ffmpeg: Menu > Learn > Videos".into());
+            self.panel.set_tab("videos");
+            self.panel.open = true;
+            return;
+        };
+        if self.tutorial.is_some() {
+            self.close_tutorial();
+        }
+        // a song and a video don't play at once
+        self.stop_song_sound();
+        self.player = None;
+        self.learn = None;
+        self.bg_video = None;
+        let prefs = self.s.tutorial.videos.entry(path.to_string()).or_default();
+        if prefs.title.is_empty() {
+            prefs.title = tutorial::title_of(path);
+        }
+        let (start, speed, need_keys) = (prefs.last_pos, prefs.speed, prefs.keys.is_none());
+        match tutorial::Tutorial::open(&ff, path, self.audio.sample_rate(), start) {
+            Ok(mut t) => {
+                log!("Tutorial: {path} ({:.0}s, {}x{}, {:.2} fps, sound: {})", t.info.duration, t.info.w, t.info.h, t.info.fps, t.info.audio);
+                t.set_speed(speed);
+                if need_keys {
+                    t.detect();
+                }
+                if let Some(g) = self.gfx.as_mut() {
+                    g.set_background(None);
+                }
+                self.tutorial = Some(t);
+                self.tutorial_loop = None;
+                let r = &mut self.s.tutorial.recent;
+                r.retain(|x| x != path);
+                r.insert(0, path.to_string());
+                r.truncate(12);
+                self.fetch_msg.clear();
+                self.flash(if need_keys { "Finding the keyboard in the video...".into() } else { "Press Space to play".into() });
+            }
+            Err(e) => {
+                self.fetch_msg = format!("Couldn't open that video: {e}");
+                self.flash(self.fetch_msg.clone());
+            }
+        }
+    }
+
+    fn close_tutorial(&mut self) {
+        let Some(t) = self.tutorial.take() else { return };
+        if let Some(p) = self.s.tutorial.videos.get_mut(&t.path) {
+            p.last_pos = t.pos();
+        }
+        self.audio.set_track(None);
+        self.tutorial_loop = None;
+        self.scene.video_bg = false;
+        if let Some(g) = self.gfx.as_mut() {
+            g.image_view = None;
+            g.set_background(None);
+        }
+        // the look's own background picture or video comes back
+        self.bg_requested = "\u{0}".into();
+    }
+
+    fn fetch_tutorial(&mut self, url: String) {
+        let url = url.trim().to_string();
+        if !ytdl::is_link(&url) {
+            self.fetch_msg = "That doesn't look like a link (it should start with https://)".into();
+            return;
+        }
+        let Some(ff) = self.ffmpeg.clone() else {
+            self.fetch_msg = "Videos need ffmpeg (free). Get it below.".into();
+            return;
+        };
+        // fetched before: open the copy already here
+        if let Some((p, _)) = self.s.tutorial.videos.iter().find(|(p, v)| v.url == url && Path::new(p).is_file()) {
+            let p = p.clone();
+            self.open_tutorial(&p);
+            return;
+        }
+        let f = Path::new(&self.s.tutorial.folder);
+        let folder = if f.is_absolute() { f.to_path_buf() } else { self.mgr.base_dir.join(f) };
+        self.fetch_msg.clear();
+        self.fetch = Some(ytdl::start(self.mgr.base_dir.clone(), ff, url, folder));
+    }
+
+    fn poll_fetch(&mut self) {
+        let Some(f) = self.fetch.as_mut() else { return };
+        let Some(r) = f.poll() else { return };
+        let url = f.url.clone();
+        self.fetch = None;
+        match r {
+            Ok(p) => {
+                let ps = p.to_string_lossy().into_owned();
+                log!("Fetched {url} -> {ps}");
+                self.s.tutorial.videos.entry(ps.clone()).or_default().url = url;
+                self.open_tutorial(&ps);
+            }
+            Err(e) => {
+                log!("Fetch {url}: {e}");
+                self.fetch_msg = format!("Couldn't get that video: {e}");
+            }
+        }
+    }
+
+    fn tutorial_play_pause(&mut self) {
+        let Some(t) = self.tutorial.as_mut() else { return };
+        let on = !t.playing;
+        t.set_playing(on);
+        let pos = t.pos();
+        if !on {
+            if let Some(p) = self.s.tutorial.videos.get_mut(&t.path) {
+                p.last_pos = pos;
+            }
+        }
+    }
+
+    fn tutorial_prefs(&mut self) -> Option<&mut settings::VideoPrefs> {
+        let path = self.tutorial.as_ref()?.path.clone();
+        Some(self.s.tutorial.videos.entry(path).or_default())
+    }
+
+    fn add_checkpoint(&mut self) {
+        let Some(pos) = self.tutorial.as_ref().map(|t| t.pos()) else { return };
+        let Some(p) = self.tutorial_prefs() else { return };
+        if let Some(i) = p.checkpoints.iter().position(|c| (c.t - pos).abs() < 0.3) {
+            let n = p.checkpoints[i].name.clone();
+            self.flash(format!("Already a checkpoint here{}", if n.is_empty() { String::new() } else { format!(": {n}") }));
+            return;
+        }
+        let i = p.checkpoints.partition_point(|c| c.t < pos);
+        p.checkpoints.insert(i, settings::Checkpoint { t: pos, name: String::new() });
+        let n = p.checkpoints.len();
+        self.flash(format!("Checkpoint {} at {} (press {} to jump back here)", i + 1, ui::mmss(pos), if i < 9 { (i + 1).to_string() } else { "Page Up".into() }));
+        let _ = n;
+    }
+
+    /// Jump to the checkpoint before (-1) or after (+1) the play position, or the n-th (0-based).
+    fn jump_checkpoint(&mut self, dir: i32, nth: Option<usize>) {
+        let Some(pos) = self.tutorial.as_ref().map(|t| t.pos()) else { return };
+        let cps: Vec<f64> = self.tutorial_prefs().map(|p| p.checkpoints.iter().map(|c| c.t).collect()).unwrap_or_default();
+        let target = match nth {
+            Some(i) => cps.get(i).copied(),
+            // going back from just after a checkpoint goes to the one before it, so it can be pressed again
+            None if dir < 0 => cps.iter().rev().find(|&&t| t < pos - 0.6).copied().or(Some(0.0)),
+            None => cps.iter().find(|&&t| t > pos + 0.05).copied(),
+        };
+        match target {
+            Some(t) => {
+                if let Some(tu) = self.tutorial.as_mut() {
+                    tu.seek(t, true);
+                }
+            }
+            None if nth.is_some() => self.flash(format!("No checkpoint {} yet (press M to add one)", nth.unwrap_or(0) + 1)),
+            None => {}
+        }
+    }
+
+    fn toggle_tutorial_loop(&mut self) {
+        if self.tutorial_loop.take().is_some() {
+            self.flash("Loop off".into());
+            return;
+        }
+        let Some((pos, dur)) = self.tutorial.as_ref().map(|t| (t.pos(), t.duration())) else { return };
+        let cps: Vec<f64> = self.tutorial_prefs().map(|p| p.checkpoints.iter().map(|c| c.t).collect()).unwrap_or_default();
+        let a = cps.iter().rev().find(|&&t| t <= pos + 0.05).copied().unwrap_or(0.0);
+        let b = cps.iter().find(|&&t| t > pos + 0.05).copied().unwrap_or(dur);
+        if b - a < 0.5 {
+            self.flash("Add checkpoints around the part to loop (M)".into());
+            return;
+        }
+        self.tutorial_loop = Some((a, b));
+        self.flash(format!("Looping {} to {} (L to stop)", ui::mmss(a), ui::mmss(b)));
+    }
+
+    /// Keys while a tutorial video is open. True when the key was used.
+    fn tutorial_key(&mut self, key: &Key) -> bool {
+        let shift = self.mods.shift_key();
+        let ctrl = self.mods.control_key();
+        let Some((pos, fps)) = self.tutorial.as_ref().map(|t| (t.pos(), t.info.fps)) else { return false };
+        let seek = |app: &mut Self, t: f64| {
+            if let Some(tu) = app.tutorial.as_mut() {
+                tu.seek(t, true);
+            }
+        };
+        match key {
+            Key::Named(NamedKey::Space) => self.tutorial_play_pause(),
+            Key::Named(NamedKey::ArrowLeft) => seek(self, pos - if ctrl { 0.2 } else if shift { 1.0 } else { 5.0 }),
+            Key::Named(NamedKey::ArrowRight) => seek(self, pos + if ctrl { 0.2 } else if shift { 1.0 } else { 5.0 }),
+            Key::Named(NamedKey::Home) => seek(self, self.tutorial_loop.map_or(0.0, |l| l.0)),
+            Key::Named(NamedKey::PageUp) => self.jump_checkpoint(-1, None),
+            Key::Named(NamedKey::PageDown) => self.jump_checkpoint(1, None),
+            Key::Named(NamedKey::Backspace) => self.jump_checkpoint(-1, None),
+            Key::Named(NamedKey::ArrowUp) | Key::Named(NamedKey::ArrowDown) => {
+                const STEPS: [f64; 8] = [0.25, 0.4, 0.5, 0.6, 0.75, 0.9, 1.0, 1.25];
+                let sp = self.tutorial.as_ref().map_or(1.0, |t| t.speed);
+                let v = if matches!(key, Key::Named(NamedKey::ArrowUp)) {
+                    STEPS.iter().copied().find(|v| *v > sp + 0.001).unwrap_or(1.25)
+                } else {
+                    STEPS.iter().rev().copied().find(|v| *v < sp - 0.001).unwrap_or(0.25)
+                };
+                if let Some(p) = self.tutorial_prefs() {
+                    p.speed = v;
+                }
+                self.flash(format!("Speed {:.0}%", v * 100.0));
+            }
+            Key::Character(c) => match c.to_lowercase().as_str() {
+                "m" => self.add_checkpoint(),
+                "l" => self.toggle_tutorial_loop(),
+                "," | "<" => {
+                    if let Some(t) = self.tutorial.as_mut() {
+                        t.set_playing(false);
+                    }
+                    seek(self, pos - 1.0 / fps);
+                }
+                "." | ">" => {
+                    if let Some(t) = self.tutorial.as_mut() {
+                        t.set_playing(false);
+                    }
+                    seek(self, pos + 1.0 / fps);
+                }
+                "[" => self.jump_checkpoint(-1, None),
+                "]" => self.jump_checkpoint(1, None),
+                d if d.len() == 1 && ("1"..="9").contains(&d) => self.jump_checkpoint(0, Some(d.parse::<usize>().unwrap_or(1) - 1)),
+                _ => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+
+    /// Each frame: sound, keyboard finding, the loop, and the picture lined up with the keys.
+    fn tutorial_frame(&mut self, dt: f64, w: f32, h: f32) {
+        self.poll_fetch();
+        let rate = self.audio.sample_rate();
+        let running = self.audio.running();
+        let Some(t) = self.tutorial.as_mut() else { return };
+        if let Some(track) = t.poll_audio(rate) {
+            self.audio.set_track(Some(track));
+        }
+        let mut detected = None;
+        if let Some(rx) = &t.detect_rx {
+            if let Ok(r) = rx.try_recv() {
+                detected = Some(r);
+            }
+        }
+        if let Some(r) = detected {
+            t.detect_rx = None;
+            let path = t.path.clone();
+            match r {
+                Some(k) => {
+                    log!("Tutorial keyboard: {k:?}");
+                    t.calibrating = false;
+                    self.s.tutorial.videos.entry(path).or_default().keys = Some(k);
+                    self.flash(format!("Keyboard found ({} to {}). Press Space to play", ui::note_name(k.lo), ui::note_name(k.hi)));
+                }
+                None => {
+                    t.calibrating = true;
+                    self.panel.set_tab("videos");
+                    self.panel.open = true;
+                    self.flash("Couldn't find the keyboard: drag the lines onto it".into());
+                }
+            }
+        }
+        let Some(t) = self.tutorial.as_mut() else { return };
+        let prefs = self.s.tutorial.videos.get(&t.path).cloned().unwrap_or_default();
+        if (prefs.speed - t.speed).abs() > 1e-6 {
+            t.set_speed(prefs.speed);
+        }
+        t.set_volume(self.s.tutorial.volume);
+        // the loop: back to its start at its end
+        if let Some((a, b)) = self.tutorial_loop {
+            if t.playing && t.pos() >= b - 0.01 {
+                t.seek(a, true);
+            }
+        }
+        let frame = t.tick(dt, running);
+        let aspect = t.info.aspect();
+        let (fw, fh) = t.info.decode_size();
+        let calibrating = t.calibrating || prefs.keys.is_none();
+        self.scene.video_bg = true;
+        let lay = Layout::new(&self.s, w, h);
+        let view = if calibrating { tutorial::fitted(aspect, &lay).0 } else { tutorial::lined_up(&prefs.keys.unwrap(), aspect, &lay, self.s.layout.first_key) };
+        let k = self.s.tutorial.brightness.clamp(0.0, 1.5);
+        if let Some(g) = self.gfx.as_mut() {
+            if let Some(f) = frame {
+                g.update_background(fw, fh, &f);
+            }
+            g.image_view = Some((view.0, view.1, k));
+        }
+    }
+
+    fn tutorial_view(&self, ww: f32, wh: f32, ppp: f32) -> Option<ui::TutorialView> {
+        let t = self.tutorial.as_ref()?;
+        let prefs = self.s.tutorial.videos.get(&t.path);
+        let lay = Layout::new(&self.s, ww, wh);
+        let calibrating = t.calibrating || prefs.is_none_or(|p| p.keys.is_none());
+        let r = tutorial::fitted(t.info.aspect(), &lay).1;
+        Some(ui::TutorialView {
+            path: t.path.clone(),
+            title: prefs.map(|p| p.title.clone()).unwrap_or_default(),
+            pos: t.pos(),
+            duration: t.duration(),
+            playing: t.playing,
+            loading_sound: t.loading_sound(),
+            no_sound: !t.info.audio || t.audio_failed || !self.audio.running(),
+            detecting: t.detect_rx.is_some(),
+            calibrating,
+            video_rect: egui::Rect::from_min_size(egui::pos2(r[0] / ppp, r[1] / ppp), egui::vec2(r[2] / ppp, r[3] / ppp)),
+            loop_range: self.tutorial_loop,
+            busy: t.busy(),
+        })
     }
 }
 

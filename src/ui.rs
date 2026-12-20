@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::Instant;
 
+mod tutorial_ui;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Presets,
@@ -27,9 +29,10 @@ enum Tab {
     Together,
     About,
     Scales,
+    Videos,
 }
 
-const TABS: [(Tab, &str); 15] = [
+const TABS: [(Tab, &str); 16] = [
     (Tab::Presets, "Looks"),
     (Tab::Notes, "Notes"),
     (Tab::Colors, "Colors"),
@@ -39,6 +42,7 @@ const TABS: [(Tab, &str); 15] = [
     (Tab::Playback, "Songs"),
     (Tab::Learn, "Learn"),
     (Tab::Scales, "Scales and chords"),
+    (Tab::Videos, "Videos"),
     (Tab::Clips, "Clips"),
     (Tab::Together, "Play together"),
     (Tab::Sound, "Sound"),
@@ -51,7 +55,7 @@ const TABS: [(Tab, &str); 15] = [
 const GROUPS: [(&str, Icon, &[Tab]); 7] = [
     ("Looks", Icon::Look, &[Tab::Presets, Tab::Notes, Tab::Colors, Tab::Keyboard, Tab::Effects, Tab::Background]),
     ("Songs", Icon::Song, &[Tab::Playback]),
-    ("Learn", Icon::Learn, &[Tab::Learn, Tab::Scales]),
+    ("Learn", Icon::Learn, &[Tab::Learn, Tab::Videos, Tab::Scales]),
     ("Clips", Icon::Clip, &[Tab::Clips]),
     ("Together", Icon::People, &[Tab::Together]),
     ("Sound", Icon::Sound, &[Tab::Sound, Tab::Devices]),
@@ -89,6 +93,7 @@ enum Pick {
     Midi,
     Image,
     Folder,
+    Video,
 }
 
 pub enum UiAction {
@@ -131,6 +136,40 @@ pub enum UiAction {
     TogetherLeave,
     /// start the scale / arpeggio run over
     PracticeRestart,
+    /// learn from a tutorial video file
+    TutorialOpen(PathBuf),
+    /// fetch a tutorial video from a link, then open it
+    TutorialFetch(String),
+    TutorialCancelFetch,
+    TutorialClose,
+    TutorialPlayPause,
+    /// jump in the video (seconds; false while still dragging along the bar)
+    TutorialSeek(f64, bool),
+    TutorialAddCheckpoint,
+    TutorialLoop,
+    /// look for the keyboard in the video again
+    TutorialDetect,
+    /// line up the keyboard by hand on/off
+    TutorialCalibrate(bool),
+}
+
+/// The open tutorial video, for the menu and its play bar.
+pub struct TutorialView {
+    pub path: String,
+    pub title: String,
+    pub pos: f64,
+    pub duration: f64,
+    pub playing: bool,
+    pub loading_sound: bool,
+    pub no_sound: bool,
+    pub detecting: bool,
+    /// the whole video is shown (fitted above the keys) to line the keyboard up by hand
+    pub calibrating: bool,
+    /// where the fitted video is (points)
+    pub video_rect: egui::Rect,
+    pub loop_range: Option<(f64, f64)>,
+    /// a jump is waiting for its first picture
+    pub busy: bool,
 }
 
 /// Update / download state for the menu.
@@ -203,6 +242,10 @@ pub struct UiInfo {
     pub band_labels: Vec<(String, [u8; 3], f32)>,
     /// the chord wheel and scale practice
     pub theory: crate::practice_ui::TheoryView,
+    pub tutorial: Option<TutorialView>,
+    /// fetching a video from a link: (status, progress)
+    pub fetch: Option<(String, Option<f32>)>,
+    pub fetch_msg: String,
 }
 
 pub struct SettingsPanel {
@@ -353,6 +396,7 @@ impl SettingsPanel {
                     .set_title("Background picture or video"),
                 Pick::Folder => d.set_title("Add a folder of songs"),
                 Pick::Pack => d.add_filter("Song pack", &["zip"]).set_title("Add a song pack"),
+                Pick::Video => d.add_filter("Video", &["mp4", "mkv", "webm", "mov", "m4v", "avi", "wmv", "flv"]).set_title("Open a tutorial video"),
             };
             let picked = if matches!(what, Pick::Folder) { d.pick_folder() } else { d.pick_file() };
             let _ = tx.send((what, picked));
@@ -422,6 +466,7 @@ impl SettingsPanel {
                         Pick::Pack => acts.push(UiAction::OpenMidi(p)),
                         Pick::LearnFile => acts.push(UiAction::LearnSong(p)),
                         Pick::Image => s.background.image = ps,
+                        Pick::Video => acts.push(UiAction::TutorialOpen(p)),
                         Pick::Folder => {
                             if !s.library.folders.contains(&ps) {
                                 s.library.folders.push(ps);
@@ -482,7 +527,9 @@ impl SettingsPanel {
         }
         let recent = self.last_mouse_move.elapsed().as_secs_f32() < 2.5 || self.started.elapsed().as_secs_f32() < 6.0;
         let welcome = (info.show_welcome && !self.open) || self.show_keys;
-        if let (Some(song), false) = (&info.song, welcome) {
+        if info.tutorial.is_some() && !welcome {
+            self.tutorial_overlay(&ctx, scr, panel, s, info, &mut acts, recent);
+        } else if let (Some(song), false) = (&info.song, welcome) {
             if recent || self.song_bar_hover || !song.3 || self.open {
                 self.play_dock(&ctx, scr, panel, s, info, &mut acts);
             } else {
@@ -602,6 +649,7 @@ impl SettingsPanel {
                         Tab::Clips => self.tab_clips(ui, s, info, &mut acts),
                         Tab::Together => tab_together(ui, s, info, &mut acts),
                         Tab::Scales => crate::practice_ui::tab_scales(ui, s, info, &mut acts),
+                        Tab::Videos => self.tab_videos(ui, s, info, &mut acts),
                         Tab::About => tab_about(ui, info, s, &mut acts),
                     }
                 });
@@ -2595,7 +2643,7 @@ fn file_name(p: &str) -> String {
     Path::new(p).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string())
 }
 
-fn note_name(n: u8) -> String {
+pub(crate) fn note_name(n: u8) -> String {
     const N: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
     format!("{}{}", N[(n % 12) as usize], n as i32 / 12 - 1)
 }
@@ -2680,7 +2728,7 @@ fn seek_bar(ui: &mut Ui, pos: f64, dur: f64, drag: &mut Option<f64>, acts: &mut 
     shown
 }
 
-fn mmss(t: f64) -> String {
+pub(crate) fn mmss(t: f64) -> String {
     let t = t.max(0.0) as u64;
     format!("{}:{:02}", t / 60, t % 60)
 }

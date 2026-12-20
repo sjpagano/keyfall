@@ -234,6 +234,8 @@ struct Ripple {
 }
 
 pub struct Scene {
+    /// a tutorial video is the background: leave out the animated sky and stars
+    pub video_bg: bool,
     live: [Option<Held>; 128],
     /// which channels hold each live key (in a Play together room each player has a channel,
     /// so one person letting go never cuts off another holding the same key)
@@ -272,6 +274,7 @@ pub struct Scene {
 impl Scene {
     pub fn new() -> Self {
         Self {
+            video_bg: false,
             live: [None; 128],
             live_mask: [0; 128],
             sustain_mask: 0,
@@ -607,7 +610,7 @@ impl Scene {
             "caustics" | "underwater" => 6.0,
             _ => 0.0,
         };
-        if sky > 0.0 && s.background.intensity > 0.0 {
+        if sky > 0.0 && s.background.intensity > 0.0 && !self.video_bg {
             out.begin(if sky == 4.0 { Blend::Alpha } else { Blend::Add });
             let a = hex(&s.background.accent);
             let b = hex(&s.background.accent2);
@@ -628,7 +631,7 @@ impl Scene {
         }
 
         // stars
-        if !self.stars.is_empty() {
+        if !self.stars.is_empty() && !self.video_bg {
             out.begin(Blend::Add);
             let b = s.background.star_brightness;
             for st in &self.stars {

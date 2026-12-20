@@ -8,6 +8,7 @@
 use crate::settings::{AudioCfg, ReverbCfg};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -17,6 +18,65 @@ pub enum AudioCmd {
     Params(Box<AudioCfg>),
     /// Metronome tick: (accented downbeat, volume 0..1)
     Click(bool, f32),
+    /// A tutorial video's sound track to play along with the piano (None stops it).
+    Track(Option<Arc<Track>>),
+}
+
+/// A video's sound, decoded into memory, played by the audio thread. The audio thread is the clock
+/// the video follows: it publishes where it is, and the app reads that to pick the frame to show.
+pub struct Track {
+    /// interleaved stereo
+    pub samples: Vec<i16>,
+    pub rate: u32,
+    pub ctl: TrackCtl,
+}
+
+#[derive(Default)]
+pub struct TrackCtl {
+    pub playing: AtomicBool,
+    /// playback speed, f32 bits (below 1 the sound is slowed down without changing its pitch)
+    speed: AtomicU32,
+    /// volume, f32 bits
+    volume: AtomicU32,
+    /// seek requests: the position (f64 bits, seconds) and a counter bumped after writing it
+    seek_to: AtomicU64,
+    seek_gen: AtomicU32,
+    /// where the sound is now (f64 bits, seconds), written by the audio thread
+    pos: AtomicU64,
+    /// the audio thread has played this track at least once (so `pos` is live)
+    pub alive: AtomicBool,
+}
+
+impl TrackCtl {
+    pub fn set_speed(&self, v: f32) {
+        self.speed.store(v.clamp(0.1, 4.0).to_bits(), Ordering::Relaxed);
+    }
+    pub fn speed(&self) -> f32 {
+        f32::from_bits(self.speed.load(Ordering::Relaxed))
+    }
+    pub fn set_volume(&self, v: f32) {
+        self.volume.store(v.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
+    }
+    pub fn volume(&self) -> f32 {
+        f32::from_bits(self.volume.load(Ordering::Relaxed))
+    }
+    pub fn seek(&self, t: f64) {
+        self.seek_to.store(t.max(0.0).to_bits(), Ordering::Relaxed);
+        self.pos.store(t.max(0.0).to_bits(), Ordering::Relaxed);
+        self.seek_gen.fetch_add(1, Ordering::Release);
+    }
+    pub fn pos(&self) -> f64 {
+        f64::from_bits(self.pos.load(Ordering::Relaxed))
+    }
+}
+
+impl Track {
+    pub fn new(samples: Vec<i16>, rate: u32) -> Self {
+        let t = Self { samples, rate: rate.max(1), ctl: TrackCtl::default() };
+        t.ctl.set_speed(1.0);
+        t.ctl.set_volume(1.0);
+        t
+    }
 }
 
 #[derive(Clone)]
@@ -49,6 +109,7 @@ pub struct AudioEngine {
     cfg: Option<AudioCfg>,
     /// set by the audio thread after it had to drop a faulted synth
     need_synth: Arc<std::sync::atomic::AtomicBool>,
+    track: Option<Arc<Track>>,
     pub status: String,
 }
 
@@ -65,6 +126,7 @@ impl AudioEngine {
             loading: None,
             cfg: None,
             need_synth: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            track: None,
             status: "audio off".into(),
         }
     }
@@ -87,6 +149,17 @@ impl AudioEngine {
 
     pub fn sender(&self) -> AudioTx {
         AudioTx(self.tx.clone())
+    }
+
+    /// Sound is coming out (a device is open).
+    pub fn running(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    /// Play a tutorial video's sound track (None stops it). Kept across device changes.
+    pub fn set_track(&mut self, t: Option<Arc<Track>>) {
+        self.track = t.clone();
+        let _ = self.tx.send(AudioCmd::Track(t));
     }
 
     /// Apply (possibly changed) settings. Cheap to call on every settings reload.
@@ -221,6 +294,7 @@ impl AudioEngine {
 
         let rx = self.rx.clone();
         let mut dsp = Dsp::new(sample_rate as f32);
+        dsp.track = self.track.clone().map(TrackPlayer::new);
         let need_synth_flag = self.need_synth.clone();
         let err_fn = |e: cpal::Error| crate::log!("Audio stream: {e}");
         let build = |config: cpal::StreamConfig, mut dsp: Dsp| {
@@ -248,6 +322,7 @@ impl AudioEngine {
                 crate::log!("Audio: {}-frame buffer refused ({e}); using device default", cfg.buffer_frames);
                 config.buffer_size = cpal::BufferSize::Default;
                 dsp = Dsp::new(sample_rate as f32);
+                dsp.track = self.track.clone().map(TrackPlayer::new);
                 build(config, dsp).map_err(|e| e.to_string())?
             }
             Err(e) => return Err(e.to_string()),
@@ -282,6 +357,9 @@ struct Dsp {
     faults: u32,
     l: Vec<f32>,
     r: Vec<f32>,
+    track: Option<TrackPlayer>,
+    tl: Vec<f32>,
+    tr: Vec<f32>,
 }
 
 impl Dsp {
@@ -301,6 +379,9 @@ impl Dsp {
             faults: 0,
             l: vec![0.0; MAX_BLOCK],
             r: vec![0.0; MAX_BLOCK],
+            track: None,
+            tl: vec![0.0; MAX_BLOCK],
+            tr: vec![0.0; MAX_BLOCK],
         };
         d.set(AudioCfg::default());
         d
@@ -353,6 +434,7 @@ impl Dsp {
                     AudioCmd::Synth(s) => self.synth = Some(s),
                     AudioCmd::Params(c) => self.set(*c),
                     AudioCmd::Click(acc, v) => self.click = Some((0, if acc { 1760.0 } else { 1320.0 }, v.clamp(0.0, 1.0) * if acc { 0.5 } else { 0.35 })),
+                    AudioCmd::Track(t) => self.track = t.map(TrackPlayer::new),
                 }
             }
         }
@@ -382,6 +464,10 @@ impl Dsp {
                 self.reset_state();
                 self.faults += 1;
             }
+            let track_on = match self.track.as_mut() {
+                Some(tp) => tp.render(&mut self.tl[..n], &mut self.tr[..n], self.sr),
+                None => false,
+            };
             let (l, r) = (&mut self.l[..n], &mut self.r[..n]);
             let eq_on = self.cfg.eq_low_db.abs() > 0.05 || self.cfg.eq_high_db.abs() > 0.05;
             if eq_on {
@@ -424,6 +510,11 @@ impl Dsp {
                     a = soft_clip(a * self.lim_gain);
                     b = soft_clip(b * self.lim_gain);
                 }
+                if track_on {
+                    // the video's own sound: already mixed and mastered, so it skips the piano's effects
+                    a += self.tl[i];
+                    b += self.tr[i];
+                }
                 if let Some((k, f, amp)) = self.click.as_mut() {
                     // a short woodblock-like tick: sine with a fast decay, added after the limiter
                     let t = *k as f32 / self.sr;
@@ -446,6 +537,162 @@ impl Dsp {
                 }
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tutorial video sound: plays at any speed. At 1x it is read straight through; slower or faster it
+// is time-stretched (WSOLA: overlapping windowed grains, each one placed where it best continues
+// the last), so a slowed-down tutorial keeps its pitch.
+
+const GRAIN: usize = 2048;
+const HOP: usize = GRAIN / 2;
+/// how far (output samples) a grain may move to line up with the last one
+const TOL: usize = 480;
+
+struct TrackPlayer {
+    t: Arc<Track>,
+    /// position in the track, in track frames (the nominal one, ahead of what is heard by `ready`)
+    pos: f64,
+    gen: u32,
+    /// stretched sound ready to play
+    ready: std::collections::VecDeque<(f32, f32)>,
+    /// overlap-add accumulator, GRAIN long
+    ola: Vec<(f32, f32)>,
+    /// where the last grain would naturally continue (track frames); None = start afresh
+    nat: Option<f64>,
+    window: Vec<f32>,
+}
+
+impl TrackPlayer {
+    fn new(t: Arc<Track>) -> Self {
+        let pos = t.ctl.pos() * t.rate as f64;
+        let gen = t.ctl.seek_gen.load(Ordering::Acquire);
+        let window = (0..GRAIN).map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / GRAIN as f32).cos()).collect();
+        Self { t, pos, gen, ready: Default::default(), ola: vec![(0.0, 0.0); GRAIN], nat: None, window }
+    }
+
+    fn reset_stretch(&mut self) {
+        self.ready.clear();
+        self.ola.iter_mut().for_each(|x| *x = (0.0, 0.0));
+        self.nat = None;
+    }
+
+    /// The track at a fractional frame (linear interpolation), silence outside it.
+    #[inline]
+    fn at(&self, f: f64) -> (f32, f32) {
+        let s = &self.t.samples;
+        let n = s.len() / 2;
+        if f < 0.0 {
+            return (0.0, 0.0);
+        }
+        let i = f as usize;
+        if i + 1 >= n {
+            return (0.0, 0.0);
+        }
+        let k = (f - i as f64) as f32;
+        const SC: f32 = 1.0 / 32768.0;
+        let (a0, b0, a1, b1) = (s[2 * i] as f32, s[2 * i + 1] as f32, s[2 * i + 2] as f32, s[2 * i + 3] as f32);
+        ((a0 + (a1 - a0) * k) * SC, (b0 + (b1 - b0) * k) * SC)
+    }
+
+    #[inline]
+    fn mono(&self, f: f64) -> f32 {
+        let (a, b) = self.at(f);
+        a + b
+    }
+
+    /// One stretched grain: HOP samples more into `ready`.
+    fn grain(&mut self, step: f64, speed: f64) {
+        let target = self.pos;
+        let start = match self.nat {
+            None => target,
+            Some(nat) => {
+                // find the offset where this grain's start sounds most like the natural continuation
+                let mut best = (f32::MIN, 0i64);
+                let mut d = -(TOL as i64);
+                while d <= TOL as i64 {
+                    let s0 = target + d as f64 * step;
+                    let mut c = 0.0f32;
+                    let mut e = 1e-9f32;
+                    let mut i = 0;
+                    while i < HOP {
+                        let x = self.mono(s0 + i as f64 * step);
+                        c += x * self.mono(nat + i as f64 * step);
+                        e += x * x;
+                        i += 8;
+                    }
+                    let score = c / e.sqrt();
+                    if score > best.0 {
+                        best = (score, d);
+                    }
+                    d += 4;
+                }
+                target + best.1 as f64 * step
+            }
+        };
+        for i in 0..GRAIN {
+            let (a, b) = self.at(start + i as f64 * step);
+            let w = self.window[i];
+            self.ola[i].0 += a * w;
+            self.ola[i].1 += b * w;
+        }
+        self.ready.extend(self.ola[..HOP].iter().copied());
+        self.ola.copy_within(HOP.., 0);
+        self.ola[GRAIN - HOP..].iter_mut().for_each(|x| *x = (0.0, 0.0));
+        self.nat = Some(start + HOP as f64 * step);
+        self.pos += HOP as f64 * step * speed;
+    }
+
+    /// Fill l/r with the next stretch of the track. False when there is nothing to add.
+    fn render(&mut self, l: &mut [f32], r: &mut [f32], out_rate: f32) -> bool {
+        let t = self.t.clone();
+        let ctl = &t.ctl;
+        let rate = t.rate as f64;
+        let g = ctl.seek_gen.load(Ordering::Acquire);
+        if g != self.gen {
+            self.gen = g;
+            self.pos = f64::from_bits(ctl.seek_to.load(Ordering::Relaxed)) * rate;
+            self.reset_stretch();
+        }
+        ctl.alive.store(true, Ordering::Relaxed);
+        let len = (self.t.samples.len() / 2) as f64;
+        if !ctl.playing.load(Ordering::Relaxed) || self.pos >= len {
+            self.reset_stretch();
+            return false;
+        }
+        let speed = ctl.speed() as f64;
+        let vol = ctl.volume();
+        let step = rate / out_rate as f64;
+        if (speed - 1.0).abs() < 1e-3 && self.nat.is_none() {
+            for i in 0..l.len() {
+                let (a, b) = self.at(self.pos);
+                l[i] = a * vol;
+                r[i] = b * vol;
+                self.pos += step;
+            }
+            ctl.pos.store((self.pos / rate).to_bits(), Ordering::Relaxed);
+        } else {
+            if (speed - 1.0).abs() < 1e-3 {
+                // back to normal speed: carry on reading straight from what is being heard
+                let heard = self.pos - (self.ready.len() + GRAIN - HOP) as f64 * step;
+                self.reset_stretch();
+                self.pos = heard.max(0.0);
+                return self.render(l, r, out_rate);
+            }
+            for i in 0..l.len() {
+                if self.ready.is_empty() {
+                    self.grain(step, speed);
+                }
+                let (a, b) = self.ready.pop_front().unwrap_or((0.0, 0.0));
+                l[i] = a * vol;
+                r[i] = b * vol;
+            }
+            // what is heard lags the grain position by what is still queued
+            let lag = (self.ready.len() + GRAIN - HOP) as f64 * step * speed;
+            ctl.pos.store(((self.pos - lag).max(0.0) / rate).to_bits(), Ordering::Relaxed);
+        }
+        true
     }
 }
 

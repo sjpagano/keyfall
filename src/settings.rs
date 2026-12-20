@@ -36,6 +36,79 @@ pub struct Settings {
     pub library: LibraryCfg,
     pub together: TogetherCfg,
     pub theory: TheoryCfg,
+    pub tutorial: TutorialCfg,
+}
+
+/// Learning from a tutorial video: the video plays behind the notes with its keyboard lined up
+/// with yours.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TutorialCfg {
+    /// The video's sound, 0..2.
+    pub volume: f32,
+    /// The video's brightness, 0..1.5.
+    pub brightness: f32,
+    /// Where videos fetched from a link are saved (relative to the app folder unless absolute).
+    pub folder: String,
+    /// The link box's text.
+    pub last_url: String,
+    /// Videos opened lately, newest first.
+    pub recent: Vec<String>,
+    /// Each video's line-up, checkpoints and speed (by file path).
+    pub videos: std::collections::BTreeMap<String, VideoPrefs>,
+}
+impl Default for TutorialCfg {
+    fn default() -> Self {
+        Self { volume: 1.0, brightness: 1.0, folder: "tutorials".into(), last_url: String::new(), recent: Vec::new(), videos: Default::default() }
+    }
+}
+
+/// Where the keyboard is in a tutorial video. Edges are fractions of the video's width and
+/// height; `lo` and `hi` are the lowest and highest white keys shown (MIDI note numbers).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct VideoKeys {
+    /// left edge of the lowest white key
+    pub left: f32,
+    /// right edge of the highest white key
+    pub right: f32,
+    /// top of the keys, where the notes land
+    pub top: f32,
+    pub lo: u8,
+    pub hi: u8,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Checkpoint {
+    /// seconds into the video
+    pub t: f64,
+    pub name: String,
+}
+impl Default for Checkpoint {
+    fn default() -> Self {
+        Self { t: 0.0, name: String::new() }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct VideoPrefs {
+    pub title: String,
+    /// the link it came from, if any
+    pub url: String,
+    pub keys: Option<VideoKeys>,
+    /// sorted by time
+    pub checkpoints: Vec<Checkpoint>,
+    pub speed: f64,
+    /// where it was left
+    pub last_pos: f64,
+    /// replay the stretch between the checkpoints around the play position
+    pub loop_part: bool,
+}
+impl Default for VideoPrefs {
+    fn default() -> Self {
+        Self { title: String::new(), url: String::new(), keys: None, checkpoints: Vec::new(), speed: 1.0, last_pos: 0.0, loop_part: false }
+    }
 }
 
 /// The chord wheel and the scale, arpeggio and improvising trainers.
