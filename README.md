@@ -70,6 +70,12 @@ clips are kept.
   it, play it back, practice it or export it.
 - **Record** your playing to a MIDI file, and **export videos** (MP4) of any song with the current
   look and sound.
+- **Learn from a video**: paste a YouTube link or open a video file, and the tutorial plays behind
+  your keyboard, lined up so its falling notes land on your keys (Keyfall finds the keyboard in
+  the video; you can also drag it into place). Slow it down without changing the pitch, scrub,
+  jump by 5 s, 1 s or a frame, and set checkpoints to jump back to or loop between. Your keys
+  light up when the video's keys do, and can be made see-through so the player's hands show
+  through them. The play bar sits at the top, out of the notes' way. Links are fetched with yt-dlp, which is downloaded the first time. Menu > Learn > Videos.
 - **Play together**: host a room and send friends the invite link (or, on the same Wi-Fi, your
   address). Up to 4 players hear and see each other's notes, each in their own color with name tags,
   played on each computer's own piano so the only delay is the network. The host can open a song
@@ -90,6 +96,8 @@ clips are kept.
 | Left / Right / Home | Back 5 s / forward 5 s / start of the song |
 | Up / Down | Faster or slower falling notes |
 | F2 | Computer keyboard plays notes on or off |
+| M, 1 to 9, L | With a tutorial video open: add a checkpoint, jump to one, loop between them |
+| , and . | With a tutorial video open: one frame back or forward |
 | Letter and number keys | Play notes (while the computer keyboard is on) |
 
 ## Troubleshooting

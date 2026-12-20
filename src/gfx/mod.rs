@@ -287,6 +287,9 @@ pub struct Gfx {
     bg_image: Option<(wgpu::BindGroup, f32)>,
     /// the background texture, kept so video frames can be written into it
     bg_tex: Option<wgpu::Texture>,
+    /// draw the background picture with this screen-to-picture mapping (scale, offset, brightness)
+    /// instead of filling the window: a tutorial video lined up with the keyboard
+    pub image_view: Option<([f32; 2], [f32; 2], f32)>,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -634,6 +637,7 @@ impl Gfx {
             u_image,
             bg_image: None,
             bg_tex: None,
+            image_view: None,
             surface,
             device,
             queue,
@@ -1045,7 +1049,10 @@ impl Gfx {
         if let Some((_, ia)) = &self.bg_image {
             let sa = w as f32 / h.max(1) as f32;
             let dir = if sa > *ia { [1.0, ia / sa] } else { [sa / ia, 1.0] };
-            let p = PostParams { dir, intensity: s.background.image_brightness.max(0.0), ..Default::default() };
+            let p = match self.image_view {
+                Some((scale, off, k)) => PostParams { dir: scale, texel: off, intensity: k.max(0.0), ..Default::default() },
+                None => PostParams { dir, texel: [0.5 - 0.5 * dir[0], 0.5 - 0.5 * dir[1]], intensity: s.background.image_brightness.max(0.0), ..Default::default() },
+            };
             self.queue.write_buffer(&self.u_image, 0, bytemuck::bytes_of(&p));
         }
 
