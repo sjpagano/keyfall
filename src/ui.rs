@@ -136,6 +136,8 @@ pub enum UiAction {
     TogetherLeave,
     /// start the scale / arpeggio run over
     PracticeRestart,
+    /// play the pedaling example: changed (true), held down (false) or stop
+    PedalDemo(Option<bool>),
     /// learn from a tutorial video file
     TutorialOpen(PathBuf),
     /// fetch a tutorial video from a link, then open it

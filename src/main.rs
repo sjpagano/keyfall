@@ -28,6 +28,8 @@ mod midi_ble;
 mod clips;
 mod chords;
 mod theory;
+mod pedal;
+mod pedal_ui;
 mod practice_ui;
 mod midi;
 mod net;
@@ -111,6 +113,10 @@ struct App {
     demo: Option<Demo>,
     /// scale / arpeggio / improvising practice
     trainer: theory::Trainer,
+    /// pedal practice, and the example it can play
+    pedal: pedal::Coach,
+    pedal_demo: Option<pedal::Demo>,
+    pedal_rounds: u32,
     /// soft chords to improvise over
     backing: Option<theory::Backing>,
     /// the run loaded as falling notes: (plan, tempo bits, wait mode)
@@ -305,6 +311,9 @@ impl App {
             pending_file,
             demo: None,
             trainer: theory::Trainer::default(),
+            pedal: pedal::Coach::default(),
+            pedal_demo: None,
+            pedal_rounds: 0,
             backing: None,
             practice_song: None,
             tour_done: [false; 12],
@@ -1181,7 +1190,14 @@ impl App {
                 self.net.join(&t.last_address, &t.name, net::parse_color(&t.color));
             }
             UiAction::TogetherLeave => self.net.leave(),
-            UiAction::PracticeRestart => self.trainer.restart(),
+            UiAction::PracticeRestart => {
+                self.trainer.restart();
+                self.pedal.restart(self.now());
+            }
+            UiAction::PedalDemo(v) => {
+                self.stop_pedal_demo();
+                self.pedal_demo = v.map(|clean| pedal::Demo::new(self.s.theory.key, self.s.pedal.minor, clean, self.now()));
+            }
             UiAction::TutorialOpen(p) => self.open_tutorial(&p.to_string_lossy()),
             UiAction::TutorialFetch(url) => self.fetch_tutorial(url),
             UiAction::TutorialCancelFetch => {
@@ -1441,14 +1457,88 @@ impl App {
             chord_now: self.backing.as_ref().and_then(|b| b.current().cloned()),
             chord_next: self.backing.as_ref().and_then(|b| b.upcoming().cloned()).filter(|_| self.backing.as_ref().is_some_and(|b| b.chords.len() > 1)),
         });
-        practice_ui::TheoryView { sounding: if self.s.theory.wheel { self.scene.sounding() } else { vec![] }, trainer }
+        practice_ui::TheoryView { sounding: if self.s.theory.wheel { self.scene.sounding() } else { vec![] }, trainer, pedal: self.pedal.active().then(|| match &self.pedal_demo {
+            Some(d) => pedal_ui::PedalView::new(&d.coach, Some(d.clean), now),
+            None => pedal_ui::PedalView::new(&self.pedal, None, now),
+        }) }
+    }
+
+    fn stop_pedal_demo(&mut self) {
+        if let Some(d) = self.pedal_demo.take() {
+            let mut out = Vec::new();
+            d.stop(&mut out);
+            self.play_example(&out);
+        }
+    }
+
+    /// Notes the app plays by itself: heard, and shown like a song's.
+    fn play_example(&mut self, out: &[[u8; 3]]) {
+        let now = self.now();
+        for &b in out {
+            self.scene.midi(b, now, true, &self.s);
+            if self.s.audio.enabled {
+                self.audio_tx.midi(b);
+            }
+        }
+    }
+
+    /// Pedal practice for this frame: the click, the example, a faster next round. Returns the
+    /// keys to light.
+    fn pedal_practice(&mut self, now: f64) -> [u8; 128] {
+        let mut g = [0u8; 128];
+        let pc = self.s.pedal.clone();
+        let plan = (self.s.theory.mode == "pedal").then(|| pedal::Plan {
+            what: pc.what,
+            key: self.s.theory.key % 12,
+            minor: pc.minor,
+            progression: pc.progression,
+            style: pc.style,
+        });
+        self.pedal.set_plan(plan, now);
+        if !self.pedal.active() {
+            self.stop_pedal_demo();
+            return g;
+        }
+        let mut out = Vec::new();
+        if let Some(d) = self.pedal_demo.as_mut() {
+            d.tick(now, &mut out);
+        }
+        self.play_example(&out);
+        if self.pedal_demo.as_ref().is_some_and(|d| d.done()) {
+            self.pedal_demo = None;
+        }
+        if self.pedal_demo.is_some() {
+            return g;
+        }
+        if let Some(down) = self.pedal.tick(now, pc.bpm) {
+            if self.s.audio.enabled {
+                self.audio_tx.click(down, self.s.metronome.volume);
+            }
+            self.scene.beat = Some((now, down));
+        }
+        if self.pedal.rounds != self.pedal_rounds {
+            self.pedal_rounds = self.pedal.rounds;
+            let stars = self.pedal.round.map_or(0, |r| r.stars());
+            if self.pedal.rounds > 0 && stars == 3 && self.s.pedal.style == "beat" && pc.speed_up && pc.bpm < 140.0 {
+                self.s.pedal.bpm = (pc.bpm + 5.0).min(140.0);
+                self.flash(format!("Three stars! Next round at {:.0} BPM", self.s.pedal.bpm));
+            }
+        }
+        // step by step, the next keys light up once the pedal is back down
+        if self.s.theory.hints && (self.s.pedal.style == "beat" || self.pedal.cue() == pedal::Cue::Play) {
+            for p in self.pedal.next_keys() {
+                g[p as usize] = 3;
+            }
+        }
+        g
     }
 
     /// Scale practice for this frame: follow the settings, play the backing chords and light the
     /// keys to press.
     fn practice(&mut self, now: f64) {
+        let pedal_keys = self.pedal_practice(now);
         let th = &self.s.theory;
-        let plan = (th.mode != "off").then(|| theory::Plan {
+        let plan = (th.mode != "off" && th.mode != "pedal").then(|| theory::Plan {
             mode: th.mode.clone(),
             key: th.key % 12,
             scale: th.scale.clone(),
@@ -1518,7 +1608,7 @@ impl App {
             self.audio_tx.midi(m);
         }
         // key lights
-        let mut g = [0u8; 128];
+        let mut g = pedal_keys;
         if th.hints && self.trainer.active() {
             if self.trainer.improvising() {
                 let tones: Vec<u8> = self.backing.as_ref().and_then(|b| b.current()).map(|c| c.tones.iter().map(|t| (th.key + t) % 12).collect()).unwrap_or_else(|| vec![th.key % 12]);
@@ -1815,6 +1905,7 @@ impl App {
                     }
                 }
             }
+            self.pedal.midi(ev.bytes, t);
             if (ev.bytes[0] & 0xF0) == 0x90 && ev.bytes[2] > 0 {
                 self.trainer.on_press(ev.bytes[1] & 0x7F, t);
             }
