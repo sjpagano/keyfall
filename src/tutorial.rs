@@ -564,7 +564,8 @@ pub fn detect_keys(rgba: &[u8], w: usize, h: usize) -> Option<(f32, VideoKeys)> 
 /// video (white keys below the black ones, black keys near their back) and called lit when it is
 /// much brighter or more colorful than it usually is (hands over the keys are neither). `base`
 /// learns each key's usual (brightness, colorfulness).
-pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBase, lit: &mut [bool; 128]) {
+pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, st: &mut LitState, lit: &mut [bool; 128]) {
+    let base = &mut st.base;
     if rgba.len() < w * h * 4 || k.hi <= k.lo {
         return;
     }
@@ -610,7 +611,7 @@ pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBa
     // a key (often tinted by the glow of the notes) doesn't count.
     let changed = |b: &[f32], v: f32, c: f32| -> (bool, bool) {
         let (dv, dc) = (v - b[0], c - b[1]);
-        (dv > 0.3 || (dc > 0.3 && dv > -0.3), dv < 0.15 && dc < 0.15)
+        (dv > 0.3 || (dc > 0.25 && dv > -0.45), dv < 0.15 && dc < 0.12)
     };
     let mut seen = [[f32::NAN; 6]; 128];
     for p in k.lo..=k.hi {
@@ -662,6 +663,105 @@ pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBa
             .count();
         hits as f32 / n as f32
     };
+    // The falling notes, just above the keys: how much brighter each key's column is there
+    // than the columns around it. A note sits squarely over the key it plays, while the
+    // light of a lit key (often a real keyboard, lit from below) bleeds onto its neighbors.
+    let (band0, band1) = ((top - 0.35 * ww).max(0.0) as usize, (top - 0.08 * ww).max(1.0) as usize);
+    let mut col = [f32::NAN; 128];
+    if band1 > band0 {
+        for p in k.lo..=k.hi {
+            let (cx, half) = if is_black(p) {
+                let wi = whites.iter().position(|&q| q == p + 1).unwrap_or(0) as f64;
+                (x0 + (wi + black_shift(p % 12)) * ww, 0.12 * ww)
+            } else {
+                let wi = whites.iter().position(|&q| q == p).unwrap_or(0) as f64;
+                (x0 + (wi + 0.5) * ww, 0.25 * ww)
+            };
+            let (xa, xb) = ((cx - half).max(0.0) as usize, ((cx + half) as usize + 1).min(w));
+            let (mut sum, mut n) = (0u32, 0u32);
+            for y in band0..band1.min(h) {
+                for x in xa..xb {
+                    let i = (y * w + x) * 4;
+                    sum += rgba[i].max(rgba[i + 1]).max(rgba[i + 2]) as u32;
+                    n += 1;
+                }
+            }
+            if n > 0 {
+                col[p as usize] = sum as f32 / n as f32 / 255.0;
+            }
+        }
+    }
+    let window = (0.3 * st.fps).round().max(2.0) as u32;
+    for p in k.lo..=k.hi {
+        let i = p as usize;
+        if col[i].is_nan() {
+            continue;
+        }
+        let mut near: Vec<f32> = (k.lo.max(p.saturating_sub(9))..=k.hi.min(p + 9)).filter(|&q| q != p && !col[q as usize].is_nan()).map(|q| col[q as usize]).collect();
+        if near.is_empty() {
+            continue;
+        }
+        near.sort_by(|a, b| a.total_cmp(b));
+        let score = col[i] - near[near.len() / 2];
+        st.note[i] = if score > 0.05 { score.max(if st.since[i] <= window { st.note[i] } else { 0.0 }) } else if st.since[i] <= window { st.note[i] } else { 0.0 };
+        st.since[i] = if score > 0.05 { 0 } else { st.since[i].saturating_add(1) };
+    }
+    let since = st.since;
+    // How the keys around each one look right now (most keys are up at any moment): a lit
+    // key must also stand out from them, so a fade or a change of lighting over the whole
+    // keyboard doesn't light keys, or leave them lit.
+    let mut near_look = [[f32::NAN; 6]; 128];
+    for p in k.lo..=k.hi {
+        let near: Vec<usize> = (k.lo..=k.hi)
+            .filter(|&q| q != p && is_black(q) == is_black(p) && (q as i32 - p as i32).abs() <= 9 && !seen[q as usize][0].is_nan())
+            .map(|q| q as usize)
+            .collect();
+        if near.is_empty() {
+            continue;
+        }
+        for j in 0..6 {
+            let mut vals: Vec<f32> = near.iter().map(|&q| seen[q][j]).collect();
+            vals.sort_by(|a, b| a.total_cmp(b));
+            near_look[p as usize][j] = vals[vals.len() / 2];
+        }
+    }
+    // a key's spot changed: since its own unlit look, and against the keys around it
+    let spot = |b: &[f32; 6], i: usize, j: usize| -> (bool, bool) {
+        let s = seen[i];
+        let (on, off) = changed(&b[j..j + 2], s[j], s[j + 1]);
+        if near_look[i][0].is_nan() {
+            return (on, off);
+        }
+        let (non, noff) = changed(&near_look[i][j..j + 2], s[j], s[j + 1]);
+        (on && non, off || noff)
+    };
+    // whether each key's look changed at either spot this frame
+    let mut moved = [false; 128];
+    for p in k.lo..=k.hi {
+        let i = p as usize;
+        let s = seen[i];
+        if s[0].is_nan() || base[i][0] < 0.0 {
+            continue;
+        }
+        moved[i] = spot(&base[i], i, 0).0 || spot(&base[i], i, 2).0;
+    }
+    let white_beside = |p: u8, up: bool| -> Option<usize> {
+        let mut q = p;
+        loop {
+            q = if up { q.checked_add(1)? } else { q.checked_sub(1)? };
+            if q < k.lo || q > k.hi {
+                return None;
+            }
+            if !is_black(q) {
+                return Some(q as usize);
+            }
+        }
+    };
+    let noted = |i: usize| since[i] <= window;
+    // Once a video has shown that its notes fall onto the keys it lights, a white key lights
+    // only under a note (black keys' narrow columns sit too close to the white notes beside
+    // them to tell).
+    let by_notes = st.agree > 0.55 && st.samples >= 12;
     let mut strength = [0.0f32; 128];
     let mut bottom = [0.0f32; 128];
     for p in k.lo..=k.hi {
@@ -670,16 +770,46 @@ pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBa
         if s[0].is_nan() || base[i][0] < 0.0 {
             continue;
         }
+        let (on0, off0) = spot(&base[i], i, 0);
+        let (on1, off1) = spot(&base[i], i, 2);
         let b = &mut base[i];
-        let (on0, off0) = changed(&b[0..2], s[0], s[1]);
-        let (on1, off1) = changed(&b[2..4], s[2], s[3]);
+        let white_by_notes = by_notes && !is_black(p);
+        let beside = [white_beside(p, false), white_beside(p, true)].into_iter().flatten().any(|j| moved[j]);
         if lit[i] {
-            if off0 || off1 {
-                lit[i] = false;
+            // with notes to go by, a key stays lit while it (or, under a note, the key beside
+            // it) stays lit in the video; it goes out after a few frames without, so a flicker
+            // in the video's light doesn't play the note again
+            let out = if white_by_notes { off0 && off1 && !(noted(i) && beside) } else { off0 || off1 };
+            if out {
+                st.offrun[i] = st.offrun[i].saturating_add(1);
+                if st.offrun[i] as f64 >= (0.06 * st.fps).max(2.0) {
+                    lit[i] = false;
+                }
+            } else {
+                st.offrun[i] = 0;
+            }
+        } else if white_by_notes {
+            // under a note, the key needs to light (near the notes and lower down, or either
+            // one when the note is clear: the light of a real keyboard spreads unevenly)
+            // (or, under a clear note, when the key beside it lit instead: the camera's view
+            // and the light of a real keyboard can put the glow a little off the note)
+            if noted(i) && ((on0 && on1) || ((on0 || on1) && st.note[i] > 0.08) || (beside && st.note[i] > 0.12)) {
+                lit[i] = true;
+                st.offrun[i] = 0;
             }
         } else if on0 && on1 && cover(p, &b[2..4]) >= 0.6 {
             lit[i] = true;
-        } else {
+            st.offrun[i] = 0;
+            // a clear, lone white key: did a note fall onto it? (that tells whether this video
+            // has notes to go by)
+            let touching = (p > k.lo && lit[i - 1]) || (p < k.hi && i + 1 < 128 && lit[i + 1]);
+            if !is_black(p) && !touching && cover(p, &b[2..4]) >= 0.8 {
+                let hit = if noted(i) { 1.0 } else { 0.0 };
+                st.agree += (hit - st.agree) * 0.1;
+                st.samples = st.samples.saturating_add(1);
+            }
+        }
+        if !lit[i] && !(white_by_notes && noted(i)) {
             // follow slow changes in the picture
             for j in 0..6 {
                 b[j] += (s[j] - b[j]) * 0.05;
@@ -694,6 +824,11 @@ pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBa
             bottom[i] = (s[4] - b[4]).max((s[5] - b[5]).abs());
         }
     }
+    // the clearest note seen over each key while it's been lit
+    for p in k.lo..=k.hi {
+        let i = p as usize;
+        st.peak[i] = if lit[i] { st.peak[i].max(st.note[i]) } else { 0.0 };
+    }
     // Two touching keys both lit, one clearly weaker: that's one note's glow spilling onto
     // its neighbor, so only the key the note sits on stays lit. Touching keys are a black key
     // and the white keys beside it, and two white keys with no black key between them (E and
@@ -706,7 +841,13 @@ pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBa
             continue;
         }
         let both_white = !is_black(p) && !is_black(q);
-        let weaker = |a: usize, b: usize| bottom[a] < 0.5 * bottom[b] || (both_white && strength[a] < 0.75 * strength[b]);
+        let weaker = |a: usize, b: usize| {
+            if both_white && by_notes {
+                // the falling notes tell: one under a note, the other not as clearly
+                return (st.note[b] > 0.1 && st.note[a] < 0.5 * st.note[b]) || st.peak[a] < 0.5 * st.peak[b];
+            }
+            bottom[a] < 0.5 * bottom[b] || (both_white && strength[a] < 0.75 * strength[b])
+        };
         if weaker(i, j) {
             lit[i] = false;
         } else if weaker(j, i) {
@@ -715,9 +856,35 @@ pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBa
     }
 }
 
-/// The learned look of each key, for `lit_keys`: start with `LIT_BASE`.
-pub type LitBase = [[f32; 6]; 128];
-pub const LIT_BASE: LitBase = [[-1.0; 6]; 128];
+/// What `lit_keys` learns about a video as it plays: each key's unlit look, the falling
+/// notes over each key, and whether the video's notes can be gone by.
+pub struct LitState {
+    base: [[f32; 6]; 128],
+    /// how clearly a note showed over each key lately, and frames since one did
+    note: [f32; 128],
+    since: [u32; 128],
+    /// the clearest note over each key since it lit
+    peak: [f32; 128],
+    /// frames in a row a lit key has looked out
+    offrun: [u8; 128],
+    /// how often a clearly lit key had a note fall onto it (and out of how many)
+    agree: f32,
+    samples: u32,
+    fps: f64,
+}
+
+impl LitState {
+    pub fn new(fps: f64) -> Self {
+        Self { base: [[-1.0; 6]; 128], note: [0.0; 128], since: [u32::MAX; 128], peak: [0.0; 128], offrun: [0; 128], agree: 0.0, samples: 0, fps: fps.max(1.0) }
+    }
+
+    /// After a jump: relearn the keys' look, but keep what's known about the notes.
+    pub fn jumped(&mut self) {
+        self.base = [[-1.0; 6]; 128];
+        self.note = [0.0; 128];
+        self.since = [u32::MAX; 128];
+    }
+}
 
 /// x of a white key's left edge on the screen keyboard (also past either end of it).
 fn white_left(lay: &Layout, first_key: u8, p: u8) -> f32 {
@@ -1040,7 +1207,7 @@ mod tests {
         let (w, h) = (1280, 720);
         let mut img = draw_keyboard(w, h, 0.0, 1280.0, 600, 21, 108);
         let k = VideoKeys { left: 0.0, right: 1.0, top: 600.0 / 720.0, lo: 21, hi: 108 };
-        let (mut base, mut lit) = (super::LIT_BASE, [false; 128]);
+        let (mut base, mut lit) = (super::LitState::new(30.0), [false; 128]);
         lit_keys(&img, w, h, &k, &mut base, &mut lit);
         assert!(lit.iter().all(|l| !l));
         // light middle C (white, index 23) and C#4 (black) in blue
@@ -1065,7 +1232,7 @@ mod tests {
         let (w, h) = (1280, 720);
         let mut img = draw_keyboard(w, h, 0.0, 1280.0, 600, 21, 108);
         let k = VideoKeys { left: 0.0, right: 1.0, top: 600.0 / 720.0, lo: 21, hi: 108 };
-        let (mut base, mut lit) = (super::LIT_BASE, [false; 128]);
+        let (mut base, mut lit) = (super::LitState::new(30.0), [false; 128]);
         lit_keys(&img, w, h, &k, &mut base, &mut lit);
         // E4 is white index 25 and F4 26 (no black key between them): a purple column over
         // all of E4 and over half of F4, as a note's glow spills onto its neighbor
@@ -1089,7 +1256,7 @@ mod tests {
         let (w, h) = (1280, 720);
         let mut img = draw_keyboard(w, h, 0.0, 1280.0, 600, 21, 108);
         let k = VideoKeys { left: 0.0, right: 1.0, top: 600.0 / 720.0, lo: 21, hi: 108 };
-        let (mut base, mut lit) = (super::LIT_BASE, [false; 128]);
+        let (mut base, mut lit) = (super::LitState::new(30.0), [false; 128]);
         lit_keys(&img, w, h, &k, &mut base, &mut lit);
         // G4 (white index 27) lit purple all the way down; its glow tints most of
         // F#4, the black key on its left edge
@@ -1191,16 +1358,23 @@ mod lit_check {
         let (w, h) = info.decode_size();
         let k = super::detect_keys(&super::grab(ff, &f, at, &info).unwrap(), w as usize, h as usize).unwrap().1;
         let mut v = super::VideoStream::start(ff, &f, at, &info).unwrap();
-        let (mut base, mut lit) = (super::LIT_BASE, [false; 128]);
+        let (mut base, mut lit) = (super::LitState::new(info.fps), [false; 128]);
+        let frames: usize = std::env::var("PV_N").ok().and_then(|v| v.parse().ok()).unwrap_or(240);
+        let mut dump = std::env::var("PV_DUMP").ok().map(|p| std::fs::File::create(p).unwrap());
         let mut n = 0;
-        while n < 240 {
+        while n < frames {
             let t = at + n as f64 / info.fps;
             let Some(img) = v.frame_for(t) else {
                 std::thread::sleep(std::time::Duration::from_millis(2));
                 continue;
             };
             super::lit_keys(&img, w as usize, h as usize, &k, &mut base, &mut lit);
-            if n % 20 == 0 {
+            if let Some(d) = dump.as_mut() {
+                use std::io::Write;
+                let on: Vec<String> = (0..128).filter(|&i| lit[i]).map(|i| i.to_string()).collect();
+                let _ = writeln!(d, "{t:.3} {}", on.join(" "));
+            }
+            if n % 20 == 0 && dump.is_none() {
                 let on: Vec<String> = (0..128).filter(|&i| lit[i]).map(|i| crate::ui::note_name(i as u8)).collect();
                 println!("{t:.2}: {on:?}");
             }
