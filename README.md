@@ -70,6 +70,10 @@ clips are kept.
   note, interval, chord or melody and find it on your keys, or read a note, chord or 1 to 4 bars you've
   never seen and play them, at your own pace or with the beat. Three levels, any key, either hand or
   both. Wrong keys show where they'd be written, and the best round of each drill is kept.
+- **Pedaling** (Learn > Scales and chords): practice lifting and pressing the sustain pedal just
+  after each new chord, so old notes clear instead of blurring. Go step by step, with a click, or
+  play anything and be told when old notes ring on. A timeline shows your pedal against each
+  change, and every change is judged: clean, late, blurred, a gap, or notes dropped.
 - **Instant replay**: press **F8** to save the last stretch of what you played as a clip, then trim
   it, play it back, practice it or export it.
 - **Record** your playing to a MIDI file, and **export videos** (MP4) of any song with the current
