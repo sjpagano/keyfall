@@ -1,16 +1,19 @@
 //! The sheet-music page: the song printed as grand-staff lines on paper, a few lines at a time,
 //! with a cursor at the playing position. The page scrolls a line at a time as the song plays.
 
+use crate::gfx::glyphs;
 use crate::gfx::{Blend, DrawList, Quad, K_INKSHAPE, K_RECT};
 use crate::learn::{Grade, Learn};
-use crate::scene::{lerp3, note_color, push_sym, push_text, Layout};
+use crate::scene::{glyph, lerp3, note_color, push_sym, push_text, text_width, Layout};
 use crate::score::{Item, Measure, Score};
 use crate::settings::Settings;
+use crate::song::SongNote;
 use crate::song::Player;
 
 const PAPER: [f32; 3] = [0.93, 0.91, 0.86];
 const INK: [f32; 3] = [0.025, 0.025, 0.035];
 const FINGER: [f32; 3] = [0.10, 0.22, 0.62];
+const WRONG: [f32; 3] = [0.75, 0.12, 0.08];
 const CURSOR: [f32; 3] = [0.98, 0.42, 0.06];
 
 // geometry of one system, in staff spaces from its top
@@ -19,8 +22,14 @@ const BASS_TOP: f32 = 16.0;
 const SYSTEM_H: f32 = 25.0;
 const TITLE_H: f32 = 5.0;
 
+/// Where the ink goes: the scene, or a card in the menu layer.
+enum Sheet<'a> {
+    List(&'a mut DrawList),
+    Ui(&'a egui::Painter),
+}
+
 struct Ink<'a> {
-    out: &'a mut DrawList,
+    out: Sheet<'a>,
     sp: f32,
     /// fade for the whole system (0..1)
     a: f32,
@@ -36,13 +45,13 @@ impl Ink<'_> {
         if !self.fits(y, y + h) {
             return;
         }
-        self.out.push(Quad {
-            rect: [x, y, w, h],
-            color: [c[0], c[1], c[2], a * self.a],
-            params: [r, 0.0, K_RECT, 0.0],
-            extra: [1.0, 1.0, 0.0, 0.0],
-            ..Default::default()
-        });
+        let a = a * self.a;
+        match &mut self.out {
+            Sheet::List(out) => out.push(Quad { rect: [x, y, w, h], color: [c[0], c[1], c[2], a], params: [r, 0.0, K_RECT, 0.0], extra: [1.0, 1.0, 0.0, 0.0], ..Default::default() }),
+            Sheet::Ui(p) => {
+                p.rect_filled(egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h)), r, ui_color(c, a));
+            }
+        }
     }
     /// A thick line from (x0, y0) to (x1, y1).
     fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, th: f32, c: [f32; 3], a: f32) {
@@ -52,13 +61,19 @@ impl Ink<'_> {
         if !self.fits(y0.min(y1) - th, y0.max(y1) + th) {
             return;
         }
-        self.out.push(Quad {
-            rect: [cx - len * 0.5, cy - th * 0.5, len, th],
-            color: [c[0], c[1], c[2], a * self.a],
-            params: [th * 0.15, 0.0, K_INKSHAPE, 0.0],
-            extra: [dx / len, dy / len, 0.0, 0.0],
-            ..Default::default()
-        });
+        let a = a * self.a;
+        match &mut self.out {
+            Sheet::List(out) => out.push(Quad {
+                rect: [cx - len * 0.5, cy - th * 0.5, len, th],
+                color: [c[0], c[1], c[2], a],
+                params: [th * 0.15, 0.0, K_INKSHAPE, 0.0],
+                extra: [dx / len, dy / len, 0.0, 0.0],
+                ..Default::default()
+            }),
+            Sheet::Ui(p) => {
+                p.line_segment([egui::pos2(x0, y0), egui::pos2(x1, y1)], egui::Stroke::new(th, ui_color(c, a)));
+            }
+        }
     }
     /// A tie from x0 to x1 at y, curving up (above the notes) or down.
     fn tie(&mut self, x0: f32, x1: f32, y: f32, up: bool, c: [f32; 3], a: f32) {
@@ -69,26 +84,100 @@ impl Ink<'_> {
         if !self.fits(y_top, y_top + h) {
             return;
         }
-        self.out.push(Quad {
-            rect: [x0, y_top, w, h],
-            color: [c[0], c[1], c[2], a * self.a],
-            params: [0.0, 0.0, K_INKSHAPE, 0.0],
-            extra: [if up { 1.0 } else { -1.0 }, 0.0, 1.0, sp * 0.2],
-            ..Default::default()
-        });
+        let a = a * self.a;
+        match &mut self.out {
+            Sheet::List(out) => out.push(Quad {
+                rect: [x0, y_top, w, h],
+                color: [c[0], c[1], c[2], a],
+                params: [0.0, 0.0, K_INKSHAPE, 0.0],
+                extra: [if up { 1.0 } else { -1.0 }, 0.0, 1.0, sp * 0.2],
+                ..Default::default()
+            }),
+            Sheet::Ui(p) => {
+                let k = if up { -h } else { h };
+                let pts = (0..=12).map(|i| i as f32 / 12.0).map(|t| egui::pos2(x0 + w * t, y + k * 4.0 * t * (1.0 - t))).collect();
+                p.add(egui::Shape::line(pts, egui::Stroke::new(sp * 0.16, ui_color(c, a))));
+            }
+        }
     }
     fn sym(&mut self, ch: char, cx: f32, cy: f32, h: f32, c: [f32; 3], a: f32) {
         if !self.fits(cy - h * 0.5, cy + h * 0.5) {
             return;
         }
-        push_sym(self.out, ch, cx, cy, h, c, a * self.a);
+        let a = a * self.a;
+        match &mut self.out {
+            Sheet::List(out) => push_sym(out, ch, cx, cy, h, c, a),
+            Sheet::Ui(p) => {
+                if let Some((_, frac)) = glyph(ch) {
+                    let cell = h / frac.max(0.05);
+                    ui_glyph(p, ch, egui::pos2(cx - cell * 0.5, cy - cell * 0.5), cell, ui_color(c, a));
+                }
+            }
+        }
     }
     fn text(&mut self, t: &str, cx: f32, cy: f32, size: f32, c: [f32; 3], a: f32) {
         if !self.fits(cy - size * 0.5, cy + size * 0.5) {
             return;
         }
-        push_text(self.out, t, cx, cy, size, c, a * self.a, 0.0);
+        let a = a * self.a;
+        match &mut self.out {
+            Sheet::List(out) => push_text(out, t, cx, cy, size, c, a, 0.0),
+            Sheet::Ui(p) => {
+                let mut pen = cx - text_width(t, size) * 0.5;
+                for ch in t.chars() {
+                    let at = egui::pos2(pen - glyphs::ORIGIN_EM[0] * size, cy + (0.36 - glyphs::ORIGIN_EM[1]) * size);
+                    ui_glyph(p, ch, at, glyphs::CELL_EM * size, ui_color(c, a));
+                    pen += glyph(ch).map_or(0.3, |g| g.1) * size;
+                }
+            }
+        }
     }
+}
+
+fn ui_color(c: [f32; 3], a: f32) -> egui::Color32 {
+    egui::Rgba::from_rgba_unmultiplied(c[0], c[1], c[2], a.clamp(0.0, 1.0)).into()
+}
+
+/// One glyph of the distance-field atlas on an egui painter, drawn sharp at its size on screen.
+/// Each (glyph, size) becomes a small texture the first time it's needed.
+fn ui_glyph(p: &egui::Painter, ch: char, min: egui::Pos2, cell: f32, col: egui::Color32) {
+    type Cache = std::sync::Arc<egui::mutex::Mutex<std::collections::HashMap<(char, u32), egui::TextureHandle>>>;
+    let Some((i, _)) = glyph(ch) else { return };
+    let ctx = p.ctx();
+    let ppp = ctx.pixels_per_point().max(0.1);
+    let px = (cell * ppp).round().clamp(4.0, 512.0) as u32;
+    let cache = ctx.data_mut(|d| d.get_temp_mut_or_default::<Cache>(egui::Id::unique("music-glyphs")).clone());
+    let id = {
+        let mut m = cache.lock();
+        if m.len() > 160 {
+            m.clear(); // sizes from before the window was resized
+        }
+        m.entry((ch, px)).or_insert_with(|| ctx.load_texture("music-glyph", glyph_image(i, px as usize), egui::TextureOptions::LINEAR)).id()
+    };
+    // on whole pixels, so the edges stay crisp
+    let snap = |v: f32| (v * ppp).round() / ppp;
+    let r = egui::Rect::from_min_size(egui::pos2(snap(min.x), snap(min.y)), egui::Vec2::splat(px as f32 / ppp));
+    p.image(id, r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), col);
+}
+
+/// Cell `i` of the distance-field atlas as a white `px` by `px` image.
+fn glyph_image(i: usize, px: usize) -> egui::ColorImage {
+    let n = glyphs::CELL as usize;
+    let (cx, cy) = ((i % glyphs::COLS as usize) * n, (i / glyphs::COLS as usize) * n);
+    let at = |x: usize, y: usize| glyphs::ATLAS[(cy + y.min(n - 1)) * glyphs::ATLAS_W as usize + cx + x.min(n - 1)] as f32 / 255.0;
+    let aa = 0.32 / (glyphs::SPREAD_EM * px as f32 / glyphs::CELL_EM).max(0.5);
+    let mut img = egui::ColorImage::filled([px, px], egui::Color32::TRANSPARENT);
+    for y in 0..px {
+        for x in 0..px {
+            let u = ((x as f32 + 0.5) / px as f32 * n as f32 - 0.5).max(0.0);
+            let v = ((y as f32 + 0.5) / px as f32 * n as f32 - 0.5).max(0.0);
+            let (x0, y0, fx, fy) = (u as usize, v as usize, u.fract(), v.fract());
+            let f = (at(x0, y0) * (1.0 - fx) + at(x0 + 1, y0) * fx) * (1.0 - fy) + (at(x0, y0 + 1) * (1.0 - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
+            let a = smooth((f - 0.5 + aa) / (2.0 * aa));
+            img.pixels[y * px + x] = egui::Color32::from_white_alpha((a * 255.0).round() as u8);
+        }
+    }
+    img
 }
 
 /// Bottom-line step of a clef: E4 for treble, G2 for bass.
@@ -112,6 +201,19 @@ struct Placed {
     /// x where the prefix (clef / key / time change) ends and the notes begin
     notes_x: f32,
     cols: Vec<(f64, f32)>,
+}
+
+/// What the notes are drawn with: colors for the song's notes, or a drill's marks.
+struct View<'a> {
+    pos: f64,
+    notes: &'a [SongNote],
+    learn: Option<&'a Learn>,
+    /// staves to print: 0 treble, 1 bass
+    staves: &'a [u8],
+    /// a color for the head of note `n` (sight-reading drills)
+    mark: Option<&'a dyn Fn(u32) -> Option<[f32; 3]>>,
+    /// highlight the playing measure and show the cursor
+    cursor: bool,
 }
 
 struct System {
@@ -313,28 +415,32 @@ pub fn draw(s: &Settings, lay: &Layout, pl: &Player, score: &Score, learn: Optio
         if !fits && k != cur_sys {
             continue;
         }
-        let mut ink = Ink { out, sp, a: 1.0, clip };
-        draw_system(&mut ink, s, score, sys, y, pl, learn, k == cur_sys, cur_m, systems.get(k + 1).is_some());
+        let mut ink = Ink { out: Sheet::List(&mut *out), sp, a: 1.0, clip };
+        let view = View { pos, notes: &pl.song.notes, learn, staves: &[0, 1], mark: None, cursor: k == cur_sys };
+        draw_system(&mut ink, s, score, sys, 0.0, y, &view, cur_m, systems.get(k + 1).is_some());
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_system(ink: &mut Ink, s: &Settings, score: &Score, sys: &System, y: f32, pl: &Player, learn: Option<&Learn>, current: bool, cur_m: usize, more: bool) {
+fn draw_system(ink: &mut Ink, s: &Settings, score: &Score, sys: &System, x: f32, y: f32, view: &View, cur_m: usize, more: bool) {
     let sp = ink.sp;
     let lw = (sp * 0.11).max(1.0);
     let staff_top = [y + TREBLE_TOP * sp, y + BASS_TOP * sp];
     let staff_bot = [staff_top[0] + 4.0 * sp, staff_top[1] + 4.0 * sp];
-    let x_start = sp * 3.0;
+    let x_start = x + sp * 3.0;
     let x_end = sys.placed.last().map(|p| p.x1).unwrap_or(x_start + sys.header_w);
     let ms = &score.measures;
     let first = &ms[sys.first];
-    let pos = pl.pos;
+    let pos = view.pos;
+    let (top_st, low_st) = (view.staves[0] as usize, view.staves[view.staves.len() - 1] as usize);
+    let (y_top, y_bot) = (staff_top[top_st], staff_bot[low_st]);
+    let staves = || view.staves.iter().map(|s| *s as usize);
 
     // current measure and cursor (under the notes)
-    if current && cur_m >= sys.first && cur_m <= sys.last {
+    if view.cursor && cur_m >= sys.first && cur_m <= sys.last {
         let p = &sys.placed[cur_m - sys.first];
         let m = &ms[cur_m];
-        let (yt, yb) = (staff_top[0] - sp * 2.0, staff_bot[1] + sp * 2.0);
+        let (yt, yb) = (y_top - sp * 2.0, y_bot + sp * 2.0);
         ink.rect(p.notes_x, yt, p.x1 - p.notes_x, yb - yt, [1.0, 0.86, 0.45], 0.22, sp * 0.4);
         let x = x_at(p, m.len, m.quarters_at(pos));
         let lead = if pos < m.start { 0.45 } else { 0.85 };
@@ -342,30 +448,32 @@ fn draw_system(ink: &mut Ink, s: &Settings, score: &Score, sys: &System, y: f32,
     }
 
     // staves, brace line, clefs, key and time
-    for st in 0..2 {
+    for st in staves() {
         for l in 0..5 {
             let ly = staff_top[st] + l as f32 * sp;
             ink.rect(x_start, ly - lw * 0.5, x_end - x_start, lw, INK, 0.85, 0.0);
         }
     }
-    ink.rect(x_start - lw * 0.5, staff_top[0], lw * 1.4, staff_bot[1] - staff_top[0], INK, 0.95, 0.0);
-    ink.rect(x_start - sp * 1.1, staff_top[0], sp * 0.42, staff_bot[1] - staff_top[0], INK, 0.95, sp * 0.2);
+    ink.rect(x_start - lw * 0.5, y_top, lw * 1.4, y_bot - y_top, INK, 0.95, 0.0);
+    if view.staves.len() > 1 {
+        ink.rect(x_start - sp * 1.1, y_top, sp * 0.42, y_bot - y_top, INK, 0.95, sp * 0.2);
+    }
     // measure number
     if sys.first > 0 {
-        ink.text(&(sys.first + 1).to_string(), x_start + sp * 0.6, staff_top[0] - sp * 1.6, sp * 1.25, [0.35, 0.35, 0.4], 0.9);
+        ink.text(&(sys.first + 1).to_string(), x_start + sp * 0.6, y_top - sp * 1.6, sp * 1.25, [0.35, 0.35, 0.4], 0.9);
     }
     let show_time = sys.first == 0 || (ms[sys.first - 1].beats, ms[sys.first - 1].beat_type) != (first.beats, first.beat_type);
     let mut hx = x_start + sp * 0.6;
-    for st in 0..2 {
+    for st in staves() {
         draw_clef(ink, first.clefs[st], hx + sp * 1.4, staff_bot[st], 1.0);
     }
     hx += sp * 4.0;
-    for st in 0..2 {
+    for st in staves() {
         draw_key(ink, first.fifths, first.clefs[st], hx, staff_bot[st]);
     }
     hx += first.fifths.unsigned_abs() as f32 * sp;
     if show_time {
-        for st in 0..2 {
+        for st in staves() {
             draw_time(ink, first, hx + sp * 1.3, staff_bot[st]);
         }
     }
@@ -378,7 +486,7 @@ fn draw_system(ink: &mut Ink, s: &Settings, score: &Score, sys: &System, y: f32,
             let prev = &ms[mi - 1];
             let mut x = p.x0 + sp * 0.4;
             if prev.clefs != m.clefs {
-                for st in 0..2 {
+                for st in staves() {
                     if prev.clefs[st] != m.clefs[st] {
                         draw_clef(ink, m.clefs[st], x + sp * 1.0, staff_bot[st], 0.75);
                     }
@@ -386,13 +494,13 @@ fn draw_system(ink: &mut Ink, s: &Settings, score: &Score, sys: &System, y: f32,
                 x += sp * 2.8;
             }
             if prev.fifths != m.fifths {
-                for st in 0..2 {
+                for st in staves() {
                     draw_key(ink, m.fifths, m.clefs[st], x, staff_bot[st]);
                 }
                 x += sp * (m.fifths.unsigned_abs() as f32 + 1.0);
             }
             if (prev.beats, prev.beat_type) != (m.beats, m.beat_type) {
-                for st in 0..2 {
+                for st in staves() {
                     draw_time(ink, m, x + sp * 1.2, staff_bot[st]);
                 }
             }
@@ -400,12 +508,12 @@ fn draw_system(ink: &mut Ink, s: &Settings, score: &Score, sys: &System, y: f32,
         // bar line (a double one at the very end)
         let last_bar = mi + 1 == ms.len();
         if last_bar {
-            ink.rect(p.x1 - sp * 1.0, staff_top[0], lw * 1.2, staff_bot[1] - staff_top[0], INK, 0.95, 0.0);
-            ink.rect(p.x1 - sp * 0.5, staff_top[0], sp * 0.5, staff_bot[1] - staff_top[0], INK, 0.95, 0.0);
+            ink.rect(p.x1 - sp * 1.0, y_top, lw * 1.2, y_bot - y_top, INK, 0.95, 0.0);
+            ink.rect(p.x1 - sp * 0.5, y_top, sp * 0.5, y_bot - y_top, INK, 0.95, 0.0);
         } else {
-            ink.rect(p.x1 - lw * 0.6, staff_top[0], lw * 1.2, staff_bot[1] - staff_top[0], INK, 0.95, 0.0);
+            ink.rect(p.x1 - lw * 0.6, y_top, lw * 1.2, y_bot - y_top, INK, 0.95, 0.0);
         }
-        draw_measure(ink, s, score, mi, p, &staff_bot, pl, learn, sys, more);
+        draw_measure(ink, s, score, mi, p, &staff_bot, view, sys, more);
     }
 }
 
@@ -472,11 +580,11 @@ fn stems_up(m: &Measure) -> Vec<bool> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_measure(ink: &mut Ink, s: &Settings, score: &Score, mi: usize, p: &Placed, staff_bot: &[f32; 2], pl: &Player, learn: Option<&Learn>, sys: &System, more: bool) {
+fn draw_measure(ink: &mut Ink, s: &Settings, score: &Score, mi: usize, p: &Placed, staff_bot: &[f32; 2], view: &View, sys: &System, more: bool) {
     let sp = ink.sp;
     let m = &score.measures[mi];
-    let pos = pl.pos;
-    let notes = &pl.song.notes;
+    let pos = view.pos;
+    let notes = view.notes;
     let up = stems_up(m);
     let col_x = |at: f64| -> f32 { p.cols.iter().find(|c| (c.0 - at).abs() < 1e-6).map(|c| c.1).unwrap_or(p.notes_x + sp * 2.0) };
     let step_y = |st: u8, step: i32| staff_bot[st as usize] - (step - bottom_step(m.clefs[st as usize])) as f32 * sp * 0.5;
@@ -633,14 +741,17 @@ fn draw_measure(ink: &mut Ink, s: &Settings, score: &Score, mi: usize, p: &Place
                 if sn.start <= pos && pos < sn.end {
                     c = lerp3(note_color(s, sn.pitch, 100, sn.ch).map(|v| v.min(1.0)), INK, 0.3);
                 }
-                if let Some(l) = learn {
+                if let Some(l) = view.learn {
                     if l.active() && !l.target.get(n).copied().unwrap_or(true) {
                         a = 0.4;
                     }
                     if l.grade.get(n).is_some_and(|g| *g == Grade::Missed) {
-                        c = [0.75, 0.12, 0.08];
+                        c = WRONG;
                     }
                 }
+            }
+            if let Some(m) = view.mark.and_then(|f| f(h.note)) {
+                c = m;
             }
             let g = match it.kind {
                 0 => '\u{1d15d}',
@@ -751,6 +862,94 @@ fn draw_measure(ink: &mut Ink, s: &Settings, score: &Score, mi: usize, p: &Place
                         ink.text(&f.to_string(), x, y + k as f32 * gap, size, FINGER, 0.95);
                     }
                 }
+            }
+        }
+    }
+}
+
+/// A drill's bars on a card.
+pub struct Card<'a> {
+    pub score: &'a Score,
+    /// 0 treble, 1 bass
+    pub staves: &'a [u8],
+    /// cursor position in the score's seconds
+    pub cursor: Option<f64>,
+    /// a color for the head of note `n`
+    pub mark: &'a dyn Fn(u32) -> Option<[f32; 3]>,
+    /// a wrong key to print: (position in the score's seconds, staff, step, alteration)
+    pub wrong: Option<(f64, u8, i32, i8)>,
+}
+
+/// Staff spaces above the first staff and below the last on a card.
+const CARD_ROOM: f32 = 5.0;
+
+/// The biggest staff space (up to `max`) that fits the music on one line `width` across.
+fn card_space(score: &Score, width: f32, max: f32) -> f32 {
+    let mut sp = max;
+    while sp > 3.0 && layout(score, width, sp).len() > 1 {
+        sp *= 0.96;
+    }
+    sp
+}
+
+/// How tall a card's paper is at this width.
+pub fn card_height(score: &Score, staves: &[u8], width: f32, max: f32) -> f32 {
+    let sp = card_space(score, width, max);
+    (2.0 * CARD_ROOM + if staves.len() > 1 { BASS_TOP - TREBLE_TOP + 4.0 } else { 4.0 }) * sp
+}
+
+/// Print a drill's bars on paper filling `rect` (made with `card_height`).
+pub fn draw_card(p: &egui::Painter, rect: egui::Rect, s: &Settings, card: &Card, max: f32) {
+    p.rect_filled(rect, 12.0, ui_color(PAPER, 1.0));
+    let score = card.score;
+    let sp = card_space(score, rect.width(), max);
+    let systems = layout(score, rect.width(), sp);
+    let Some(sys) = systems.first() else { return };
+    // centered: short music isn't stretched to the full width
+    let x1 = sys.placed.last().map_or(0.0, |p| p.x1);
+    let shift = rect.left() + (rect.width() - x1 - sp * 2.0) * 0.5;
+    let sys = System {
+        first: sys.first,
+        last: sys.last,
+        header_w: sys.header_w,
+        placed: sys.placed.iter().map(|q| Placed { x0: q.x0 + shift, x1: q.x1 + shift, notes_x: q.notes_x + shift, cols: q.cols.iter().map(|c| (c.0, c.1 + shift)).collect() }).collect(),
+    };
+    let y = rect.top() + (CARD_ROOM - if card.staves[0] == 0 { TREBLE_TOP } else { BASS_TOP }) * sp;
+    let clipped = p.with_clip_rect(rect.intersect(p.clip_rect()));
+    let mut ink = Ink { out: Sheet::Ui(&clipped), sp, a: 1.0, clip: (f32::MIN, f32::MAX) };
+    let pos = card.cursor.unwrap_or(0.0);
+    let view = View { pos, notes: &[], learn: None, staves: card.staves, mark: Some(card.mark), cursor: card.cursor.is_some() };
+    draw_system(&mut ink, s, score, &sys, shift, y, &view, score.measure_at(pos.max(0.0)), false);
+    // the wrong key, where it would be written
+    if let Some((at, st, step, alter)) = card.wrong {
+        let mi = score.measure_at(at + 1e-6);
+        let (m, q) = (&score.measures[mi], &sys.placed[mi]);
+        let x = x_at(q, m.len, m.quarters_at(at));
+        let bottom = y + (if st == 0 { TREBLE_TOP } else { BASS_TOP } + 4.0) * sp;
+        let rel = step - bottom_step(m.clefs[st as usize]);
+        // far off the staff it would leave the paper
+        if (-9..=17).contains(&rel) {
+            let hy = bottom - rel as f32 * sp * 0.5;
+            let lw = (sp * 0.12).max(1.0);
+            let mut l = -2;
+            while l >= rel {
+                ink.rect(x - sp, bottom - l as f32 * sp * 0.5 - lw * 0.5, sp * 2.0, lw, WRONG, 0.7, 0.0);
+                l -= 2;
+            }
+            let mut l = 10;
+            while l <= rel {
+                ink.rect(x - sp, bottom - l as f32 * sp * 0.5 - lw * 0.5, sp * 2.0, lw, WRONG, 0.7, 0.0);
+                l += 2;
+            }
+            ink.sym('\u{1d158}', x, hy, sp * 1.02, WRONG, 0.75);
+            let key = crate::score::key_alters(m.fifths)[step.rem_euclid(7) as usize];
+            if alter != key {
+                let (g, dy) = match alter {
+                    1 => ("\u{266f}", 0.0),
+                    -1 => ("\u{266d}", -0.45),
+                    _ => ("\u{266e}", 0.0),
+                };
+                ink.text(g, x - sp * 1.4, hy + dy * sp, sp * 2.2, WRONG, 0.75);
             }
         }
     }

@@ -29,6 +29,8 @@ mod clips;
 mod chords;
 mod theory;
 mod practice_ui;
+mod drills;
+mod drills_ui;
 mod midi;
 mod net;
 mod scene;
@@ -111,6 +113,8 @@ struct App {
     demo: Option<Demo>,
     /// scale / arpeggio / improvising practice
     trainer: theory::Trainer,
+    /// ear and sight-reading drills
+    drill: drills::Drill,
     /// soft chords to improvise over
     backing: Option<theory::Backing>,
     /// the run loaded as falling notes: (plan, tempo bits, wait mode)
@@ -305,6 +309,7 @@ impl App {
             pending_file,
             demo: None,
             trainer: theory::Trainer::default(),
+            drill: drills::Drill::default(),
             backing: None,
             practice_song: None,
             tour_done: [false; 12],
@@ -1182,6 +1187,15 @@ impl App {
             }
             UiAction::TogetherLeave => self.net.leave(),
             UiAction::PracticeRestart => self.trainer.restart(),
+            UiAction::Drill(a) => {
+                let now = self.now();
+                match a {
+                    drills_ui::DrillAct::Space => self.drill.space(now),
+                    drills_ui::DrillAct::Hear => self.drill.hear(now),
+                    drills_ui::DrillAct::Show => self.drill.show(),
+                    drills_ui::DrillAct::Skip => self.drill.skip(now),
+                }
+            }
             UiAction::TutorialOpen(p) => self.open_tutorial(&p.to_string_lossy()),
             UiAction::TutorialFetch(url) => self.fetch_tutorial(url),
             UiAction::TutorialCancelFetch => {
@@ -1547,6 +1561,69 @@ impl App {
         self.scene.guide = g;
     }
 
+    /// The ear or sight-reading drill for this frame: follow the menu, play its sounds and clicks,
+    /// light its keys and keep the best rounds.
+    fn drill_step(&mut self, now: f64) {
+        if self.s.theory.mode != "off" {
+            self.panel.drill.clear(); // Scales took over
+        }
+        let plan = drills::Plan::new(&self.panel.drill, &self.s.drills);
+        if plan.is_some() && !self.drill.active() && self.player.as_ref().is_some_and(|p| p.playing) {
+            self.play_pause(); // a drill needs quiet
+        }
+        self.drill.set_plan(plan, now);
+        let mut out = Vec::new();
+        self.drill.tick(now, &mut out);
+        for o in out {
+            match o {
+                drills::Out::Midi(b) => {
+                    if self.s.audio.enabled {
+                        self.audio_tx.midi(b);
+                    }
+                    if let Some(m) = self.midi_out.as_mut() {
+                        let _ = m.send(&b);
+                    }
+                }
+                drills::Out::Click(down) => {
+                    if self.s.audio.enabled {
+                        self.audio_tx.click(down, self.s.metronome.volume);
+                    }
+                    self.scene.beat = Some((now, down));
+                }
+            }
+        }
+        if let Some((id, right)) = self.drill.take_finished() {
+            let best = self.s.drills.best.entry(id).or_insert(0);
+            *best = right.max(*best);
+        }
+        if self.drill.active() {
+            self.drill.lights(&mut self.scene.guide);
+        }
+    }
+
+    /// What the drill card shows.
+    fn drill_view(&self) -> Option<drills_ui::DrillView> {
+        let d = &self.drill;
+        let plan = d.plan.clone()?;
+        let now = self.now();
+        Some(drills_ui::DrillView {
+            q: d.q.clone(),
+            phase: d.phase,
+            n: d.n,
+            results: d.results.clone(),
+            wrong: d.wrong.map(|(p, at)| (p, (now - at) as f32)),
+            shown: d.shown,
+            right: d.right(),
+            pace: d.pace(),
+            answer_keys: d.answer_keys(),
+            current: d.current(),
+            beat: (now - d.downbeat) / d.beat(),
+            best: self.s.drills.best.get(&plan.best_id()).copied(),
+            silent: self.midi_out.is_none() && (!self.s.audio.enabled || self.audio.font().is_none()),
+            plan,
+        })
+    }
+
     fn key(&mut self, _el: &ActiveEventLoop, key: Key) {
         if self.tutorial.is_some() && self.tutorial_key(&key) {
             return;
@@ -1558,6 +1635,8 @@ impl App {
             Key::Character(c) if c.as_str() == "?" => self.panel.show_keys = !self.panel.show_keys,
             Key::Named(NamedKey::F11) => self.s.display.fullscreen = !self.s.display.fullscreen,
             Key::Named(NamedKey::Enter) if self.mods.alt_key() => self.s.display.fullscreen = !self.s.display.fullscreen,
+            Key::Named(NamedKey::Space) if self.drill.active() => self.handle_action(UiAction::Drill(drills_ui::DrillAct::Space)),
+            Key::Named(NamedKey::Enter) if self.drill.active() => self.handle_action(UiAction::Drill(drills_ui::DrillAct::Skip)),
             Key::Named(NamedKey::Space) => self.play_pause(),
             Key::Named(NamedKey::F8) => self.take_clip(),
             Key::Named(NamedKey::Enter) if self.learn.as_ref().is_some_and(|l| l.results) => self.review_take(),
@@ -1705,6 +1784,7 @@ impl App {
             band_labels,
             keys_bottom,
             theory: self.theory_view(),
+            drill: self.drill_view(),
             tutorial: {
                 let sz = window.inner_size();
                 self.tutorial_view(sz.width.max(1) as f32, sz.height.max(1) as f32, self.ui_ctx.pixels_per_point().max(0.1))
@@ -1808,6 +1888,7 @@ impl App {
                 }
             }
             if st == 0x80 || (st == 0x90 && ev.bytes[2] == 0) {
+                self.drill.on_release(ev.bytes[1] & 0x7F);
                 if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
                     if p.playing {
                         let since = ev.t.saturating_duration_since(prev_start).as_secs_f64();
@@ -1817,6 +1898,7 @@ impl App {
             }
             if (ev.bytes[0] & 0xF0) == 0x90 && ev.bytes[2] > 0 {
                 self.trainer.on_press(ev.bytes[1] & 0x7F, t);
+                self.drill.on_press(ev.bytes[1] & 0x7F, t, self.s.learn.offset_ms as f64 / 1000.0);
             }
             if (ev.bytes[0] & 0xF0) == 0x90 && ev.bytes[2] > 0 {
                 if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
@@ -1839,6 +1921,7 @@ impl App {
             }
         }
         self.practice(now);
+        self.drill_step(now);
         if let Some(d) = self.demo.as_mut() {
             let mut evs = Vec::new();
             d.tick(now, &mut evs);
