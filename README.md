@@ -66,6 +66,10 @@ clips are kept.
   and the next key glows while mistakes and run times are counted. *Chords of the key* walks
   through every chord in the key. *Improvise* lights up the scale over soft backing chords, with
   the notes of the chord playing now brighter.
+- **Ear training and sight-reading** (Learn > Ear and reading): rounds of 10 short questions. Hear a
+  note, interval, chord or melody and find it on your keys, or read a note, chord or 1 to 4 bars you've
+  never seen and play them, at your own pace or with the beat. Three levels, any key, either hand or
+  both. Wrong keys show where they'd be written, and the best round of each drill is kept.
 - **Instant replay**: press **F8** to save the last stretch of what you played as a clip, then trim
   it, play it back, practice it or export it.
 - **Record** your playing to a MIDI file, and **export videos** (MP4) of any song with the current

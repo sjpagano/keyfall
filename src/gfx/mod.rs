@@ -425,7 +425,7 @@ impl Gfx {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            include_bytes!("glyphs.r8"),
+            glyphs::ATLAS,
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(glyphs::ATLAS_W), rows_per_image: Some(glyphs::ATLAS_H) },
             glyph_size,
         );

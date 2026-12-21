@@ -36,6 +36,7 @@ pub struct Settings {
     pub library: LibraryCfg,
     pub together: TogetherCfg,
     pub theory: TheoryCfg,
+    pub drills: DrillCfg,
     pub tutorial: TutorialCfg,
 }
 
@@ -170,6 +171,51 @@ impl Default for TheoryCfg {
             backing: true,
             progression: "pop".into(),
             bpm: 80.0,
+        }
+    }
+}
+
+/// Ear and sight-reading drills.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct DrillCfg {
+    /// Ear training: "note", "interval", "chord" or "melody".
+    pub ear: String,
+    /// 0 easy, 1 medium, 2 hard.
+    pub ear_level: u8,
+    /// Sight-reading: "note", "chord" or "bar".
+    pub read: String,
+    pub read_level: u8,
+    /// The key, as a pitch class (0 = C ... 11 = B).
+    pub key: u8,
+    pub minor: bool,
+    /// A new key every question.
+    pub any_key: bool,
+    /// Sight-reading: "right", "left" or "both".
+    pub hands: String,
+    /// How many bars to read at a time (1, 2 or 4).
+    pub bars: u8,
+    /// Read with a count-in and a steady beat (true) or at your own pace (false).
+    pub timed: bool,
+    pub bpm: f32,
+    /// Best round of each drill, out of 10.
+    pub best: std::collections::BTreeMap<String, u8>,
+}
+impl Default for DrillCfg {
+    fn default() -> Self {
+        Self {
+            ear: "note".into(),
+            ear_level: 0,
+            read: "bar".into(),
+            read_level: 0,
+            key: 0,
+            minor: false,
+            any_key: false,
+            hands: "right".into(),
+            bars: 2,
+            timed: false,
+            bpm: 60.0,
+            best: Default::default(),
         }
     }
 }
