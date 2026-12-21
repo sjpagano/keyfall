@@ -241,6 +241,18 @@ fn black_u(pc: u8) -> f32 {
     }
 }
 
+/// How far a black key sits off the line between its two white keys, in white keys: on a
+/// real keyboard C# and F# lean left, D# and A# right.
+fn black_shift(pc: u8) -> f64 {
+    match pc {
+        1 => -0.1,
+        3 => 0.1,
+        6 => -0.15,
+        10 => 0.15,
+        _ => 0.0,
+    }
+}
+
 const BLACK_PCS: [u8; 5] = [1, 3, 6, 8, 10];
 const WHITE_PCS: [u8; 7] = [0, 2, 4, 5, 7, 9, 11];
 
@@ -600,18 +612,19 @@ pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBa
         let (dv, dc) = (v - b[0], c - b[1]);
         (dv > 0.3 || (dc > 0.3 && dv > -0.3), dv < 0.15 && dc < 0.15)
     };
-    let mut seen = [[f32::NAN; 4]; 128];
+    let mut seen = [[f32::NAN; 6]; 128];
     for p in k.lo..=k.hi {
         let spots = if is_black(p) {
             let wi = whites.iter().position(|&q| q == p + 1).unwrap_or(0) as f64;
-            [(x0 + wi * ww, top + 0.2 * key_len), (x0 + wi * ww, top + 0.4 * key_len)]
+            let cx = x0 + (wi + black_shift(p % 12)) * ww;
+            [(cx, top + 0.2 * key_len), (cx, top + 0.4 * key_len), (cx, top + 0.55 * key_len)]
         } else {
             let wi = whites.iter().position(|&q| q == p).unwrap_or(0) as f64;
             let cx = x0 + (wi + 0.5) * ww;
-            [(cx, top + 0.25 * key_len), (cx, top + 0.7 * key_len)]
+            [(cx, top + 0.25 * key_len), (cx, top + 0.7 * key_len), (cx, (top + 0.92 * key_len).min(h as f64 - 2.0))]
         };
-        if let (Some(s0), Some(s1)) = (patch(spots[0].0, spots[0].1), patch(spots[1].0, spots[1].1)) {
-            seen[p as usize] = [s0.0, s0.1, s1.0, s1.1];
+        if let (Some(s0), Some(s1), Some(s2)) = (patch(spots[0].0, spots[0].1), patch(spots[1].0, spots[1].1), patch(spots[2].0, spots[2].1)) {
+            seen[p as usize] = [s0.0, s0.1, s1.0, s1.1, s2.0, s2.1];
         }
     }
     // A key's first look: the middle look of its nearby keys of the same color (most keys
@@ -624,7 +637,7 @@ pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBa
             .filter(|&q| is_black(q) == is_black(p) && (q as i32 - p as i32).abs() <= 9 && !seen[q as usize][0].is_nan())
             .map(|q| q as usize)
             .collect();
-        for j in 0..4 {
+        for j in 0..6 {
             let mut vals: Vec<f32> = near.iter().map(|&q| seen[q][j]).collect();
             vals.sort_by(|a, b| a.total_cmp(b));
             base[p as usize][j] = vals[vals.len() / 2];
@@ -635,7 +648,7 @@ pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBa
     let cover = |p: u8, b: &[f32]| -> f32 {
         let (cx, cy, half) = if is_black(p) {
             let wi = whites.iter().position(|&q| q == p + 1).unwrap_or(0) as f64;
-            (x0 + wi * ww, top + 0.4 * key_len, 0.22 * ww)
+            (x0 + (wi + black_shift(p % 12)) * ww, top + 0.4 * key_len, 0.18 * ww)
         } else {
             let wi = whites.iter().position(|&q| q == p).unwrap_or(0) as f64;
             (x0 + (wi + 0.5) * ww, top + 0.7 * key_len, 0.38 * ww)
@@ -650,6 +663,7 @@ pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBa
         hits as f32 / n as f32
     };
     let mut strength = [0.0f32; 128];
+    let mut bottom = [0.0f32; 128];
     for p in k.lo..=k.hi {
         let i = p as usize;
         let s = seen[i];
@@ -667,7 +681,7 @@ pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBa
             lit[i] = true;
         } else {
             // follow slow changes in the picture
-            for j in 0..4 {
+            for j in 0..6 {
                 b[j] += (s[j] - b[j]) * 0.05;
             }
         }
@@ -675,28 +689,35 @@ pub fn lit_keys(rgba: &[u8], w: usize, h: usize, k: &VideoKeys, base: &mut LitBa
             // mostly how much brighter it got (color alone jumps in dark, tinted pictures)
             let rise = (s[0] - b[0]).max(0.0) + (s[2] - b[2]).max(0.0) + 0.25 * ((s[1] - b[1]).abs() + (s[3] - b[3]).abs());
             strength[i] = cover(p, &b[2..4]) * rise;
+            // and at the key's far end, where the glow of a lit neighbor (strongest where the
+            // note meets the keys) has faded
+            bottom[i] = (s[4] - b[4]).max((s[5] - b[5]).abs());
         }
     }
-    // Two white keys side by side with no black key between them (E and F, B and C) both
-    // lit, one clearly weaker: that's one note's glow spilling over, so only the key it
-    // mostly sits on stays lit.
+    // Two touching keys both lit, one clearly weaker: that's one note's glow spilling onto
+    // its neighbor, so only the key the note sits on stays lit. Touching keys are a black key
+    // and the white keys beside it, and two white keys with no black key between them (E and
+    // F, B and C). The weaker one has changed much less at its far end, or (two white keys)
+    // across its body.
     for p in k.lo..k.hi {
         let q = p + 1;
-        if is_black(p) || is_black(q) || !lit[p as usize] || !lit[q as usize] {
+        let (i, j) = (p as usize, q as usize);
+        if !lit[i] || !lit[j] {
             continue;
         }
-        let (sp, sq) = (strength[p as usize], strength[q as usize]);
-        if sp < 0.75 * sq {
-            lit[p as usize] = false;
-        } else if sq < 0.75 * sp {
-            lit[q as usize] = false;
+        let both_white = !is_black(p) && !is_black(q);
+        let weaker = |a: usize, b: usize| bottom[a] < 0.5 * bottom[b] || (both_white && strength[a] < 0.75 * strength[b]);
+        if weaker(i, j) {
+            lit[i] = false;
+        } else if weaker(j, i) {
+            lit[j] = false;
         }
     }
 }
 
 /// The learned look of each key, for `lit_keys`: start with `LIT_BASE`.
-pub type LitBase = [[f32; 4]; 128];
-pub const LIT_BASE: LitBase = [[-1.0; 4]; 128];
+pub type LitBase = [[f32; 6]; 128];
+pub const LIT_BASE: LitBase = [[-1.0; 6]; 128];
 
 /// x of a white key's left edge on the screen keyboard (also past either end of it).
 fn white_left(lay: &Layout, first_key: u8, p: u8) -> f32 {
@@ -1033,7 +1054,7 @@ mod tests {
             }
         };
         paint(23.0 * ww + 2.0, 24.0 * ww - 8.0, 600, 720);
-        paint(24.0 * ww - 5.0, 24.0 * ww + 5.0, 600, 660);
+        paint(24.0 * ww - 5.0, 24.0 * ww + 5.0, 600, 672);
         lit_keys(&img, w, h, &k, &mut base, &mut lit);
         let on: Vec<usize> = (0..128).filter(|&i| lit[i]).collect();
         assert_eq!(on, vec![60, 61]);
@@ -1061,6 +1082,37 @@ mod tests {
         lit_keys(&img, w, h, &k, &mut base, &mut lit);
         let on: Vec<usize> = (0..128).filter(|&i| lit[i]).collect();
         assert_eq!(on, vec![64]);
+    }
+
+    #[test]
+    fn a_glow_onto_the_black_key_beside_doesnt_light_it() {
+        let (w, h) = (1280, 720);
+        let mut img = draw_keyboard(w, h, 0.0, 1280.0, 600, 21, 108);
+        let k = VideoKeys { left: 0.0, right: 1.0, top: 600.0 / 720.0, lo: 21, hi: 108 };
+        let (mut base, mut lit) = (super::LIT_BASE, [false; 128]);
+        lit_keys(&img, w, h, &k, &mut base, &mut lit);
+        // G4 (white index 27) lit purple all the way down; its glow tints most of
+        // F#4, the black key on its left edge
+        let ww = 1280.0f32 / 52.0;
+        for y in 600..720 {
+            for x in (27.0 * ww) as usize..(28.0 * ww) as usize {
+                let i = (y * w + x) * 4;
+                if img[i] > 128 {
+                    img[i..i + 3].copy_from_slice(&[170, 120, 255]);
+                }
+            }
+        }
+        for y in 600..660 {
+            for x in (26.6 * ww) as usize..(27.4 * ww) as usize {
+                let i = (y * w + x) * 4;
+                if img[i] < 128 {
+                    img[i..i + 3].copy_from_slice(&[150, 110, 230]);
+                }
+            }
+        }
+        lit_keys(&img, w, h, &k, &mut base, &mut lit);
+        let on: Vec<usize> = (0..128).filter(|&i| lit[i]).collect();
+        assert_eq!(on, vec![67]);
     }
 
     #[test]
