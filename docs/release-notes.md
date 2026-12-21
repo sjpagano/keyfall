@@ -4,6 +4,7 @@
 **Already have it?** Click the Update button in the top-right corner of the app. Your settings and looks are kept.
 
 ## What's new
+- **Updates show up right away.** With automatic checks on, Keyfall now looks for an update every time it opens (it used to check at most once a day), and every few hours while it stays open.
 - **Keys light from the falling notes.** When a video's notes fall onto the keys it lights, Keyfall now goes by the notes: a key lights only when a note is on it, so the glow of a real keyboard no longer lights the keys beside it (E/F and B/C were the worst), and notes it used to miss now light. A held note no longer blinks, and a fade or lighting change no longer leaves keys stuck on.
 - **One note lights one key.** When a video's note glowed over two of your keys (often E and F, or B and C), both lit up. Now only the key the note mostly covers lights.
 - **Learn from a video.** Paste a YouTube link (or open a video file) and the tutorial plays behind your keyboard. Keyfall finds the keyboard in the video and lines it up with yours, so its falling notes land right on your keys. Slow it down (the sound keeps its pitch), drag along the timeline, jump 5 s, 1 s or a single frame, and press M to set checkpoints: number keys jump straight back to them and L loops the part between two. Your keys light up as the video's keys do, and a slider makes them see-through so you can watch the player's hands. Menu > Learn > Videos.

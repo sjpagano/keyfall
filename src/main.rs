@@ -544,13 +544,15 @@ impl App {
         self.title_extra = msg;
     }
 
-    /// Ask GitHub for a newer version, at most once a day unless asked from the menu.
-    fn check_updates(&mut self, manual: bool) {
+    /// Ask GitHub for a newer version: from the menu, each time the app opens, and every few
+    /// hours while it stays open (when checking automatically is on).
+    fn check_updates(&mut self, manual: bool, at_start: bool) {
         if self.update_rx.is_some() || self.update_dl.is_some() {
             return;
         }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        if !manual && (!self.s.updates.check_automatically || now.saturating_sub(self.s.updates.last_check) < 86_400) {
+        let gap = if at_start { 0 } else { 6 * 3600 };
+        if !manual && (!self.s.updates.check_automatically || now.saturating_sub(self.s.updates.last_check) < gap) {
             return;
         }
         self.s.updates.last_check = now;
@@ -563,6 +565,10 @@ impl App {
 
     /// Background work for updates and the piano sound download.
     fn poll_downloads(&mut self) {
+        // (only once a check has run: the test and preview modes never start one)
+        if self.update_rel.is_none() && self.s.updates.last_check != 0 {
+            self.check_updates(false, false);
+        }
         if let Some(rx) = &self.update_rx {
             if let Ok(r) = rx.try_recv() {
                 self.update_rx = None;
@@ -1304,7 +1310,7 @@ impl App {
             UiAction::SeekTo(t) => self.seek_to(t),
             UiAction::ToggleRecord => self.toggle_record(),
             UiAction::RescanMidi => self.hub.force_rescan(),
-            UiAction::CheckUpdates => self.check_updates(true),
+            UiAction::CheckUpdates => self.check_updates(true, false),
             UiAction::InstallUpdate => {
                 if let (Some(rel), None) = (&self.update_rel, &self.update_dl) {
                     let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| self.mgr.base_dir.clone());
@@ -2616,9 +2622,9 @@ fn main() {
     updater::cleanup();
     let mut app = App::new(file);
     app.look_for_ffmpeg();
-    // daily update check (skipped for the test/preview modes)
+    // update check on every start (skipped for the test/preview modes)
     if !args.iter().any(|a| a.starts_with("--")) {
-        app.check_updates(false);
+        app.check_updates(false, true);
     }
     if app.fresh_install {
         // new users start on the first built-in look
