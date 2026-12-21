@@ -43,6 +43,7 @@ pub struct TheoryView {
     /// keys down (and held by the pedal)
     pub sounding: Vec<u8>,
     pub trainer: Option<TrainerView>,
+    pub pedal: Option<crate::pedal_ui::PedalView>,
 }
 
 const SHARPS: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -181,6 +182,9 @@ impl crate::ui::SettingsPanel {
         }
         if let Some(d) = &info.drill {
             top = self.drill_card(ctx, s, d, (left, right), top + 18.0, acts);
+        }
+        if let Some(v) = &info.theory.pedal {
+            top = self.pedal_card(ctx, s, v, (left, right), top + 18.0).bottom();
         }
         if s.theory.wheel {
             // the ring (300 across at size 1), its glowing notes and the chord's name above, fitted
@@ -570,6 +574,11 @@ pub(crate) fn card_icon(kind: &str) -> impl FnOnce(&egui::Painter, Pos2, Color32
                 let pts: Vec<Pos2> = (0..=16).map(|i| egui::pos2(c.x - 11.0 + i as f32 * 1.4, c.y + (i as f32 * 0.8).sin() * 6.0)).collect();
                 p.add(egui::Shape::line(pts, st));
             }
+            "pedal" => {
+                // down, a short lift, down again
+                let y = c.y + 5.0;
+                p.add(egui::Shape::line([(-11.0, 0.0), (-4.0, 0.0), (0.0, -10.0), (4.0, 0.0), (11.0, 0.0)].iter().map(|&(dx, dy)| egui::pos2(c.x + dx, y + dy)).collect(), st));
+            }
             "guided" => {
                 p.circle_stroke(c, 8.0, st);
                 p.circle_filled(c, 3.5, col);
@@ -695,7 +704,14 @@ pub fn tab_scales(ui: &mut Ui, s: &mut Settings, info: &crate::ui::UiInfo, acts:
             }
         }
     });
-    if th.mode == "off" {
+    let on = th.mode == "pedal";
+    if option_card(ui, w, "Pedaling", "Learn to change the pedal with each chord, so old notes clear instead of blurring together.", on, card_icon("pedal")).clicked() {
+        th.mode = if on { "off".into() } else { "pedal".into() };
+    }
+    let th = &mut s.theory;
+    if th.mode == "pedal" {
+        crate::pedal_ui::settings(ui, s, info, acts);
+    } else if th.mode == "off" {
         ui.label(RichText::new("Pick one to start. Click it again to stop.").color(glass::FAINT));
     } else {
         // the key

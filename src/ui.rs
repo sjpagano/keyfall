@@ -140,6 +140,8 @@ pub enum UiAction {
     PracticeRestart,
     /// a button on the drill card
     Drill(crate::drills_ui::DrillAct),
+    /// play the pedaling example: changed (true), held down (false) or stop
+    PedalDemo(Option<bool>),
     /// learn from a tutorial video file
     TutorialOpen(PathBuf),
     /// fetch a tutorial video from a link, then open it
