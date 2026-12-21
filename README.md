@@ -66,6 +66,10 @@ clips are kept.
   and the next key glows while mistakes and run times are counted. *Chords of the key* walks
   through every chord in the key. *Improvise* lights up the scale over soft backing chords, with
   the notes of the chord playing now brighter.
+- **Pedaling** (Learn > Scales and chords): practice lifting and pressing the sustain pedal just
+  after each new chord, so old notes clear instead of blurring. Go step by step, with a click, or
+  play anything and be told when old notes ring on. A timeline shows your pedal against each
+  change, and every change is judged: clean, late, blurred, a gap, or notes dropped.
 - **Instant replay**: press **F8** to save the last stretch of what you played as a clip, then trim
   it, play it back, practice it or export it.
 - **Record** your playing to a MIDI file, and **export videos** (MP4) of any song with the current
