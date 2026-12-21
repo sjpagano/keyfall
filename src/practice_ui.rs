@@ -43,13 +43,14 @@ pub struct TheoryView {
     /// keys down (and held by the pedal)
     pub sounding: Vec<u8>,
     pub trainer: Option<TrainerView>,
+    pub pedal: Option<crate::pedal_ui::PedalView>,
 }
 
 const SHARPS: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const FLATS: [&str; 12] = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
-const GREEN: Color32 = Color32::from_rgb(120, 230, 170);
-const GOLD: Color32 = Color32::from_rgb(255, 205, 110);
-const RED: Color32 = Color32::from_rgb(255, 140, 140);
+pub(crate) const GREEN: Color32 = Color32::from_rgb(120, 230, 170);
+pub(crate) const GOLD: Color32 = Color32::from_rgb(255, 205, 110);
+pub(crate) const RED: Color32 = Color32::from_rgb(255, 140, 140);
 
 /// The UI fonts have no ♭ and ♯, so chord names use b and #.
 pub fn ascii(s: &str) -> String {
@@ -102,21 +103,21 @@ fn name_pc(l: &str) -> Option<u8> {
     Some((base + acc).rem_euclid(12) as u8)
 }
 
-fn is_black(p: u8) -> bool {
+pub(crate) fn is_black(p: u8) -> bool {
     matches!(p % 12, 1 | 3 | 6 | 8 | 10)
 }
 
 /// How one key of the mini keyboard looks.
 #[derive(Clone, Default)]
-struct KeyLook {
-    fill: Option<Color32>,
-    label: Option<String>,
-    label_ink: Option<Color32>,
-    glow: bool,
+pub(crate) struct KeyLook {
+    pub fill: Option<Color32>,
+    pub label: Option<String>,
+    pub label_ink: Option<Color32>,
+    pub glow: bool,
 }
 
 /// A little keyboard from `lo` to `hi` (whole octaves look best), each key styled by `look`.
-fn mini_keys(p: &egui::Painter, rect: Rect, lo: u8, hi: u8, now: f32, look: impl Fn(u8) -> KeyLook) {
+pub(crate) fn mini_keys(p: &egui::Painter, rect: Rect, lo: u8, hi: u8, now: f32, look: impl Fn(u8) -> KeyLook) {
     let whites: Vec<u8> = (lo..=hi).filter(|&k| !is_black(k)).collect();
     if whites.is_empty() {
         return;
@@ -165,7 +166,7 @@ fn stars_for(l: &theory::Lap) -> usize {
 
 impl crate::ui::SettingsPanel {
     /// The chord wheel and the practice card, over the scene.
-    pub(crate) fn theory_overlay(&mut self, ctx: &egui::Context, s: &mut Settings, info: &crate::ui::UiInfo, panel: egui::Rect) {
+    pub(crate) fn theory_overlay(&mut self, ctx: &egui::Context, s: &mut Settings, info: &crate::ui::UiInfo, panel: egui::Rect, acts: &mut Vec<crate::ui::UiAction>) {
         let scr = ctx.content_rect();
         let tv = info.theory.trainer.as_ref();
         // the part of the screen not under the menu or the keyboard
@@ -178,6 +179,12 @@ impl crate::ui::SettingsPanel {
         if let Some(t) = tv {
             let r = self.practice_card(ctx, s, info, t, (left, right), top + 18.0);
             top = r.bottom();
+        }
+        if let Some(d) = &info.drill {
+            top = self.drill_card(ctx, s, d, (left, right), top + 18.0, acts);
+        }
+        if let Some(v) = &info.theory.pedal {
+            top = self.pedal_card(ctx, s, v, (left, right), top + 18.0).bottom();
         }
         if s.theory.wheel {
             // the ring (300 across at size 1), its glowing notes and the chord's name above, fitted
@@ -528,7 +535,7 @@ fn wheel(p: &egui::Painter, c: Pos2, rad: f32, title_h: f32, s: &Settings, info:
 // Menu page
 
 /// A big selectable card: title and a line of explanation.
-fn option_card(ui: &mut Ui, w: f32, title: &str, sub: &str, on: bool, draw_icon: impl FnOnce(&egui::Painter, Pos2, Color32)) -> egui::Response {
+pub(crate) fn option_card(ui: &mut Ui, w: f32, title: &str, sub: &str, on: bool, draw_icon: impl FnOnce(&egui::Painter, Pos2, Color32)) -> egui::Response {
     let g = ui.painter().layout(sub.to_string(), egui::FontId::proportional(12.5), glass::DIM, w - 28.0);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 58.0 + g.size().y), Sense::click());
     let p = ui.painter();
@@ -549,7 +556,7 @@ fn option_card(ui: &mut Ui, w: f32, title: &str, sub: &str, on: bool, draw_icon:
 }
 
 /// Small line drawings for the cards.
-fn card_icon(kind: &str) -> impl FnOnce(&egui::Painter, Pos2, Color32) + '_ {
+pub(crate) fn card_icon(kind: &str) -> impl FnOnce(&egui::Painter, Pos2, Color32) + '_ {
     move |p: &egui::Painter, c: Pos2, col: Color32| {
         let st = Stroke::new(2.0, col);
         match kind {
@@ -567,6 +574,11 @@ fn card_icon(kind: &str) -> impl FnOnce(&egui::Painter, Pos2, Color32) + '_ {
                 let pts: Vec<Pos2> = (0..=16).map(|i| egui::pos2(c.x - 11.0 + i as f32 * 1.4, c.y + (i as f32 * 0.8).sin() * 6.0)).collect();
                 p.add(egui::Shape::line(pts, st));
             }
+            "pedal" => {
+                // down, a short lift, down again
+                let y = c.y + 5.0;
+                p.add(egui::Shape::line([(-11.0, 0.0), (-4.0, 0.0), (0.0, -10.0), (4.0, 0.0), (11.0, 0.0)].iter().map(|&(dx, dy)| egui::pos2(c.x + dx, y + dy)).collect(), st));
+            }
             "guided" => {
                 p.circle_stroke(c, 8.0, st);
                 p.circle_filled(c, 3.5, col);
@@ -579,6 +591,34 @@ fn card_icon(kind: &str) -> impl FnOnce(&egui::Painter, Pos2, Color32) + '_ {
             "memory" => {
                 p.add(egui::Shape::line(vec![egui::pos2(c.x - 10.0, c.y), egui::pos2(c.x, c.y - 6.0), egui::pos2(c.x + 10.0, c.y), egui::pos2(c.x, c.y + 6.0), egui::pos2(c.x - 10.0, c.y)], st));
                 p.line_segment([egui::pos2(c.x - 9.0, c.y + 8.0), egui::pos2(c.x + 9.0, c.y - 8.0)], st);
+            }
+            "read" | "bar" => crate::drills_ui::staff_icon(p, c, col),
+            "ear" => {
+                // sound waves from a point
+                p.circle_filled(egui::pos2(c.x - 8.0, c.y), 3.0, col);
+                for r in [7.0f32, 12.0, 17.0] {
+                    let arc = (-6..=6).map(|i| i as f32 * 0.13).map(|a| egui::pos2(c.x - 8.0 + a.cos() * r, c.y + a.sin() * r)).collect();
+                    p.add(egui::Shape::line(arc, st));
+                }
+            }
+            "note" => {
+                p.circle_filled(egui::pos2(c.x - 3.0, c.y + 6.0), 4.5, col);
+                p.line_segment([egui::pos2(c.x + 0.7, c.y + 6.0), egui::pos2(c.x + 0.7, c.y - 10.0)], st);
+            }
+            "interval" => {
+                p.circle_filled(egui::pos2(c.x - 7.0, c.y + 6.0), 3.6, col);
+                p.circle_filled(egui::pos2(c.x + 7.0, c.y - 6.0), 3.6, col);
+                p.line_segment([egui::pos2(c.x - 4.0, c.y + 3.4), egui::pos2(c.x + 4.0, c.y - 3.4)], Stroke::new(1.2, col));
+            }
+            "chord" => {
+                for dy in [-7.0, 0.0, 7.0] {
+                    p.circle_filled(egui::pos2(c.x, c.y + dy), 3.6, col);
+                }
+            }
+            "melody" => {
+                for (dx, dy) in [(-9.0, 5.0), (-3.0, -1.0), (3.0, 3.0), (9.0, -6.0)] {
+                    p.circle_filled(egui::pos2(c.x + dx, c.y + dy), 2.8, col);
+                }
             }
             _ => {
                 p.circle_stroke(c, 9.0, st);
@@ -608,7 +648,7 @@ fn chip_groups(ui: &mut Ui, v: &mut String, groups: &[(&str, &[(&str, &str)])]) 
 }
 
 /// The key picker: the circle of fifths, click a key.
-fn key_wheel(ui: &mut Ui, key: &mut u8, minor: bool, sig: &str, label: &str) {
+pub(crate) fn key_wheel(ui: &mut Ui, key: &mut u8, minor: bool, sig: &str, label: &str) {
     let d = 232.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), d), Sense::hover());
     let c = egui::pos2(rect.left() + d / 2.0, rect.center().y);
@@ -664,7 +704,14 @@ pub fn tab_scales(ui: &mut Ui, s: &mut Settings, info: &crate::ui::UiInfo, acts:
             }
         }
     });
-    if th.mode == "off" {
+    let on = th.mode == "pedal";
+    if option_card(ui, w, "Pedaling", "Learn to change the pedal with each chord, so old notes clear instead of blurring together.", on, card_icon("pedal")).clicked() {
+        th.mode = if on { "off".into() } else { "pedal".into() };
+    }
+    let th = &mut s.theory;
+    if th.mode == "pedal" {
+        crate::pedal_ui::settings(ui, s, info, acts);
+    } else if th.mode == "off" {
         ui.label(RichText::new("Pick one to start. Click it again to stop.").color(glass::FAINT));
     } else {
         // the key

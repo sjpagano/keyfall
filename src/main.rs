@@ -28,7 +28,11 @@ mod midi_ble;
 mod clips;
 mod chords;
 mod theory;
+mod pedal;
+mod pedal_ui;
 mod practice_ui;
+mod drills;
+mod drills_ui;
 mod midi;
 mod net;
 mod scene;
@@ -111,6 +115,12 @@ struct App {
     demo: Option<Demo>,
     /// scale / arpeggio / improvising practice
     trainer: theory::Trainer,
+    /// ear and sight-reading drills
+    drill: drills::Drill,
+    /// pedal practice, and the example it can play
+    pedal: pedal::Coach,
+    pedal_demo: Option<pedal::Demo>,
+    pedal_rounds: u32,
     /// soft chords to improvise over
     backing: Option<theory::Backing>,
     /// the run loaded as falling notes: (plan, tempo bits, wait mode)
@@ -305,6 +315,10 @@ impl App {
             pending_file,
             demo: None,
             trainer: theory::Trainer::default(),
+            drill: drills::Drill::default(),
+            pedal: pedal::Coach::default(),
+            pedal_demo: None,
+            pedal_rounds: 0,
             backing: None,
             practice_song: None,
             tour_done: [false; 12],
@@ -544,13 +558,15 @@ impl App {
         self.title_extra = msg;
     }
 
-    /// Ask GitHub for a newer version, at most once a day unless asked from the menu.
-    fn check_updates(&mut self, manual: bool) {
+    /// Ask GitHub for a newer version: from the menu, each time the app opens, and every few
+    /// hours while it stays open (when checking automatically is on).
+    fn check_updates(&mut self, manual: bool, at_start: bool) {
         if self.update_rx.is_some() || self.update_dl.is_some() {
             return;
         }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        if !manual && (!self.s.updates.check_automatically || now.saturating_sub(self.s.updates.last_check) < 86_400) {
+        let gap = if at_start { 0 } else { 6 * 3600 };
+        if !manual && (!self.s.updates.check_automatically || now.saturating_sub(self.s.updates.last_check) < gap) {
             return;
         }
         self.s.updates.last_check = now;
@@ -563,6 +579,10 @@ impl App {
 
     /// Background work for updates and the piano sound download.
     fn poll_downloads(&mut self) {
+        // (only once a check has run: the test and preview modes never start one)
+        if self.update_rel.is_none() && self.s.updates.last_check != 0 {
+            self.check_updates(false, false);
+        }
         if let Some(rx) = &self.update_rx {
             if let Ok(r) = rx.try_recv() {
                 self.update_rx = None;
@@ -1181,7 +1201,23 @@ impl App {
                 self.net.join(&t.last_address, &t.name, net::parse_color(&t.color));
             }
             UiAction::TogetherLeave => self.net.leave(),
-            UiAction::PracticeRestart => self.trainer.restart(),
+            UiAction::Drill(a) => {
+                let now = self.now();
+                match a {
+                    drills_ui::DrillAct::Space => self.drill.space(now),
+                    drills_ui::DrillAct::Hear => self.drill.hear(now),
+                    drills_ui::DrillAct::Show => self.drill.show(),
+                    drills_ui::DrillAct::Skip => self.drill.skip(now),
+                }
+            }
+            UiAction::PracticeRestart => {
+                self.trainer.restart();
+                self.pedal.restart(self.now());
+            }
+            UiAction::PedalDemo(v) => {
+                self.stop_pedal_demo();
+                self.pedal_demo = v.map(|clean| pedal::Demo::new(self.s.theory.key, self.s.pedal.minor, clean, self.now()));
+            }
             UiAction::TutorialOpen(p) => self.open_tutorial(&p.to_string_lossy()),
             UiAction::TutorialFetch(url) => self.fetch_tutorial(url),
             UiAction::TutorialCancelFetch => {
@@ -1304,7 +1340,7 @@ impl App {
             UiAction::SeekTo(t) => self.seek_to(t),
             UiAction::ToggleRecord => self.toggle_record(),
             UiAction::RescanMidi => self.hub.force_rescan(),
-            UiAction::CheckUpdates => self.check_updates(true),
+            UiAction::CheckUpdates => self.check_updates(true, false),
             UiAction::InstallUpdate => {
                 if let (Some(rel), None) = (&self.update_rel, &self.update_dl) {
                     let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| self.mgr.base_dir.clone());
@@ -1441,14 +1477,88 @@ impl App {
             chord_now: self.backing.as_ref().and_then(|b| b.current().cloned()),
             chord_next: self.backing.as_ref().and_then(|b| b.upcoming().cloned()).filter(|_| self.backing.as_ref().is_some_and(|b| b.chords.len() > 1)),
         });
-        practice_ui::TheoryView { sounding: if self.s.theory.wheel { self.scene.sounding() } else { vec![] }, trainer }
+        practice_ui::TheoryView { sounding: if self.s.theory.wheel { self.scene.sounding() } else { vec![] }, trainer, pedal: self.pedal.active().then(|| match &self.pedal_demo {
+            Some(d) => pedal_ui::PedalView::new(&d.coach, Some(d.clean), now),
+            None => pedal_ui::PedalView::new(&self.pedal, None, now),
+        }) }
+    }
+
+    fn stop_pedal_demo(&mut self) {
+        if let Some(d) = self.pedal_demo.take() {
+            let mut out = Vec::new();
+            d.stop(&mut out);
+            self.play_example(&out);
+        }
+    }
+
+    /// Notes the app plays by itself: heard, and shown like a song's.
+    fn play_example(&mut self, out: &[[u8; 3]]) {
+        let now = self.now();
+        for &b in out {
+            self.scene.midi(b, now, true, &self.s);
+            if self.s.audio.enabled {
+                self.audio_tx.midi(b);
+            }
+        }
+    }
+
+    /// Pedal practice for this frame: the click, the example, a faster next round. Returns the
+    /// keys to light.
+    fn pedal_practice(&mut self, now: f64) -> [u8; 128] {
+        let mut g = [0u8; 128];
+        let pc = self.s.pedal.clone();
+        let plan = (self.s.theory.mode == "pedal").then(|| pedal::Plan {
+            what: pc.what,
+            key: self.s.theory.key % 12,
+            minor: pc.minor,
+            progression: pc.progression,
+            style: pc.style,
+        });
+        self.pedal.set_plan(plan, now);
+        if !self.pedal.active() {
+            self.stop_pedal_demo();
+            return g;
+        }
+        let mut out = Vec::new();
+        if let Some(d) = self.pedal_demo.as_mut() {
+            d.tick(now, &mut out);
+        }
+        self.play_example(&out);
+        if self.pedal_demo.as_ref().is_some_and(|d| d.done()) {
+            self.pedal_demo = None;
+        }
+        if self.pedal_demo.is_some() {
+            return g;
+        }
+        if let Some(down) = self.pedal.tick(now, pc.bpm) {
+            if self.s.audio.enabled {
+                self.audio_tx.click(down, self.s.metronome.volume);
+            }
+            self.scene.beat = Some((now, down));
+        }
+        if self.pedal.rounds != self.pedal_rounds {
+            self.pedal_rounds = self.pedal.rounds;
+            let stars = self.pedal.round.map_or(0, |r| r.stars());
+            if self.pedal.rounds > 0 && stars == 3 && self.s.pedal.style == "beat" && pc.speed_up && pc.bpm < 140.0 {
+                self.s.pedal.bpm = (pc.bpm + 5.0).min(140.0);
+                self.flash(format!("Three stars! Next round at {:.0} BPM", self.s.pedal.bpm));
+            }
+        }
+        // step by step, the next keys light up once the pedal is back down
+        if self.s.theory.hints && (self.s.pedal.style == "beat" || self.pedal.cue() == pedal::Cue::Play) {
+            for p in self.pedal.next_keys() {
+                g[p as usize] = 3;
+            }
+        }
+        g
     }
 
     /// Scale practice for this frame: follow the settings, play the backing chords and light the
     /// keys to press.
     fn practice(&mut self, now: f64) {
+        let pedal_keys = self.pedal_practice(now);
         let th = &self.s.theory;
-        let plan = (th.mode != "off").then(|| theory::Plan {
+        let plan = (th.mode != "off" && th.mode != "pedal").then(|| theory::Plan {
             mode: th.mode.clone(),
             key: th.key % 12,
             scale: th.scale.clone(),
@@ -1518,7 +1628,7 @@ impl App {
             self.audio_tx.midi(m);
         }
         // key lights
-        let mut g = [0u8; 128];
+        let mut g = pedal_keys;
         if th.hints && self.trainer.active() {
             if self.trainer.improvising() {
                 let tones: Vec<u8> = self.backing.as_ref().and_then(|b| b.current()).map(|c| c.tones.iter().map(|t| (th.key + t) % 12).collect()).unwrap_or_else(|| vec![th.key % 12]);
@@ -1547,6 +1657,69 @@ impl App {
         self.scene.guide = g;
     }
 
+    /// The ear or sight-reading drill for this frame: follow the menu, play its sounds and clicks,
+    /// light its keys and keep the best rounds.
+    fn drill_step(&mut self, now: f64) {
+        if self.s.theory.mode != "off" {
+            self.panel.drill.clear(); // Scales took over
+        }
+        let plan = drills::Plan::new(&self.panel.drill, &self.s.drills);
+        if plan.is_some() && !self.drill.active() && self.player.as_ref().is_some_and(|p| p.playing) {
+            self.play_pause(); // a drill needs quiet
+        }
+        self.drill.set_plan(plan, now);
+        let mut out = Vec::new();
+        self.drill.tick(now, &mut out);
+        for o in out {
+            match o {
+                drills::Out::Midi(b) => {
+                    if self.s.audio.enabled {
+                        self.audio_tx.midi(b);
+                    }
+                    if let Some(m) = self.midi_out.as_mut() {
+                        let _ = m.send(&b);
+                    }
+                }
+                drills::Out::Click(down) => {
+                    if self.s.audio.enabled {
+                        self.audio_tx.click(down, self.s.metronome.volume);
+                    }
+                    self.scene.beat = Some((now, down));
+                }
+            }
+        }
+        if let Some((id, right)) = self.drill.take_finished() {
+            let best = self.s.drills.best.entry(id).or_insert(0);
+            *best = right.max(*best);
+        }
+        if self.drill.active() {
+            self.drill.lights(&mut self.scene.guide);
+        }
+    }
+
+    /// What the drill card shows.
+    fn drill_view(&self) -> Option<drills_ui::DrillView> {
+        let d = &self.drill;
+        let plan = d.plan.clone()?;
+        let now = self.now();
+        Some(drills_ui::DrillView {
+            q: d.q.clone(),
+            phase: d.phase,
+            n: d.n,
+            results: d.results.clone(),
+            wrong: d.wrong.map(|(p, at)| (p, (now - at) as f32)),
+            shown: d.shown,
+            right: d.right(),
+            pace: d.pace(),
+            answer_keys: d.answer_keys(),
+            current: d.current(),
+            beat: (now - d.downbeat) / d.beat(),
+            best: self.s.drills.best.get(&plan.best_id()).copied(),
+            silent: self.midi_out.is_none() && (!self.s.audio.enabled || self.audio.font().is_none()),
+            plan,
+        })
+    }
+
     fn key(&mut self, _el: &ActiveEventLoop, key: Key) {
         if self.tutorial.is_some() && self.tutorial_key(&key) {
             return;
@@ -1558,6 +1731,8 @@ impl App {
             Key::Character(c) if c.as_str() == "?" => self.panel.show_keys = !self.panel.show_keys,
             Key::Named(NamedKey::F11) => self.s.display.fullscreen = !self.s.display.fullscreen,
             Key::Named(NamedKey::Enter) if self.mods.alt_key() => self.s.display.fullscreen = !self.s.display.fullscreen,
+            Key::Named(NamedKey::Space) if self.drill.active() => self.handle_action(UiAction::Drill(drills_ui::DrillAct::Space)),
+            Key::Named(NamedKey::Enter) if self.drill.active() => self.handle_action(UiAction::Drill(drills_ui::DrillAct::Skip)),
             Key::Named(NamedKey::Space) => self.play_pause(),
             Key::Named(NamedKey::F8) => self.take_clip(),
             Key::Named(NamedKey::Enter) if self.learn.as_ref().is_some_and(|l| l.results) => self.review_take(),
@@ -1705,6 +1880,7 @@ impl App {
             band_labels,
             keys_bottom,
             theory: self.theory_view(),
+            drill: self.drill_view(),
             tutorial: {
                 let sz = window.inner_size();
                 self.tutorial_view(sz.width.max(1) as f32, sz.height.max(1) as f32, self.ui_ctx.pixels_per_point().max(0.1))
@@ -1808,6 +1984,7 @@ impl App {
                 }
             }
             if st == 0x80 || (st == 0x90 && ev.bytes[2] == 0) {
+                self.drill.on_release(ev.bytes[1] & 0x7F);
                 if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
                     if p.playing {
                         let since = ev.t.saturating_duration_since(prev_start).as_secs_f64();
@@ -1815,8 +1992,10 @@ impl App {
                     }
                 }
             }
+            self.pedal.midi(ev.bytes, t);
             if (ev.bytes[0] & 0xF0) == 0x90 && ev.bytes[2] > 0 {
                 self.trainer.on_press(ev.bytes[1] & 0x7F, t);
+                self.drill.on_press(ev.bytes[1] & 0x7F, t, self.s.learn.offset_ms as f64 / 1000.0);
             }
             if (ev.bytes[0] & 0xF0) == 0x90 && ev.bytes[2] > 0 {
                 if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
@@ -1839,6 +2018,7 @@ impl App {
             }
         }
         self.practice(now);
+        self.drill_step(now);
         if let Some(d) = self.demo.as_mut() {
             let mut evs = Vec::new();
             d.tick(now, &mut evs);
@@ -2616,9 +2796,9 @@ fn main() {
     updater::cleanup();
     let mut app = App::new(file);
     app.look_for_ffmpeg();
-    // daily update check (skipped for the test/preview modes)
+    // update check on every start (skipped for the test/preview modes)
     if !args.iter().any(|a| a.starts_with("--")) {
-        app.check_updates(false);
+        app.check_updates(false, true);
     }
     if app.fresh_install {
         // new users start on the first built-in look
