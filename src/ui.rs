@@ -30,9 +30,10 @@ enum Tab {
     About,
     Scales,
     Videos,
+    Drills,
 }
 
-const TABS: [(Tab, &str); 16] = [
+const TABS: [(Tab, &str); 17] = [
     (Tab::Presets, "Looks"),
     (Tab::Notes, "Notes"),
     (Tab::Colors, "Colors"),
@@ -42,6 +43,7 @@ const TABS: [(Tab, &str); 16] = [
     (Tab::Playback, "Songs"),
     (Tab::Learn, "Learn"),
     (Tab::Scales, "Scales and chords"),
+    (Tab::Drills, "Ear and reading"),
     (Tab::Videos, "Videos"),
     (Tab::Clips, "Clips"),
     (Tab::Together, "Play together"),
@@ -55,7 +57,7 @@ const TABS: [(Tab, &str); 16] = [
 const GROUPS: [(&str, Icon, &[Tab]); 7] = [
     ("Looks", Icon::Look, &[Tab::Presets, Tab::Notes, Tab::Colors, Tab::Keyboard, Tab::Effects, Tab::Background]),
     ("Songs", Icon::Song, &[Tab::Playback]),
-    ("Learn", Icon::Learn, &[Tab::Learn, Tab::Videos, Tab::Scales]),
+    ("Learn", Icon::Learn, &[Tab::Learn, Tab::Videos, Tab::Scales, Tab::Drills]),
     ("Clips", Icon::Clip, &[Tab::Clips]),
     ("Together", Icon::People, &[Tab::Together]),
     ("Sound", Icon::Sound, &[Tab::Sound, Tab::Devices]),
@@ -136,6 +138,10 @@ pub enum UiAction {
     TogetherLeave,
     /// start the scale / arpeggio run over
     PracticeRestart,
+    /// a button on the drill card
+    Drill(crate::drills_ui::DrillAct),
+    /// play the pedaling example: changed (true), held down (false) or stop
+    PedalDemo(Option<bool>),
     /// learn from a tutorial video file
     TutorialOpen(PathBuf),
     /// fetch a tutorial video from a link, then open it
@@ -242,6 +248,8 @@ pub struct UiInfo {
     pub band_labels: Vec<(String, [u8; 3], f32)>,
     /// the chord wheel and scale practice
     pub theory: crate::practice_ui::TheoryView,
+    /// the ear or sight-reading drill that's on
+    pub drill: Option<crate::drills_ui::DrillView>,
     pub tutorial: Option<TutorialView>,
     /// fetching a video from a link: (status, progress)
     pub fetch: Option<(String, Option<f32>)>,
@@ -254,6 +262,8 @@ pub struct SettingsPanel {
     pub glass: Vec<(egui::Rect, f32)>,
     /// the look gallery is on screen (so its previews should be made)
     pub want_thumbs: bool,
+    /// the drill that's on: "ear", "read" or "" (never saved, so it doesn't start by itself)
+    pub drill: String,
     /// the keyboard shortcuts card is open
     pub show_keys: bool,
     song_bar_hover: bool,
@@ -302,6 +312,7 @@ impl SettingsPanel {
             started: Instant::now(),
             seek_drag: None,
             swatches: Default::default(),
+            drill: String::new(),
         }
     }
 
@@ -518,7 +529,7 @@ impl SettingsPanel {
             });
         });
         together_overlay(&ctx, info, shift);
-        self.theory_overlay(&ctx, s, info, panel);
+        self.theory_overlay(&ctx, s, info, panel, &mut acts);
         if info.show_welcome && !self.open {
             self.welcome(&ctx, s, info, &mut acts);
         }
@@ -649,6 +660,7 @@ impl SettingsPanel {
                         Tab::Clips => self.tab_clips(ui, s, info, &mut acts),
                         Tab::Together => tab_together(ui, s, info, &mut acts),
                         Tab::Scales => crate::practice_ui::tab_scales(ui, s, info, &mut acts),
+                        Tab::Drills => self.tab_drills(ui, s),
                         Tab::Videos => self.tab_videos(ui, s, info, &mut acts),
                         Tab::About => tab_about(ui, info, s, &mut acts),
                     }
