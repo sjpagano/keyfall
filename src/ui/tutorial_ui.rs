@@ -205,7 +205,7 @@ impl SettingsPanel {
         nslider(ui, "Brightness", &mut s.tutorial.brightness, 0.0..=1.5);
         nslider(ui, "Your keys solid", &mut s.tutorial.key_opacity, 0.0..=1.0);
         ui.weak("Lower it to see the video's own keyboard through yours.");
-        toggle(ui, &mut s.tutorial.light_keys, "Light up my keys when the video's keys light up");
+        toggle(ui, &mut s.tutorial.light_keys, "Light up my keys when the video's keys light up (Experimental)");
         let prefs = s.tutorial.videos.entry(t.path.clone()).or_default();
 
         section(ui, "Checkpoints");

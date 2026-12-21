@@ -173,7 +173,7 @@ struct App {
     pending_tutorial: Option<String>,
     /// the video's keys that are lit up (shown on your keys), and how colorful each usually is
     tutorial_lit: [bool; 128],
-    tutorial_base: tutorial::LitBase,
+    tutorial_base: tutorial::LitState,
 }
 
 /// `--demo`: plays a looping chord pattern as if from a keyboard, to preview effects without one.
@@ -347,7 +347,7 @@ impl App {
             fetch_msg: String::new(),
             pending_tutorial: None,
             tutorial_lit: [false; 128],
-            tutorial_base: tutorial::LIT_BASE,
+            tutorial_base: tutorial::LitState::new(30.0),
         }
     }
 
@@ -2101,9 +2101,11 @@ impl App {
                 if let Some(g) = self.gfx.as_mut() {
                     g.set_background(None);
                 }
+                let fps = t.info.fps;
                 self.tutorial = Some(t);
                 self.tutorial_loop = None;
                 self.release_video_keys();
+                self.tutorial_base = tutorial::LitState::new(fps);
                 let r = &mut self.s.tutorial.recent;
                 r.retain(|x| x != path);
                 r.insert(0, path.to_string());
@@ -2396,7 +2398,7 @@ impl App {
                 self.scene.midi([0x80, p, 0], now, true, &self.s);
             }
         }
-        self.tutorial_base = tutorial::LIT_BASE;
+        self.tutorial_base.jumped();
     }
 
     fn tutorial_view(&self, ww: f32, wh: f32, ppp: f32) -> Option<ui::TutorialView> {
