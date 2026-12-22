@@ -44,6 +44,7 @@ pub struct TheoryView {
     pub sounding: Vec<u8>,
     pub trainer: Option<TrainerView>,
     pub pedal: Option<crate::pedal_ui::PedalView>,
+    pub half: Option<crate::half_ui::HalfView>,
 }
 
 const SHARPS: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -185,6 +186,9 @@ impl crate::ui::SettingsPanel {
         }
         if let Some(v) = &info.theory.pedal {
             top = self.pedal_card(ctx, s, v, (left, right), top + 18.0).bottom();
+        }
+        if let Some(v) = &info.theory.half {
+            top = self.half_card(ctx, s, v, (left, right), top + 18.0).bottom();
         }
         if s.theory.wheel {
             // the ring (300 across at size 1), its glowing notes and the chord's name above, fitted
@@ -686,7 +690,7 @@ pub(crate) fn key_wheel(ui: &mut Ui, key: &mut u8, minor: bool, sig: &str, label
 }
 
 /// Menu page: the practice modes and the chord wheel.
-pub fn tab_scales(ui: &mut Ui, s: &mut Settings, info: &crate::ui::UiInfo, acts: &mut Vec<crate::ui::UiAction>) {
+pub fn tab_scales(ui: &mut Ui, s: &mut Settings, info: &crate::ui::UiInfo, cal: &mut Option<crate::half::Calibration>, acts: &mut Vec<crate::ui::UiAction>) {
     let th = &mut s.theory;
     let w = ui.available_width();
     crate::ui::section(ui, "Practice");
@@ -705,12 +709,12 @@ pub fn tab_scales(ui: &mut Ui, s: &mut Settings, info: &crate::ui::UiInfo, acts:
         }
     });
     let on = th.mode == "pedal";
-    if option_card(ui, w, "Pedaling", "Learn to change the pedal with each chord, so old notes clear instead of blurring together.", on, card_icon("pedal")).clicked() {
+    if option_card(ui, w, "Pedaling", "Learn to change the pedal with each chord, so old notes clear instead of blurring together, and to pedal halfway.", on, card_icon("pedal")).clicked() {
         th.mode = if on { "off".into() } else { "pedal".into() };
     }
     let th = &mut s.theory;
     if th.mode == "pedal" {
-        crate::pedal_ui::settings(ui, s, info, acts);
+        crate::pedal_ui::settings(ui, s, info, cal, acts);
     } else if th.mode == "off" {
         ui.label(RichText::new("Pick one to start. Click it again to stop.").color(glass::FAINT));
     } else {

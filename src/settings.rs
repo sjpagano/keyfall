@@ -225,7 +225,8 @@ impl Default for DrillCfg {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct PedalCfg {
-    /// "guided" (step by step, no tempo), "beat" (with a click) or "free" (coach any playing).
+    /// "guided" (step by step, no tempo), "beat" (with a click), "free" (coach any playing) or
+    /// "half" (half pedaling, with the continuous pedal).
     pub style: String,
     /// "single" (one-finger scale), "chords" or "broken" (broken chords).
     pub what: String,
@@ -236,10 +237,12 @@ pub struct PedalCfg {
     pub bpm: f32,
     /// With the beat: a little faster after each three-star round.
     pub speed_up: bool,
+    /// Half pedaling: "find" (hold the pedal at a depth) or "bass" (clear chords, keep the bass).
+    pub half: String,
 }
 impl Default for PedalCfg {
     fn default() -> Self {
-        Self { style: "guided".into(), what: "chords".into(), minor: false, progression: "pop".into(), bpm: 60.0, speed_up: true }
+        Self { style: "guided".into(), what: "chords".into(), minor: false, progression: "pop".into(), bpm: 60.0, speed_up: true, half: "find".into() }
     }
 }
 
@@ -312,6 +315,13 @@ pub struct MidiCfg {
     pub keyboard_octave: i32,
     /// How hard the computer keys play, 1..127.
     pub keyboard_velocity: u8,
+    /// Continuous pedal: what your pedal sends when it's up and when it's all the way down (0..127,
+    /// set by the calibration; up can be the higher one).
+    pub pedal_up: u8,
+    pub pedal_down: u8,
+    /// How far down the pedal is halfway for you, 0.2..0.8 of its travel.
+    pub pedal_half: f32,
+    pub pedal_calibrated: bool,
 }
 impl Default for MidiCfg {
     fn default() -> Self {
@@ -321,6 +331,10 @@ impl Default for MidiCfg {
             computer_keyboard: true,
             keyboard_octave: 3,
             keyboard_velocity: 96,
+            pedal_up: 0,
+            pedal_down: 127,
+            pedal_half: 0.5,
+            pedal_calibrated: false,
         }
     }
 }
@@ -365,6 +379,9 @@ pub struct AudioCfg {
     pub mono_bass_hz: f32,
     /// Multiplies how long notes ring after you let go of a key. 1.0 = as the SoundFont says.
     pub release_scale: f32,
+    /// Continuous pedal: a partly pressed sustain pedal lets held notes fade (half pedaling), instead
+    /// of the pedal being only on or off. `midi.pedal_*` fit it to the pedal.
+    pub half_pedal: bool,
     pub reverb: ReverbCfg,
 }
 impl Default for AudioCfg {
@@ -389,6 +406,7 @@ impl Default for AudioCfg {
             stereo_width: 0.9,
             mono_bass_hz: 0.0,
             release_scale: 2.0,
+            half_pedal: false,
             reverb: ReverbCfg::default(),
         }
     }

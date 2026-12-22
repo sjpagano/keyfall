@@ -9,6 +9,10 @@ playback_output = ""
 computer_keyboard = true
 keyboard_octave = 3
 keyboard_velocity = 96
+pedal_up = 0
+pedal_down = 127
+pedal_half = 0.5
+pedal_calibrated = false
 
 [audio]
 enabled = true
@@ -30,6 +34,7 @@ dynamics = 1.0
 stereo_width = 0.9
 mono_bass_hz = 0.0
 release_scale = 2.0
+half_pedal = false
 
 [audio.reverb]
 enabled = true

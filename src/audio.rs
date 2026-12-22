@@ -177,6 +177,7 @@ impl AudioEngine {
                     || p.retrigger_fade_ms != cfg.retrigger_fade_ms
                     || p.dynamics != cfg.dynamics
                     || p.release_scale != cfg.release_scale
+                    || p.half_pedal != cfg.half_pedal
             })
             .unwrap_or(false);
         self.cfg = Some(cfg.clone());
@@ -990,6 +991,7 @@ pub fn synth_settings(sample_rate: u32, cfg: &AudioCfg) -> SynthesizerSettings {
     s.retrigger_fade_ms = cfg.retrigger_fade_ms.clamp(0.0, 1000.0);
     s.velocity_db = cfg.dynamics.clamp(0.25, 3.0);
     s.release_scale = cfg.release_scale.clamp(0.1, 8.0);
+    s.half_pedal = cfg.half_pedal;
     s
 }
 
@@ -1055,6 +1057,33 @@ pub fn write_wav(path: &std::path::Path, out: &[i16]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How a held chord note and a bass note fade with the pedal at different depths.
+    /// Needs a SoundFont: PV_SF2=path cargo test half_pedal_sound
+    #[test]
+    fn half_pedal_sound() {
+        let Ok(path) = std::env::var("PV_SF2") else { return };
+        let font = Arc::new(SoundFont::new(&mut std::fs::File::open(path).unwrap()).unwrap());
+        // level (dB) a second after the pedal moves to `v`, with the key already let go
+        let level = |half: bool, key: u8, v: u8| {
+            let mut cfg = AudioCfg { half_pedal: half, limiter: false, ..Default::default() };
+            cfg.reverb.enabled = false;
+            let ev = [(0.0, [0xB0, 64, 127]), (0.1, [0x90, key, 90]), (0.5, [0x80, key, 0]), (1.0, [0xB0, 64, v])];
+            let out = super::render_offline(&font, &cfg, &ev, 2.2, &|_| {}).unwrap();
+            let s = &out[(1.9 * 48000.0) as usize * 2..(2.1 * 48000.0) as usize * 2];
+            10.0 * (s.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / s.len() as f64 + 1e-3).log10()
+        };
+        for key in [36u8, 64] {
+            let l: Vec<f64> = [0u8, 45, 64, 80, 127].iter().map(|&v| level(true, key, v) - level(true, key, 127)).collect();
+            println!("key {key}: up {:.0}, 45 {:.0}, 64 {:.0}, 80 {:.0} dB", l[0], l[1], l[2], l[3]);
+            assert!(l.windows(2).all(|w| w[0] < w[1]), "deeper rings longer: {l:?}");
+            // off: a switch at 64, as before
+            assert_eq!(level(false, key, 64), level(false, key, 127));
+            assert_eq!(level(false, key, 63), level(false, key, 0));
+        }
+        let drop = |key| level(true, key, 127) - level(true, key, 64);
+        assert!(drop(64) > drop(36) + 10.0, "the bass outlasts the chord");
+    }
 
     /// Measures how loud the reverb tail is after a phrase ends, relative to the phrase.
     /// Measures the reverb tail after a phrase ends (diagnostic). Defaults were fitted with render_notes.

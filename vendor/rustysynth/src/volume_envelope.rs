@@ -79,6 +79,11 @@ impl VolumeEnvelope {
         self.process(0);
     }
 
+    /// (keyfall) How much a released note is turned down in `seconds`, as a natural log (negative).
+    pub(crate) fn release_decay(&self, seconds: f32) -> f32 {
+        self.release_slope as f32 * seconds
+    }
+
     pub(crate) fn release(&mut self) {
         self.stage = EnvelopeStage::Release;
         self.release_start_time = self.processed_sample_count as f64 / self.sample_rate as f64;

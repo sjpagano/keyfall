@@ -23,6 +23,8 @@ pub struct SynthesizerSettings {
     pub velocity_db: f32,
     /// (piano-viz) multiplies every note's release time (how long it rings after the key is let go).
     pub release_scale: f32,
+    /// (keyfall) a partly pressed sustain pedal lets held notes fade, instead of being on or off at 64.
+    pub half_pedal: bool,
 }
 
 impl SynthesizerSettings {
@@ -45,6 +47,7 @@ impl SynthesizerSettings {
             retrigger_fade_ms: 0.0,
             velocity_db: 2.0,
             release_scale: 1.0,
+            half_pedal: false,
         }
     }
 
