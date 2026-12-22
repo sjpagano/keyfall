@@ -4,6 +4,7 @@
 **Already have it?** Click the Update button in the top-right corner of the app. Your settings and looks are kept.
 
 ## What's new
+- **Pause and rewind from the piano.** With a video open, your lowest key (A0, or another you pick) can work as a remote: press it once to pause or play, twice quickly to go back 5 seconds. It makes no sound while it does that. Off until you turn it on: Menu > Learn > Videos > Pause and rewind with a piano key.
 - **Half pedaling.** If your pedal senses how far down it is, turn on Continuous pedal and calibrate it by pressing it once and letting go. Partly down, held notes now fade instead of ringing on, the high ones sooner than the bass. The pedal light fills as far as you press, and Pedaling has two new drills: find halfway, and clear the chords while the bass rings on. Menu > Sound > Devices > Sustain pedal.
 - **Ear training and sight-reading.** Rounds of 10 short questions: hear a note, interval, chord or melody and find it on your keys, or read a note, chord or a few bars you've never seen and play them, at your own pace or with the beat. Three levels, any key, either hand or both. Menu > Learn > Ear and reading.
 - **Updates show up right away.** With automatic checks on, Keyfall now looks for an update every time it opens (it used to check at most once a day), and every few hours while it stays open.

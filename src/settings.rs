@@ -54,6 +54,10 @@ pub struct TutorialCfg {
     pub key_opacity: f32,
     /// Light up your keys as the video's keys light up.
     pub light_keys: bool,
+    /// A piano key pauses the video (one press) and rewinds it 5 s (two quick ones).
+    pub piano_key_on: bool,
+    /// Which key does that (21 = A0, the lowest of 88).
+    pub piano_key: u8,
     /// Where videos fetched from a link are saved (relative to the app folder unless absolute).
     pub folder: String,
     /// The link box's text.
@@ -65,7 +69,7 @@ pub struct TutorialCfg {
 }
 impl Default for TutorialCfg {
     fn default() -> Self {
-        Self { volume: 1.0, brightness: 1.0, key_opacity: 0.7, light_keys: true, folder: "tutorials".into(), last_url: String::new(), recent: Vec::new(), videos: Default::default() }
+        Self { volume: 1.0, brightness: 1.0, key_opacity: 0.7, light_keys: true, piano_key_on: false, piano_key: 21, folder: "tutorials".into(), last_url: String::new(), recent: Vec::new(), videos: Default::default() }
     }
 }
 
