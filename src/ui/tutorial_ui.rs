@@ -206,6 +206,16 @@ impl SettingsPanel {
         nslider(ui, "Your keys solid", &mut s.tutorial.key_opacity, 0.0..=1.0);
         ui.weak("Lower it to see the video's own keyboard through yours.");
         toggle(ui, &mut s.tutorial.light_keys, "Light up my keys when the video's keys light up (Experimental)");
+        toggle(ui, &mut s.tutorial.piano_key_on, "Pause and rewind with a piano key");
+        if s.tutorial.piano_key_on {
+            row(ui, "Piano key", |ui| {
+                key_combo(ui, "tut-piano-key", &mut s.tutorial.piano_key);
+            });
+            ui.weak(format!(
+                "Press {} once to pause or play, twice quickly to go back 5 seconds. It makes no sound while a video is open. A0 is the lowest key of a full-size piano; on a smaller one, pick its lowest key.",
+                note_name(s.tutorial.piano_key)
+            ));
+        }
         let prefs = s.tutorial.videos.entry(t.path.clone()).or_default();
 
         section(ui, "Checkpoints");

@@ -32,6 +32,7 @@ mod half;
 mod half_ui;
 mod pedal;
 mod pedal_ui;
+mod piano_key;
 mod practice_ui;
 mod drills;
 mod drills_ui;
@@ -183,6 +184,8 @@ struct App {
     tutorial: Option<tutorial::Tutorial>,
     /// the stretch the tutorial loops over (between two checkpoints)
     tutorial_loop: Option<(f64, f64)>,
+    /// presses of the piano key that pauses and rewinds the video
+    tutorial_taps: piano_key::Taps,
     /// fetching a tutorial video from a link
     fetch: Option<ytdl::Fetch>,
     fetch_msg: String,
@@ -382,6 +385,7 @@ impl App {
             band_list: DrawList::default(),
             tutorial: None,
             tutorial_loop: None,
+            tutorial_taps: Default::default(),
             fetch: None,
             fetch_msg: String::new(),
             pending_tutorial: None,
@@ -2028,6 +2032,9 @@ impl App {
         let prev_start = frame_start - Duration::from_secs_f32(dt);
         self.sync_bands();
         while let Some((_, b)) = self.test_midi.pop_if(|e| e.0 <= now) {
+            if piano_key::CATCHER.catch(b, Instant::now()) {
+                continue;
+            }
             let bytes = half::from_keyboard(b);
             if self.play_live.load(Ordering::Relaxed) {
                 self.audio_tx.midi(bytes);
@@ -2562,6 +2569,24 @@ impl App {
         true
     }
 
+    /// The piano key that pauses (one press) and rewinds (two quick ones), while a video is open.
+    fn tutorial_piano_key(&mut self) {
+        let c = &self.s.tutorial;
+        piano_key::CATCHER.watch((c.piano_key_on && self.tutorial.is_some()).then_some(c.piano_key));
+        for at in piano_key::CATCHER.take() {
+            let Some(t) = self.tutorial.as_mut() else { return };
+            match self.tutorial_taps.press(at, t.pos(), t.playing) {
+                piano_key::Act::PlayPause => self.tutorial_play_pause(),
+                piano_key::Act::Rewind { to, play } => {
+                    t.seek(to, true);
+                    t.set_playing(play);
+                    log!("Tutorial back to {to:.2}");
+                    self.flash(format!("Back to {}", ui::mmss(to)));
+                }
+            }
+        }
+    }
+
     /// Each frame: sound, keyboard finding, the loop, and the picture lined up with the keys.
     fn tutorial_frame(&mut self, w: f32, h: f32) {
         self.poll_fetch();
@@ -2570,6 +2595,7 @@ impl App {
                 self.open_tutorial(&p);
             }
         }
+        self.tutorial_piano_key();
         let rate = self.audio.sample_rate();
         let running = self.audio.running();
         let Some(t) = self.tutorial.as_mut() else { return };
