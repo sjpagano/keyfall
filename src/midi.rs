@@ -126,6 +126,9 @@ fn scan_loop(
                         if ble_on.load(Ordering::Relaxed) && !dedup.first(t, bytes, 0) {
                             return;
                         }
+                        if crate::piano_key::CATCHER.catch(bytes, t) {
+                            return;
+                        }
                         let bytes = crate::half::from_keyboard(bytes);
                         let ev = RawMidi { t, bytes, len: msg.len() as u8, remote: false };
                         if play_live.load(Ordering::Relaxed) {
@@ -170,6 +173,9 @@ fn scan_loop(
                     bytes[..msg.len()].copy_from_slice(msg);
                     if bytes[0] < 0x80 || bytes[0] >= 0xF0 || !dedup.first(t, bytes, 1) {
                         return; // running status, sysex, clock and sensing are not used
+                    }
+                    if crate::piano_key::CATCHER.catch(bytes, t) {
+                        return;
                     }
                     let bytes = crate::half::from_keyboard(bytes);
                     if play_live.load(Ordering::Relaxed) {
