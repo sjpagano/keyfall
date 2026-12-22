@@ -3,7 +3,7 @@
 use std::f32::consts;
 
 use crate::bi_quad_filter::BiQuadFilter;
-use crate::channel::Channel;
+use crate::channel::{half_pedal_damping, pedal_lift, Channel};
 use crate::lfo::Lfo;
 use crate::modulation_envelope::ModulationEnvelope;
 use crate::oscillator::Oscillator;
@@ -59,6 +59,10 @@ pub(crate) struct Voice {
     /// (piano-viz) retrigger fade: gain multiplier and its per-block decrement (0 = not fading)
     fade_gain: f32,
     fade_step: f32,
+    /// (keyfall) half pedaling: how much half-lifted dampers have quieted the note so far
+    half_pedal: bool,
+    damp_gain: f32,
+    block_seconds: f32,
 
     cutoff: f32,
     resonance: f32,
@@ -114,6 +118,9 @@ impl Voice {
             note_gain: 0_f32,
             fade_gain: 1_f32,
             fade_step: 0_f32,
+            half_pedal: settings.half_pedal,
+            damp_gain: 1_f32,
+            block_seconds: settings.block_size as f32 / settings.sample_rate as f32,
             cutoff: 0_f32,
             resonance: 0_f32,
             vib_lfo_to_pitch: 0_f32,
@@ -137,6 +144,7 @@ impl Voice {
     pub(crate) fn start(&mut self, region: &RegionPair, channel: i32, key: i32, velocity: i32) {
         self.fade_gain = 1_f32;
         self.fade_step = 0_f32;
+        self.damp_gain = 1_f32;
         self.exclusive_class = region.get_exclusive_class();
         self.channel = channel;
         self.key = key;
@@ -207,7 +215,7 @@ impl Voice {
     }
 
     pub(crate) fn process(&mut self, data: &[i16], channels: &[Channel]) -> bool {
-        if self.note_gain < SoundFontMath::NON_AUDIBLE {
+        if self.note_gain * self.damp_gain < SoundFontMath::NON_AUDIBLE {
             return false;
         }
 
@@ -265,7 +273,7 @@ impl Voice {
                 self.note_gain = 0_f32;
             }
         }
-        let mut mix_gain = self.note_gain * channel_gain * self.vol_env.get_value() * self.fade_gain;
+        let mut mix_gain = self.note_gain * channel_gain * self.vol_env.get_value() * self.fade_gain * self.damp_gain;
         if self.dynamic_volume {
             let decibels = self.mod_lfo_to_volume * self.mod_lfo.get_value();
             mix_gain *= SoundFontMath::decibels_to_linear(decibels);
@@ -306,7 +314,22 @@ impl Voice {
             return;
         }
 
-        if self.voice_state == VoiceState::ReleaseRequested && !channel_info.get_hold_pedal() {
+        if self.voice_state != VoiceState::ReleaseRequested {
+            return;
+        }
+
+        let held = if self.half_pedal {
+            let lift = pedal_lift(channel_info.get_hold_pedal_value());
+            if lift > 0_f32 && lift < 1_f32 {
+                let full = self.vol_env.release_decay(self.block_seconds);
+                self.damp_gain *= (full * half_pedal_damping(self.key, lift)).exp();
+            }
+            lift > 0_f32
+        } else {
+            channel_info.get_hold_pedal()
+        };
+
+        if !held {
             self.vol_env.release();
             self.mod_env.release();
             self.oscillator.release();

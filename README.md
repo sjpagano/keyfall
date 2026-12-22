@@ -74,6 +74,10 @@ clips are kept.
   after each new chord, so old notes clear instead of blurring. Go step by step, with a click, or
   play anything and be told when old notes ring on. A timeline shows your pedal against each
   change, and every change is judged: clean, late, blurred, a gap, or notes dropped.
+- **Half pedaling** with a continuous pedal (Sound > Devices > Sustain pedal): turn it on, press your
+  pedal and let go to calibrate it, and a partly pressed pedal lets held notes fade, the high ones
+  sooner than the bass. The pedal light fills as far as you press, and two drills (Pedaling > Half
+  pedaling) teach finding halfway and clearing chords while the bass rings on.
 - **Instant replay**: press **F8** to save the last stretch of what you played as a clip, then trim
   it, play it back, practice it or export it.
 - **Record** your playing to a MIDI file, and **export videos** (MP4) of any song with the current

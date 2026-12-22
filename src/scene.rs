@@ -246,6 +246,8 @@ pub struct Scene {
     sustain_mask: u16,
     file: [Option<Held>; 128],
     sustain: bool,
+    /// how far down it is on each channel, 0..127 (for the light with a continuous pedal)
+    depth: [u8; 16],
     /// when the sustain pedal last went down / up
     pedal_t: f64,
     spans: Vec<Span>,
@@ -281,6 +283,7 @@ impl Scene {
             live: [None; 128],
             live_mask: [0; 128],
             sustain_mask: 0,
+            depth: [0; 16],
             file: [None; 128],
             sustain: false,
             pedal_t: -1e9,
@@ -367,7 +370,9 @@ impl Scene {
                 }
             }
             0xB0 if d1 == 64 => {
-                let down = d2 >= 64;
+                // with a continuous pedal, notes hold on for as long as the dampers are off the strings at all
+                let down = d2 >= if s.audio.half_pedal { crate::half::LIFT } else { 64 };
+                self.depth[ch as usize] = d2;
                 let was = self.sustain_mask >> ch & 1 == 1;
                 if was && !down {
                     for sp in self.spans.iter_mut().filter(|sp| sp.pedal_hold && sp.ch == ch && sp.end.is_none()) {
@@ -399,6 +404,7 @@ impl Scene {
             self.live = [None; 128];
             self.live_mask = [0; 128];
             self.sustain_mask = 0;
+            self.depth = [0; 16];
             self.sustain = false;
             self.file = [None; 128];
             for sp in self.spans.iter_mut().filter(|sp| sp.end.is_none()) {
@@ -1375,6 +1381,10 @@ impl Scene {
             let u = (lay.h / 800.0).clamp(0.6, 2.5);
             let age = ((now - self.pedal_t) as f32).max(0.0);
             let k = if self.sustain { (age / 0.06).min(1.0) } else { 1.0 - (age / 0.18).min(1.0) };
+            let depth = self.depth.iter().max().map_or(0.0, |&d| d as f32 / 127.0);
+            let half = s.audio.half_pedal;
+            // a continuous pedal fills the light as far as it's pressed
+            let k = if half { 0.0 } else { k };
             let (w, h) = (58.0 * u, 22.0 * u);
             let x = 14.0 * u;
             let y = if lay.bottom { lay.edge - 14.0 * u - h } else { lay.edge + 14.0 * u };
@@ -1388,7 +1398,18 @@ impl Scene {
                 extra: [1.0, 1.0, 0.0, 0.0],
                 ..Default::default()
             });
-            let tc = lerp3([0.75, 0.75, 0.8], [0.08, 0.05, 0.02], k);
+            if half && depth > 0.01 {
+                let fw = w * depth;
+                let c = scale3(on, 0.75 + 0.55 * depth);
+                out.push(Quad {
+                    rect: [x, y, fw, h],
+                    color: [c[0], c[1], c[2], 0.95],
+                    params: [(h * 0.5).min(fw * 0.5), 10.0 * u * depth, K_RECT, 0.8 * depth],
+                    extra: [1.0, 1.0, 0.0, 0.0],
+                    ..Default::default()
+                });
+            }
+            let tc = lerp3([0.75, 0.75, 0.8], [0.08, 0.05, 0.02], if half { ((depth - 0.4) / 0.2).clamp(0.0, 1.0) } else { k });
             push_text(out, "Ped", x + w * 0.5, y + h * 0.5, 14.0 * u, tc, 0.95, 0.0);
         }
         if let Some(pl) = player {

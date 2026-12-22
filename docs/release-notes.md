@@ -4,6 +4,7 @@
 **Already have it?** Click the Update button in the top-right corner of the app. Your settings and looks are kept.
 
 ## What's new
+- **Half pedaling.** If your pedal senses how far down it is, turn on Continuous pedal and calibrate it by pressing it once and letting go. Partly down, held notes now fade instead of ringing on, the high ones sooner than the bass. The pedal light fills as far as you press, and Pedaling has two new drills: find halfway, and clear the chords while the bass rings on. Menu > Sound > Devices > Sustain pedal.
 - **Ear training and sight-reading.** Rounds of 10 short questions: hear a note, interval, chord or melody and find it on your keys, or read a note, chord or a few bars you've never seen and play them, at your own pace or with the beat. Three levels, any key, either hand or both. Menu > Learn > Ear and reading.
 - **Updates show up right away.** With automatic checks on, Keyfall now looks for an update every time it opens (it used to check at most once a day), and every few hours while it stays open.
 - **Pedaling practice.** Learn to lift and press the sustain pedal again on each new chord, so old notes clear instead of blurring together. Go step by step, with a click, or play your own piece and be told when old notes are still ringing. You can also hear the difference first. Menu > Learn > Scales and chords > Pedaling.

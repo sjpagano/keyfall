@@ -5,7 +5,7 @@
 //! change by it: did the old notes clear, how soon, was there a hole before the new ones, and did
 //! the pedal catch the new notes?
 
-use crate::theory;
+use crate::{half, theory};
 use std::collections::VecDeque;
 
 /// What to practice (from the settings).
@@ -216,6 +216,8 @@ const GAP: f64 = 0.08;
 const TOGETHER: f64 = 0.08;
 /// How much of the past the timeline keeps.
 const KEEP: f64 = 12.0;
+/// A note faded this much (dB) no longer blurs into the next harmony.
+const GONE: f32 = 12.0;
 
 pub struct Coach {
     pub plan: Option<Plan>,
@@ -230,6 +232,12 @@ pub struct Coach {
     /// let go, but the pedal keeps it ringing
     held: [bool; 128],
     pub pedal: bool,
+    /// a continuous pedal: how far down it is, and how far (dB) it has faded what it holds
+    pub half: bool,
+    depth: u8,
+    faded: [f32; 128],
+    clock: f64,
+    pub depth_log: half::DepthLog,
     /// a pedal has been pressed since the start
     pub seen_pedal: bool,
     quiet_since: Option<f64>,
@@ -275,6 +283,11 @@ impl Default for Coach {
             down: [false; 128],
             held: [false; 128],
             pedal: false,
+            half: false,
+            depth: 0,
+            faded: [0.0; 128],
+            clock: 0.0,
+            depth_log: Default::default(),
             seen_pedal: false,
             quiet_since: None,
             forming: None,
@@ -314,6 +327,11 @@ impl Coach {
                 down: self.down,
                 held: self.held,
                 pedal: self.pedal,
+                half: self.half,
+                depth: self.depth,
+                faded: self.faded,
+                clock: self.clock,
+                depth_log: std::mem::take(&mut self.depth_log),
                 seen_pedal: self.seen_pedal,
                 quiet_since: self.quiet_since,
                 bpm: self.bpm,
@@ -415,6 +433,7 @@ impl Coach {
     pub fn midi(&mut self, b: [u8; 3], t: f64) {
         let (st, d1, d2) = (b[0] & 0xF0, b[1] & 0x7F, b[2] & 0x7F);
         let p = d1 as usize;
+        self.fade(t);
         let rang = (0..128u8).any(|k| self.sounding(k));
         match st {
             0x90 if d2 > 0 => {
@@ -433,11 +452,20 @@ impl Coach {
             0x80 | 0x90 => {
                 if self.down[p] && self.pedal {
                     self.held[p] = true;
+                    self.faded[p] = 0.0;
                 }
                 self.down[p] = false;
             }
             0xB0 if d1 == 64 => {
-                let on = d2 >= 64;
+                let on = d2 >= if self.half { half::LIFT } else { 64 };
+                self.depth = d2;
+                self.depth_log.push(t, d2);
+                if self.half && d2 < half::CLEAR {
+                    // partly up is a lift too: old notes fade while it's there
+                    for c in [self.forming.as_mut(), self.pending.as_mut()].into_iter().flatten() {
+                        c.lifted = true;
+                    }
+                }
                 if on != self.pedal {
                     self.pedal = on;
                     self.seen_pedal |= on;
@@ -462,13 +490,34 @@ impl Coach {
         self.check(t);
     }
 
+    /// A continuous pedal partly down: what it holds fades, and is gone once it's this quiet.
+    fn fade(&mut self, t: f64) {
+        let dt = t - self.clock;
+        self.clock = self.clock.max(t);
+        if !self.half || !self.pedal || dt <= 0.0 || self.depth >= half::CLEAR {
+            return;
+        }
+        let rang = (0..128u8).any(|k| self.sounding(k));
+        for p in 0..128u8 {
+            let i = p as usize;
+            if self.held[i] {
+                self.faded[i] += half::fade(p, self.depth, dt);
+                self.held[i] = self.faded[i] < GONE;
+            }
+        }
+        if rang && !(0..128u8).any(|k| self.sounding(k)) {
+            self.quiet_since = Some(t);
+        }
+        self.check(t);
+    }
+
     fn start_change(&self, t: f64, gap: f64, before: &[u8], harmony: &[u8], label: String, first: bool) -> Pending {
         Pending {
             t,
             last: t,
             foreign: before.iter().copied().filter(|p| !harmony.contains(&(p % 12))).collect(),
             gap: if first { 0.0 } else { gap },
-            lifted: !self.pedal,
+            lifted: !self.pedal || self.half && self.depth < half::CLEAR,
             cleared: None,
             struck: vec![],
             ungraded: first,
@@ -674,6 +723,8 @@ impl Coach {
 
     /// Once a frame. Returns a click to play: true on the first beat of a bar.
     pub fn tick(&mut self, now: f64, bpm: f32) -> Option<bool> {
+        self.fade(now);
+        self.depth_log.trim(now - KEEP);
         while self.pedal_log.len() > 1 && self.pedal_log[1].0 < now - KEEP {
             self.pedal_log.pop_front();
         }
@@ -827,6 +878,30 @@ mod tests {
         }
         let e = Plan { what: "chords".into(), key: 0, minor: false, progression: "blues".into(), style: "beat".into() }.exercise();
         assert_eq!(e.steps[..5].iter().map(|s| s.change).collect::<Vec<_>>(), [true, false, false, false, true]);
+    }
+
+    #[test]
+    fn half_lift_fades_old_notes() {
+        let run = |half: bool, low: u8, len: f64| {
+            let mut c = coach("chords", "guided");
+            c.half = half;
+            first(&mut c);
+            keys(&mut c, &G, true, 1.0);
+            c.midi([0xB0, 64, low], 1.05);
+            for i in 0..(len * 100.0) as i32 {
+                c.tick(1.05 + i as f64 / 100.0, 60.0);
+            }
+            c.midi(ON, 1.05 + len);
+            (c.total(), c.last.map(|l| l.0))
+        };
+        // a full lift is a clean change either way
+        assert_eq!(run(false, 0, 0.1), (1, Some(Grade::Clean)));
+        assert_eq!(run(true, 0, 0.1), (1, Some(Grade::Clean)));
+        // nearly up long enough clears them, a touch of half pedal doesn't
+        assert_eq!(run(true, 40, 0.4), (1, Some(Grade::Clean)));
+        assert_eq!(run(true, 80, 0.4), (0, None));
+        // too slow: they fade away late
+        assert_eq!(run(true, 70, 0.9), (1, Some(Grade::Late)));
     }
 
     #[test]

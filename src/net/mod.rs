@@ -400,7 +400,8 @@ fn send_loop(rx: Receiver<[u8; 3]>, shared: Arc<Mutex<Shared>>) {
         match st {
             0x90 if b[2] > 0 => s.held |= 1u128 << d1,
             0x80 | 0x90 => s.held &= !(1u128 << d1),
-            0xB0 if b[1] == 64 => s.sustain = b[2] >= 64,
+            // a half-pressed pedal counts too, so a lost "pedal up" after it is still repaired
+            0xB0 if b[1] == 64 => s.sustain = b[2] >= crate::half::LIFT,
             0xB0 if b[1] == 120 || b[1] == 123 => s.held = 0, // all notes off
             _ => {}
         }
@@ -851,7 +852,7 @@ impl Worker {
                             tags.push((slot, k, now));
                         }
                         0x80 | 0x90 => p.held &= !(1u128 << k),
-                        0xB0 if b[1] == 64 => p.sustain = b[2] >= 64,
+                        0xB0 if b[1] == 64 => p.sustain = b[2] >= crate::half::LIFT,
                         0xB0 if b[1] == 120 || b[1] == 123 => p.held = 0,
                         0xB0 => {}
                         _ => continue,

@@ -45,6 +45,7 @@ mod midifile_sequencer;
 mod chorus;
 mod reverb;
 
+pub use self::channel::{half_pedal_damping, pedal_lift};
 pub use self::error::MidiFileError;
 pub use self::error::SoundFontError;
 pub use self::error::SynthesizerError;
