@@ -34,6 +34,8 @@ pub struct PedalView {
     pub seen_pedal: bool,
     /// pedal down from..to
     pub spans: Vec<(f64, f64)>,
+    /// with a continuous pedal, how far down it was: (time, 0..127)
+    pub depths: Option<Vec<(f64, u8)>>,
     pub marks: Vec<pedal::Mark>,
     pub ahead: Vec<Ahead>,
     pub window: f64,
@@ -66,6 +68,7 @@ impl PedalView {
             pedal: c.pedal,
             seen_pedal: c.seen_pedal,
             spans: c.pedal_spans(now),
+            depths: c.half.then(|| c.depth_log.list()),
             marks: c.marks.iter().cloned().collect(),
             ahead,
             window: c.window(),
@@ -117,8 +120,12 @@ fn timeline(ui: &mut Ui, v: &PedalView) {
         bar(t, last + v.window, top - 2.0, bot + 2.0, Color32::from_rgba_unmultiplied(120, 230, 170, 34));
     }
     let lane = bot - 20.0;
-    for &(a, b) in &v.spans {
-        bar(a.max(v.now - BEFORE - 1.0), b, lane, bot, GOLD);
+    if let Some(d) = &v.depths {
+        crate::half_ui::depth_area(&p, d, v.now, x, lane, bot);
+    } else {
+        for &(a, b) in &v.spans {
+            bar(a.max(v.now - BEFORE - 1.0), b, lane, bot, GOLD);
+        }
     }
     for m in &v.marks {
         // old notes still ringing past the stretch to lift in
@@ -284,38 +291,47 @@ impl crate::ui::SettingsPanel {
 }
 
 /// Pedal practice's settings, on the Scales and chords page.
-pub fn settings(ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
+pub fn settings(ui: &mut Ui, s: &mut Settings, info: &UiInfo, cal: &mut Option<crate::half::Calibration>, acts: &mut Vec<UiAction>) {
     let w = ui.available_width();
-    ui.label(
-        RichText::new("The trick is the order: play the new notes first, then lift the pedal and press it again while your fingers still hold them. The lift clears the old notes, and the new ones carry on.").color(glass::DIM),
-    );
     let demo = info.theory.pedal.as_ref().and_then(|v| v.demo);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        for (clean, name) in [(false, "Hear it held down"), (true, "Hear it changed")] {
-            let on = demo == Some(clean);
-            if glass::pill_button(ui, Some(if on { Icon::Stop } else { Icon::Play }), if on { "Stop" } else { name }, false).clicked() {
-                acts.push(UiAction::PedalDemo((!on).then_some(clean)));
+    if s.pedal.style != "half" {
+        ui.label(
+            RichText::new("The trick is the order: play the new notes first, then lift the pedal and press it again while your fingers still hold them. The lift clears the old notes, and the new ones carry on.").color(glass::DIM),
+        );
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (clean, name) in [(false, "Hear it held down"), (true, "Hear it changed")] {
+                let on = demo == Some(clean);
+                if glass::pill_button(ui, Some(if on { Icon::Stop } else { Icon::Play }), if on { "Stop" } else { name }, false).clicked() {
+                    acts.push(UiAction::PedalDemo((!on).then_some(clean)));
+                }
             }
-        }
-    });
+        });
+    }
 
     crate::ui::section(ui, "How to practice");
     for (id, title, sub) in [
         ("guided", "Step by step", "No tempo. The card tells you when to lift and when to press."),
         ("beat", "With the beat", "Change chords and pedal in time with a click."),
         ("free", "Play anything", "Play your own piece and get told when old notes blur."),
+        ("half", "Half pedaling", "For a continuous pedal: hold it halfway, and clear chords without losing the bass."),
     ] {
         let icon = match id {
             "beat" => "falling",
             "free" => "improvise",
+            "half" => "pedal",
             _ => "guided",
         };
         if option_card(ui, w, title, sub, s.pedal.style == id, card_icon(icon)).clicked() {
             s.pedal.style = id.into();
         }
     }
-    if s.pedal.style != "free" {
+    if s.pedal.style == "half" {
+        crate::half_ui::settings(ui, s, info, cal, acts);
+        if !s.audio.half_pedal {
+            return;
+        }
+    } else if s.pedal.style != "free" {
         crate::ui::section(ui, "What to play");
         for (id, title, sub) in [
             ("single", "One finger", "A scale with a single finger. Only the pedal can join the notes, so you hear every change."),
@@ -342,18 +358,7 @@ pub fn settings(ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiA
                 }
             });
         }
-        crate::ui::section(ui, "Key");
-        let mut v = if s.pedal.minor { "minor" } else { "major" }.to_string();
-        crate::ui::row(ui, "Scale", |ui| glass::segmented(ui, &mut v, &[("major", "Major"), ("minor", "Minor")]));
-        s.pedal.minor = v == "minor";
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-            for k in theory::FIFTHS {
-                if glass::chip(ui, &theory::root_name(k, s.pedal.minor), s.theory.key % 12 == k).clicked() {
-                    s.theory.key = k;
-                }
-            }
-        });
+        crate::half_ui::key(ui, s);
         if s.pedal.style == "beat" {
             crate::ui::section(ui, "Tempo");
             crate::ui::slider(ui, "Tempo (BPM)", &mut s.pedal.bpm, 40.0..=140.0);

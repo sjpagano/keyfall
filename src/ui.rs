@@ -142,6 +142,8 @@ pub enum UiAction {
     Drill(crate::drills_ui::DrillAct),
     /// play the pedaling example: changed (true), held down (false) or stop
     PedalDemo(Option<bool>),
+    /// play the half pedaling example: with half the pedal (true), all of it (false) or stop
+    HalfDemo(Option<bool>),
     /// learn from a tutorial video file
     TutorialOpen(PathBuf),
     /// fetch a tutorial video from a link, then open it
@@ -262,6 +264,8 @@ pub struct SettingsPanel {
     pub glass: Vec<(egui::Rect, f32)>,
     /// the look gallery is on screen (so its previews should be made)
     pub want_thumbs: bool,
+    /// fitting a continuous pedal
+    pub pedal_cal: Option<crate::half::Calibration>,
     /// the drill that's on: "ear", "read" or "" (never saved, so it doesn't start by itself)
     pub drill: String,
     /// the keyboard shortcuts card is open
@@ -313,6 +317,7 @@ impl SettingsPanel {
             seek_drag: None,
             swatches: Default::default(),
             drill: String::new(),
+            pedal_cal: None,
         }
     }
 
@@ -659,7 +664,7 @@ impl SettingsPanel {
                         Tab::Learn => self.tab_learn(ui, s, info, &mut acts),
                         Tab::Clips => self.tab_clips(ui, s, info, &mut acts),
                         Tab::Together => tab_together(ui, s, info, &mut acts),
-                        Tab::Scales => crate::practice_ui::tab_scales(ui, s, info, &mut acts),
+                        Tab::Scales => crate::practice_ui::tab_scales(ui, s, info, &mut self.pedal_cal, &mut acts),
                         Tab::Drills => self.tab_drills(ui, s),
                         Tab::Videos => self.tab_videos(ui, s, info, &mut acts),
                         Tab::About => tab_about(ui, info, s, &mut acts),
@@ -1147,6 +1152,9 @@ impl SettingsPanel {
         }
         ui.weak("Windows lets only one app use a MIDI device at a time. Close other music apps if it shows (busy).");
         ui.weak("Bluetooth keyboard? Pair it in Windows Settings > Bluetooth & devices first; it then shows up here by itself.");
+
+        section(ui, "Sustain pedal");
+        crate::half_ui::setup(ui, s, &mut self.pedal_cal);
 
         section(ui, "Computer keyboard");
         toggle(ui, &mut s.midi.computer_keyboard, "Play notes with the computer keyboard (F2)");
@@ -1894,7 +1902,7 @@ fn tab_keyboard(ui: &mut Ui, s: &mut Settings) {
         &[("off", "Off"), ("pressed", "Keys being played"), ("c", "Every C"), ("white", "White keys"), ("all", "All keys")],
     );
     toggle(ui, &mut lb.chords, "Chord names (C, Am7, F/A...) over the notes");
-    toggle(ui, &mut lb.pedal, "Sustain pedal lamp (lights while the pedal is down)");
+    toggle(ui, &mut lb.pedal, "Sustain pedal lamp (lights while the pedal is down, or fills as far as a continuous pedal is)");
     if lb.on_notes || lb.on_keys != "off" || lb.chords {
         combo_str(ui, "lbname", "Names", &mut lb.naming, &[("letters", "Letters (C D E)"), ("solfege", "Solfege (Do Re Mi)")]);
         combo_str(ui, "lbacc", "Black keys", &mut lb.accidentals, &[("sharps", "Sharps (C#)"), ("flats", "Flats (Db)")]);

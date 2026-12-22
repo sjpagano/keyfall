@@ -28,6 +28,8 @@ mod midi_ble;
 mod clips;
 mod chords;
 mod theory;
+mod half;
+mod half_ui;
 mod pedal;
 mod pedal_ui;
 mod practice_ui;
@@ -121,6 +123,11 @@ struct App {
     pedal: pedal::Coach,
     pedal_demo: Option<pedal::Demo>,
     pedal_rounds: u32,
+    /// half pedaling drills, and their example
+    half: half::Coach,
+    half_demo: Option<half::Demo>,
+    /// test hook: MIDI to play as if from a keyboard, (seconds, message), latest first
+    test_midi: Vec<(f64, [u8; 3])>,
     /// soft chords to improvise over
     backing: Option<theory::Backing>,
     /// the run loaded as falling notes: (plan, tempo bits, wait mode)
@@ -230,6 +237,20 @@ impl Demo {
     }
 }
 
+/// Test hook: PV_TEST_MIDI=file plays "seconds status data1 data2" lines as if from a keyboard.
+fn test_midi() -> Vec<(f64, [u8; 3])> {
+    let Some(text) = std::env::var("PV_TEST_MIDI").ok().and_then(|p| std::fs::read_to_string(p).ok()) else { return vec![] };
+    let mut v: Vec<(f64, [u8; 3])> = text
+        .lines()
+        .filter_map(|l| {
+            let n: Vec<f64> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+            (n.len() == 4).then(|| (n[0], [n[1] as u8, n[2] as u8, n[3] as u8]))
+        })
+        .collect();
+    v.sort_by(|a, b| b.0.total_cmp(&a.0));
+    v
+}
+
 impl App {
     fn new(pending_file: Option<PathBuf>) -> Self {
         let mut mgr = SettingsManager::new();
@@ -266,6 +287,7 @@ impl App {
         if let Ok(a) = std::env::var("PV_TEST_JOIN") {
             net.join(&a, &s.together.name, net::parse_color(&s.together.color));
         }
+        half::configure(&s);
         let ui_ctx = egui::Context::default();
         SettingsPanel::style(&ui_ctx);
         ui_ctx.set_zoom_factor(s.display.ui_scale.clamp(0.5, 3.0));
@@ -319,6 +341,9 @@ impl App {
             pedal: pedal::Coach::default(),
             pedal_demo: None,
             pedal_rounds: 0,
+            half: half::Coach::default(),
+            half_demo: None,
+            test_midi: test_midi(),
             backing: None,
             practice_song: None,
             tour_done: [false; 12],
@@ -408,6 +433,7 @@ impl App {
             self.play_live.store(self.s.audio.enabled && self.s.audio.play_live_input, Ordering::Relaxed);
             self.applied_audio = self.s.audio.clone();
         }
+        half::configure(&self.s);
         if self.s.midi != self.applied_midi {
             self.hub.set_filter(&self.s.midi.input_filter);
             if self.s.midi.playback_output != self.applied_midi.playback_output {
@@ -1213,10 +1239,15 @@ impl App {
             UiAction::PracticeRestart => {
                 self.trainer.restart();
                 self.pedal.restart(self.now());
+                self.half.restart();
             }
             UiAction::PedalDemo(v) => {
                 self.stop_pedal_demo();
                 self.pedal_demo = v.map(|clean| pedal::Demo::new(self.s.theory.key, self.s.pedal.minor, clean, self.now()));
+            }
+            UiAction::HalfDemo(v) => {
+                self.stop_pedal_demo();
+                self.half_demo = v.map(|half| half::Demo::new(self.s.theory.key, self.s.pedal.minor, half, self.now()));
             }
             UiAction::TutorialOpen(p) => self.open_tutorial(&p.to_string_lossy()),
             UiAction::TutorialFetch(url) => self.fetch_tutorial(url),
@@ -1480,11 +1511,19 @@ impl App {
         practice_ui::TheoryView { sounding: if self.s.theory.wheel { self.scene.sounding() } else { vec![] }, trainer, pedal: self.pedal.active().then(|| match &self.pedal_demo {
             Some(d) => pedal_ui::PedalView::new(&d.coach, Some(d.clean), now),
             None => pedal_ui::PedalView::new(&self.pedal, None, now),
+        }), half: self.half.active().then(|| match &self.half_demo {
+            Some(d) => half_ui::HalfView::new(&d.coach, Some(d.half), now),
+            None => half_ui::HalfView::new(&self.half, None, now),
         }) }
     }
 
     fn stop_pedal_demo(&mut self) {
         if let Some(d) = self.pedal_demo.take() {
+            let mut out = Vec::new();
+            d.stop(&mut out);
+            self.play_example(&out);
+        }
+        if let Some(d) = self.half_demo.take() {
             let mut out = Vec::new();
             d.stop(&mut out);
             self.play_example(&out);
@@ -1507,7 +1546,16 @@ impl App {
     fn pedal_practice(&mut self, now: f64) -> [u8; 128] {
         let mut g = [0u8; 128];
         let pc = self.s.pedal.clone();
-        let plan = (self.s.theory.mode == "pedal").then(|| pedal::Plan {
+        let on = self.s.theory.mode == "pedal";
+        let halfway = on && pc.style == "half";
+        // half pedaling needs the continuous pedal; until it's on, its settings ask for it
+        let plan = (halfway && self.s.audio.half_pedal).then(|| half::Plan { what: pc.half.clone(), key: self.s.theory.key % 12, minor: pc.minor });
+        if plan != self.half.plan && self.half_demo.is_some() {
+            self.stop_pedal_demo();
+        }
+        self.half.set_plan(plan);
+        self.pedal.half = self.s.audio.half_pedal;
+        let plan = (on && !halfway).then(|| pedal::Plan {
             what: pc.what,
             key: self.s.theory.key % 12,
             minor: pc.minor,
@@ -1515,6 +1563,26 @@ impl App {
             style: pc.style,
         });
         self.pedal.set_plan(plan, now);
+        if self.half.active() {
+            let mut out = Vec::new();
+            if self.pedal_demo.is_some() {
+                self.stop_pedal_demo();
+            }
+            if let Some(d) = self.half_demo.as_mut() {
+                d.tick(now, &mut out);
+            }
+            self.play_example(&out);
+            if self.half_demo.as_ref().is_some_and(|d| d.done()) {
+                self.half_demo = None;
+            }
+            self.half.tick(now);
+            if self.s.theory.hints && self.half_demo.is_none() {
+                for p in self.half.next_keys() {
+                    g[p as usize] = 3;
+                }
+            }
+            return g;
+        }
         if !self.pedal.active() {
             self.stop_pedal_demo();
             return g;
@@ -1959,6 +2027,13 @@ impl App {
         let mut oldest: Option<Instant> = None;
         let prev_start = frame_start - Duration::from_secs_f32(dt);
         self.sync_bands();
+        while let Some((_, b)) = self.test_midi.pop_if(|e| e.0 <= now) {
+            let bytes = half::from_keyboard(b);
+            if self.play_live.load(Ordering::Relaxed) {
+                self.audio_tx.midi(bytes);
+            }
+            let _ = self.hub.inject.send(midi::RawMidi { t: Instant::now(), bytes, len: 3, remote: false });
+        }
         while let Ok(ev) = self.hub.rx.try_recv() {
             let t = ev.t.saturating_duration_since(self.t0).as_secs_f64();
             let slot = (ev.bytes[0] & 0x0F).wrapping_sub(net::FIRST_CH);
@@ -1993,6 +2068,7 @@ impl App {
                 }
             }
             self.pedal.midi(ev.bytes, t);
+            self.half.midi(ev.bytes, t);
             if (ev.bytes[0] & 0xF0) == 0x90 && ev.bytes[2] > 0 {
                 self.trainer.on_press(ev.bytes[1] & 0x7F, t);
                 self.drill.on_press(ev.bytes[1] & 0x7F, t, self.s.learn.offset_ms as f64 / 1000.0);

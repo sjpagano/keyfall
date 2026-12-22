@@ -19,7 +19,7 @@ pub(crate) struct Channel {
     volume: i16,
     pan: i16,
     expression: i16,
-    hold_pedal: bool,
+    hold_pedal: i32,
 
     reverb_send: u8,
     chorus_send: u8,
@@ -44,7 +44,7 @@ impl Channel {
             volume: 0,
             pan: 0,
             expression: 0,
-            hold_pedal: false,
+            hold_pedal: 0,
             reverb_send: 0,
             chorus_send: 0,
             rpn: 0,
@@ -68,7 +68,7 @@ impl Channel {
         self.volume = 100 << 7;
         self.pan = 64 << 7;
         self.expression = 127 << 7;
-        self.hold_pedal = false;
+        self.hold_pedal = 0;
 
         self.reverb_send = 40;
         self.chorus_send = 0;
@@ -84,7 +84,7 @@ impl Channel {
     pub(crate) fn reset_all_controllers(&mut self) {
         self.modulation = 0;
         self.expression = 127 << 7;
-        self.hold_pedal = false;
+        self.hold_pedal = 0;
 
         self.rpn = -1;
 
@@ -136,7 +136,7 @@ impl Channel {
     }
 
     pub(crate) fn set_hold_pedal(&mut self, value: i32) {
-        self.hold_pedal = value >= 64;
+        self.hold_pedal = value;
     }
 
     pub(crate) fn set_reverb_send(&mut self, value: i32) {
@@ -220,6 +220,10 @@ impl Channel {
     }
 
     pub(crate) fn get_hold_pedal(&self) -> bool {
+        self.hold_pedal >= 64
+    }
+
+    pub(crate) fn get_hold_pedal_value(&self) -> i32 {
         self.hold_pedal
     }
 
@@ -242,4 +246,20 @@ impl Channel {
     pub(crate) fn get_pitch_bend(&self) -> f32 {
         self.get_pitch_bend_range() * self.pitch_bend
     }
+}
+
+/// (keyfall) How far a pedal at `value` (0..127) lifts the dampers: 0 = resting on the strings,
+/// 1 = clear of them. They start to lift a quarter of the way down and are clear at three quarters,
+/// so half pedaling happens around the middle.
+pub fn pedal_lift(value: i32) -> f32 {
+    ((value as f32 / 127_f32 - 0.25_f32) / 0.5_f32).clamp(0_f32, 1_f32)
+}
+
+/// (keyfall) How fast dampers lifted by `lift` quiet a note, as a part of how fast they do when fully
+/// down (0..1). Half-lifted dampers still stop the light treble strings quickly, but hardly slow the
+/// long, heavy bass strings, which is what half pedaling is for.
+pub fn half_pedal_damping(key: i32, lift: f32) -> f32 {
+    let touch = 1_f32 - lift.clamp(0_f32, 1_f32);
+    let bend = 0.8_f32 * 2_f32.powf((60_f32 - key as f32) / 12.6_f32);
+    touch.powf(bend.clamp(0.3_f32, 4_f32))
 }

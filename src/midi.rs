@@ -126,6 +126,7 @@ fn scan_loop(
                         if ble_on.load(Ordering::Relaxed) && !dedup.first(t, bytes, 0) {
                             return;
                         }
+                        let bytes = crate::half::from_keyboard(bytes);
                         let ev = RawMidi { t, bytes, len: msg.len() as u8, remote: false };
                         if play_live.load(Ordering::Relaxed) {
                             audio.midi(bytes); // audio first: it is what you hear
@@ -170,6 +171,7 @@ fn scan_loop(
                     if bytes[0] < 0x80 || bytes[0] >= 0xF0 || !dedup.first(t, bytes, 1) {
                         return; // running status, sysex, clock and sensing are not used
                     }
+                    let bytes = crate::half::from_keyboard(bytes);
                     if play_live.load(Ordering::Relaxed) {
                         audio.midi(bytes);
                     }
