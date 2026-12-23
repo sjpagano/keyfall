@@ -112,6 +112,9 @@ pub enum UiAction {
     /// Practice loop from A to B seconds (B <= A clears it).
     SetLoop(f64, f64),
     StartExport,
+    /// a vertical video with hands, of the open song
+    MakeShort,
+    MakeShorts(Vec<PathBuf>),
     CancelExport,
     FindFfmpeg,
     DownloadFfmpeg,
@@ -224,6 +227,8 @@ pub struct UiInfo {
     /// video export in progress: (0..1, status)
     pub export: Option<(f32, String)>,
     pub export_msg: String,
+    /// songs still waiting to be made into Shorts
+    pub shorts_waiting: usize,
     pub ffmpeg: Option<String>,
     pub ffmpeg_busy: bool,
     pub preset_paths: Vec<PathBuf>,
@@ -506,7 +511,7 @@ impl SettingsPanel {
                 if let (Some((p, msg)), false) = (&info.export, self.open) {
                     let r = glass::glass_frame(16).inner_margin(egui::Margin::same(16)).show(ui, |ui| {
                         ui.set_width(360.0);
-                        ui.label(RichText::new("Exporting video").font(glass::semibold(15.0)).color(glass::INK));
+                        ui.label(RichText::new(if info.shorts_waiting > 0 { format!("Making videos ({} more to go)", info.shorts_waiting) } else { "Making a video".into() }).font(glass::semibold(15.0)).color(glass::INK));
                         ui.add(egui::ProgressBar::new(*p).show_percentage().fill(glass::ACCENT));
                         ui.label(RichText::new(msg).color(glass::DIM));
                     });
@@ -1204,6 +1209,65 @@ impl SettingsPanel {
         }
     }
 
+    fn short_section(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
+        section(ui, "Make a YouTube Short");
+        ui.label(RichText::new("A vertical video of the song played with expression by a pair of hands, in the current look.").color(glass::DIM));
+        if info.export.is_some() {
+            return; // progress and Cancel show under Export video, just below
+        }
+        let c = &mut s.short;
+        nslider(ui, "Longest (seconds)", &mut c.seconds, 15.0..=59.0);
+        row(ui, "Part of the song", |ui| {
+            for (v, n) in [("best", "Best part"), ("beginning", "Beginning"), ("here", "From here")] {
+                if ui.radio(c.start == v, n).clicked() {
+                    c.start = v.into();
+                }
+            }
+        });
+        nslider(ui, "Expression", &mut c.expression, 0.0..=1.5);
+        row(ui, "Hands", |ui| {
+            for (v, n) in [("natural", "Natural"), ("clear", "See-through"), ("off", "Off")] {
+                if ui.radio(c.hands == v, n).clicked() {
+                    c.hands = v.into();
+                }
+            }
+        });
+        if c.hands == "natural" {
+            row(ui, "Skin", |ui| {
+                for (n, v) in crate::short::SKINS {
+                    let col = Color32::from_hex(v).unwrap_or(Color32::GRAY);
+                    let on = c.skin == v;
+                    let b = egui::Button::new("").fill(col).min_size(egui::vec2(26.0, 22.0)).stroke(egui::Stroke::new(if on { 2.0 } else { 0.0 }, Color32::WHITE));
+                    if ui.add(b).on_hover_text(n).clicked() {
+                        c.skin = v.into();
+                    }
+                }
+            });
+        }
+        toggle(ui, &mut c.title, "Show the song's name at the start");
+        toggle(ui, &mut c.finger_numbers, "Finger numbers on the notes");
+        ui.horizontal(|ui| {
+            let ready = info.ffmpeg.is_some();
+            let label = match &info.last_song {
+                Some(n) => format!("Make a Short of {n}"),
+                None => "Make a Short".into(),
+            };
+            if ui.add_enabled(ready && info.last_song.is_some(), egui::Button::new(RichText::new(label).strong())).clicked() {
+                acts.push(UiAction::MakeShort);
+            }
+            if ui.add_enabled(ready, egui::Button::new("From several files...")).clicked() {
+                if let Some(v) = rfd::FileDialog::new().add_filter("Songs", &["mid", "midi", "musicxml", "mxl", "xml"]).pick_files() {
+                    acts.push(UiAction::MakeShorts(v));
+                }
+            }
+        });
+        if info.ffmpeg.is_none() {
+            ui.weak("Needs ffmpeg: get it under Export video, just below.");
+        } else if info.last_song.is_none() {
+            ui.weak("Play a song first, or pick several files.");
+        }
+    }
+
     fn export_section(&mut self, ui: &mut Ui, s: &mut Settings, info: &UiInfo, acts: &mut Vec<UiAction>) {
         section(ui, "Export video (MP4)");
         if let Some((p, msg)) = &info.export {
@@ -1656,6 +1720,7 @@ impl SettingsPanel {
         toggle(ui, &mut s.playback.rising_notes_from_file, "Also show rising notes for file playback");
         metronome_section(ui, s);
 
+        self.short_section(ui, s, info, acts);
         self.export_section(ui, s, info, acts);
 
         section(ui, "Recording");

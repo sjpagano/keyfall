@@ -31,6 +31,9 @@ mod theory;
 mod half;
 mod half_ui;
 mod pedal;
+mod perform;
+mod hands;
+mod short;
 mod pedal_ui;
 mod piano_key;
 mod practice_ui;
@@ -143,6 +146,12 @@ struct App {
     ffmpeg_dl: Option<Receiver<Result<PathBuf, String>>>,
     /// `--export`: export the file given on the command line, then quit
     auto_export: bool,
+    /// songs waiting to be made into Shorts
+    shorts: std::collections::VecDeque<Option<PathBuf>>,
+    /// `--short`: make Shorts of the files on the command line, then quit
+    auto_short: bool,
+    /// `--stills 3,7.5`: only save these moments (seconds of video) as pictures
+    stills: Vec<f64>,
     /// the last MIDI file opened (kept after it finishes, for export)
     last_song: Option<Song>,
     /// the open song as loaded (before transposing), its file, and the transpose it is shown at
@@ -357,6 +366,9 @@ impl App {
             ffmpeg_rx: None,
             ffmpeg_dl: None,
             auto_export: std::env::args().any(|a| a == "--export"),
+            shorts: Default::default(),
+            auto_short: false,
+            stills: Vec::new(),
             last_song: None,
             song_base: None,
             song_path: None,
@@ -1093,11 +1105,11 @@ impl App {
             self.export_msg = "ffmpeg is needed for video export".into();
             return;
         };
-        let font = self.audio.font();
-        if font.is_none() && self.audio.is_loading() {
+        if self.audio.need_font(&self.s.audio) {
             self.export_msg = "The piano sound is still loading, try again in a moment".into();
             return;
         }
+        let font = self.audio.font();
         let Some(gfx) = self.gfx.as_ref() else { return };
         match export::ExportJob::start(gfx, &self.s, song, font, &self.mgr.base_dir, ff) {
             Ok(j) => {
@@ -1106,6 +1118,50 @@ impl App {
                 self.export = Some(j);
             }
             Err(e) => self.export_msg = format!("Export failed: {e}"),
+        }
+    }
+
+    /// Make a Short of a song file, or of the song that's open.
+    fn start_short(&mut self, file: Option<PathBuf>) {
+        if self.export.is_some() {
+            return;
+        }
+        let song = match &file {
+            Some(p) => Song::load(p).map(|mut s| {
+                s.name = library::title(p);
+                s
+            }),
+            None => self.player.as_ref().map(|p| p.song.clone()).or_else(|| self.last_song.clone()).ok_or("Open a song first".to_string()),
+        };
+        let here = if file.is_none() { self.player.as_ref().map_or(0.0, |p| p.pos) } else { 0.0 };
+        let Some(ff) = self.ffmpeg.clone() else {
+            self.export_msg = "ffmpeg is needed to make videos".into();
+            return;
+        };
+        if self.audio.need_font(&self.s.audio) {
+            // starts by itself when the sound is there
+            self.export_msg = "Loading the piano sound...".into();
+            self.shorts.push_front(file);
+            return;
+        }
+        let font = self.audio.font();
+        if font.is_none() {
+            self.export_msg = "A Short needs the piano sound: download it under Menu > Sound".into();
+            log!("{}", self.export_msg);
+            return;
+        }
+        let Some(gfx) = self.gfx.as_ref() else { return };
+        let job = song.and_then(|song| short::prepare(&self.s, &song, here)).and_then(|p| p.start(gfx, font, &self.mgr.base_dir, ff, &self.stills));
+        match job {
+            Ok(j) => {
+                log!("Making a Short: {}", j.out.display());
+                self.export_msg.clear();
+                self.export = Some(j);
+            }
+            Err(e) => {
+                self.export_msg = format!("Couldn't make the Short{}: {e}", file.map(|p| format!(" of {}", library::title(&p))).unwrap_or_default());
+                log!("{}", self.export_msg);
+            }
         }
     }
 
@@ -1141,6 +1197,14 @@ impl App {
             } else if self.ffmpeg.is_none() {
                 log!("--export: ffmpeg not found");
                 std::process::exit(1);
+            }
+        }
+        // the next song waiting to be made into a Short
+        if self.export.is_none() && self.ffmpeg_rx.is_none() && !self.audio.is_loading() {
+            if let Some(p) = self.shorts.pop_front() {
+                self.start_short(p);
+            } else if self.auto_short {
+                std::process::exit(0);
             }
         }
         let (Some(job), Some(gfx)) = (self.export.as_mut(), self.gfx.as_mut()) else { return };
@@ -1354,7 +1418,10 @@ impl App {
                 }
             }
             UiAction::StartExport => self.start_export(),
+            UiAction::MakeShort => self.shorts.push_back(None),
+            UiAction::MakeShorts(files) => self.shorts.extend(files.into_iter().map(Some)),
             UiAction::CancelExport => {
+                self.shorts.clear();
                 if let Some(mut e) = self.export.take() {
                     e.cancel();
                     self.export_msg = "Export cancelled".into();
@@ -1931,6 +1998,7 @@ impl App {
             base_dir: self.mgr.base_dir.clone(),
             export: self.export.as_ref().map(|e| e.progress()),
             export_msg: self.export_msg.clone(),
+            shorts_waiting: self.shorts.len(),
             ffmpeg: self.ffmpeg.as_ref().map(|p| p.display().to_string()),
             ffmpeg_busy: self.ffmpeg_rx.is_some() || self.ffmpeg_dl.is_some(),
             preset_paths: self.mgr.preset_files.clone(),
@@ -2889,14 +2957,30 @@ fn main() {
     let file = args
         .iter()
         .enumerate()
-        .find(|(i, a)| !a.starts_with("--") && !a.starts_with("keyfall:") && (*i == 0 || !["--preset", "--tab"].contains(&args[i - 1].as_str())))
+        .find(|(i, a)| !a.starts_with("--") && !a.starts_with("keyfall:") && (*i == 0 || !["--preset", "--tab", "--stills"].contains(&args[i - 1].as_str())))
         .map(|(_, a)| PathBuf::from(a));
     // a clicked keyfall://join/... invite link
     let invite = args.iter().find(|a| a.starts_with("keyfall:")).cloned();
     let event_loop = EventLoop::new().expect("event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
     updater::cleanup();
-    let mut app = App::new(file);
+    // `--short a.mid b.mid folder`: a Short of each, then quit
+    let short = args.iter().any(|a| a == "--short");
+    let queue: Vec<PathBuf> = if short {
+        args.iter()
+            .enumerate()
+            .filter(|(i, a)| !a.starts_with("--") && (*i == 0 || !["--preset", "--tab", "--stills"].contains(&args[i - 1].as_str())))
+            .flat_map(|(_, a)| library::songs_in(Path::new(a)))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut app = App::new(if short { None } else { file });
+    app.auto_short = short;
+    app.shorts = queue.into_iter().map(Some).collect();
+    if let Some(i) = args.iter().position(|a| a == "--stills") {
+        app.stills = args.get(i + 1).map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+    }
     app.look_for_ffmpeg();
     // update check on every start (skipped for the test/preview modes)
     if !args.iter().any(|a| a.starts_with("--")) {

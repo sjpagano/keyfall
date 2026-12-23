@@ -46,6 +46,16 @@ pub fn free_title(p: &Path) -> Option<&'static str> {
     FREE_SONGS.iter().find(|f| p.file_name().is_some_and(|n| n.to_string_lossy() == f.0)).map(|f| f.1)
 }
 
+/// A song file, or the songs in a folder.
+pub fn songs_in(p: &Path) -> Vec<PathBuf> {
+    if !p.is_dir() {
+        return vec![p.to_path_buf()];
+    }
+    let mut v: Vec<PathBuf> = std::fs::read_dir(p).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| is_song(p)).collect()).unwrap_or_default();
+    v.sort();
+    v
+}
+
 pub fn is_song(p: &Path) -> bool {
     p.extension().is_some_and(|e| {
         let e = e.to_string_lossy().to_lowercase();

@@ -4,7 +4,7 @@
 
 use crate::audio;
 use crate::gfx::{DrawList, Gfx, Offscreen};
-use crate::scene::{Layout, Scene};
+use crate::scene::{HandsOn, Layout, Scene};
 use crate::settings::Settings;
 use crate::song::{Player, Song};
 use std::path::{Path, PathBuf};
@@ -41,6 +41,10 @@ pub struct ExportJob {
     log: PathBuf,
     crf: u32,
     started: Instant,
+    /// a Short: its own settings, and a fade at the end
+    own: Option<Box<Settings>>,
+    /// only save these frames as pictures (for checking)
+    stills: Vec<u64>,
 }
 
 pub enum Step {
@@ -80,6 +84,7 @@ impl ExportJob {
         // sound first (off line, on a worker thread)
         let events: Vec<(f64, [u8; 3])> = song.events.iter().map(|ev| (ev.t / speed + lead, ev.bytes)).collect();
         let acfg = s.audio.clone();
+        let loud = h > w; // phones play Shorts one after another: match their level
         let wav = folder.join(format!(".{stem}-{}.wav", std::process::id()));
         let (atx, arx) = channel();
         let prog = Arc::new(AtomicU32::new(0));
@@ -87,7 +92,12 @@ impl ExportJob {
         let wav2 = wav.clone();
         std::thread::spawn(move || {
             let pcm = match &font {
-                Some(font) => audio::render_offline(font, &acfg, &events, total_secs, &|f| p2.store((f * 1000.0) as u32, Ordering::Relaxed)),
+                Some(font) => audio::render_offline(font, &acfg, &events, total_secs, &|f| p2.store((f * 1000.0) as u32, Ordering::Relaxed)).map(|mut pcm| {
+                    if loud {
+                        audio::level(&mut pcm);
+                    }
+                    pcm
+                }),
                 None => Ok(vec![0i16; (total_secs * 48000.0) as usize * 2]), // no piano loaded: silent
             };
             let r = pcm
@@ -117,7 +127,17 @@ impl ExportJob {
             log,
             crf: e.quality.clamp(0, 51),
             started: Instant::now(),
+            own: None,
+            stills: Vec::new(),
         })
+    }
+
+    /// Turn this into a Short: play it with hands, under its own settings.
+    pub fn dress(&mut self, s: Settings, hands: Option<HandsOn>, title: Option<(String, String, f64, f64)>, stills: &[f64]) {
+        self.scene.hands = hands;
+        self.scene.title = title;
+        self.stills = stills.iter().map(|t| (t * self.fps) as u64).collect();
+        self.own = Some(Box::new(s));
     }
 
     /// 0..1 and a short status line.
@@ -147,6 +167,13 @@ impl ExportJob {
             .args(["-s", &format!("{}x{}", self.off.w, self.off.h), "-r", &format!("{}", self.fps), "-i", "-"])
             .arg("-i")
             .arg(&wav)
+            .args(if self.own.is_some() {
+                // a Short ends in a quick fade
+                let end = self.total as f64 / self.fps;
+                vec!["-vf".into(), format!("fade=t=out:st={:.2}:d=0.6", end - 0.6), "-af".into(), format!("afade=t=out:st={:.2}:d=1.4", end - 1.4)]
+            } else {
+                Vec::<String>::new()
+            })
             .args(["-c:v", "libx264", "-preset", "medium", "-crf", &self.crf.to_string(), "-pix_fmt", "yuv420p"])
             .args(["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-shortest"])
             .arg(&self.out)
@@ -178,10 +205,21 @@ impl ExportJob {
 
     /// Do some work; call every frame. Spends at most about `budget_ms`.
     pub fn step(&mut self, gfx: &mut Gfx, s: &Settings, budget_ms: f64) -> Step {
+        let own = self.own.take();
+        let r = self.work(gfx, own.as_deref().unwrap_or(s), budget_ms);
+        self.own = own;
+        r
+    }
+
+    fn work(&mut self, gfx: &mut Gfx, s: &Settings, budget_ms: f64) -> Step {
         let t0 = Instant::now();
         match &self.stage {
             Stage::Audio(rx) => match rx.try_recv() {
                 Ok(Ok(_)) => {
+                    if !self.stills.is_empty() {
+                        self.stage = Stage::Video;
+                        return Step::Working;
+                    }
                     if let Err(e) = self.spawn_ffmpeg() {
                         return self.fail(e);
                     }
@@ -205,6 +243,15 @@ impl ExportJob {
                     self.scene.update(now, dt as f32, s, &lay);
                     self.scene.build(now, s, &lay, Some(&self.player), None, has_bg, &mut self.list);
                     self.list.dt = dt as f32;
+                    if !self.stills.is_empty() {
+                        // smoke and particles need every frame simulated, but only these drawn
+                        if self.stills.contains(&self.frame) {
+                            gfx.render_offscreen(&mut self.off, &self.list, s, now as f32, &mut self.buf);
+                            self.save_still();
+                        }
+                        self.frame += 1;
+                        continue;
+                    }
                     gfx.render_offscreen(&mut self.off, &self.list, s, now as f32, &mut self.buf);
                     let Some(tx) = &self.tx else { break };
                     if tx.send(std::mem::take(&mut self.buf)).is_err() {
@@ -247,6 +294,18 @@ impl ExportJob {
             },
         }
         Step::Working
+    }
+
+    fn save_still(&self) {
+        let mut px = self.buf.clone();
+        if self.off.bgra {
+            px.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+        }
+        px.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+        let name = self.out.with_extension("").to_string_lossy().into_owned();
+        if let Some(img) = image::RgbaImage::from_raw(self.off.w, self.off.h, px) {
+            let _ = img.save(format!("{name} {:.2}s.png", self.frame as f64 / self.fps));
+        }
     }
 
     fn cleanup(&mut self) {

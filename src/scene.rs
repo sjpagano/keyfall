@@ -2,7 +2,7 @@
 
 use crate::gfx::fluid::Splat;
 use crate::learn::{Grade, Learn};
-use crate::gfx::{Blend, DrawList, Quad, K_BEAM, K_BG, K_BLACK, K_RECT, K_RING, K_SHADOW, K_SKY, K_SOFT, K_STAR, K_STREAK, K_WHITE, K_CONFETTI, K_GLYPH, K_INK};
+use crate::gfx::{Blend, DrawList, Quad, K_BEAM, K_BG, K_BLACK, K_RECT, K_RING, K_SHADOW, K_SKY, K_SOFT, K_STAR, K_STREAK, K_WHITE, K_CONFETTI, K_GLYPH, K_HAND, K_HAND_SHADOW, K_INK};
 use crate::settings::Settings;
 use crate::song::Player;
 
@@ -122,6 +122,8 @@ pub struct Layout {
     pub bottom: bool,
     /// length of the note travel area in px
     pub area: f32,
+    /// width of a white key
+    pub ww: f32,
     pub key_x: [f32; 128],
     pub key_w: [f32; 128],
 }
@@ -142,7 +144,8 @@ impl Layout {
             (h * l.keyboard_height.clamp(0.02, 0.6)).round()
         };
         let bottom = l.keyboard_position.to_lowercase() != "top";
-        let edge = if bottom { h - kb_h } else { kb_h };
+        let front = if bottom { (h * l.front.clamp(0.0, 0.5)).round() } else { 0.0 };
+        let edge = if bottom { h - kb_h - front } else { kb_h };
         let bw = ww * 0.6;
         let mut key_x = [0.0; 128];
         let mut key_w = [0.0; 128];
@@ -164,7 +167,7 @@ impl Layout {
                 wi += 1.0;
             }
         }
-        Self { w, h, kb_h, edge, bottom, area: h - kb_h, key_x, key_w }
+        Self { w, h, kb_h, edge, bottom, area: h - kb_h - front, ww, key_x, key_w }
     }
 
     /// Rect (x,y,w,h) for a span at distances [d0, d1] from the keyboard edge.
@@ -233,7 +236,20 @@ struct Ripple {
     vel: f32,
 }
 
+/// Hands playing along with a song (for videos).
+pub struct HandsOn {
+    pub rig: crate::hands::Rig,
+    /// seconds of video before the song starts
+    pub lead: f64,
+    pub ghost: bool,
+    pub skin: [f32; 3],
+    pub sleeve: [f32; 3],
+}
+
 pub struct Scene {
+    pub hands: Option<HandsOn>,
+    /// words over the notes: (first line, second line, shown from, until)
+    pub title: Option<(String, String, f64, f64)>,
     /// a tutorial video is the background: leave out the animated sky and stars
     pub video_bg: bool,
     /// how solid the keyboard is drawn, 0..1 (lowered to see a tutorial video's keys)
@@ -278,6 +294,8 @@ pub struct Scene {
 impl Scene {
     pub fn new() -> Self {
         Self {
+            hands: None,
+            title: None,
             video_bg: false,
             keys_alpha: 1.0,
             live: [None; 128],
@@ -695,7 +713,7 @@ impl Scene {
                 let col = note_color(s, p, h.vel, h.ch);
                 let age = (now - h.since) as f32;
                 let k = s.keys.beam_intensity * (0.5 + 0.5 * h.vel as f32 / 127.0) * (1.0 + 0.8 * (-age * 5.0).exp());
-                let bw = lay.key_w[p as usize].max(lay.w / 52.0 * 0.6) * s.keys.beam_width;
+                let bw = lay.key_w[p as usize].max(lay.ww * 0.6) * s.keys.beam_width;
                 let rect = lay.span_rect(lay.center(p) - bw * 0.5, bw, 0.0, len);
                 let (at, ab) = if lay.bottom { (0.0, 1.0) } else { (1.0, 0.0) };
                 out.push(Quad {
@@ -847,7 +865,7 @@ impl Scene {
                 let col = note_color(s, p, h.vel.max(70), h.ch);
                 let age = (now - h.since) as f32;
                 let pulse = 1.0 + 1.2 * (-age * 5.0).exp();
-                let kw = lay.w / 52.0;
+                let kw = lay.ww;
                 let a = k.led_intensity * (0.45 + 0.55 * h.vel as f32 / 127.0) * pulse;
                 let cx = lay.center(p);
                 let ww = kw * k.led_spread.max(0.5) * 2.0;
@@ -984,7 +1002,7 @@ impl Scene {
         // note names on the falling notes (sharp text: drawn after the bloom)
         if !note_labels.is_empty() {
             out.begin_overlay(Blend::Alpha);
-            let ww = lay.w / 52.0;
+            let ww = lay.ww;
             let gap = s.notes.gap.max(0.0);
             for &(p, d0, d1, col, a, finger) in &note_labels {
                 let bw = (lay.key_w[p as usize] - 2.0 * gap).max(1.0);
@@ -1198,7 +1216,7 @@ impl Scene {
                     let col = note_color(s, p, h.vel.max(80), h.ch);
                     let age = (now - h.since) as f32;
                     let a = s.keys.light_spill * 0.35 * (0.5 + 0.5 * h.vel as f32 / 127.0) * (1.0 + (-age * 5.0).exp());
-                    let sw = lay.w / 52.0 * 4.0;
+                    let sw = lay.ww * 4.0;
                     let (y, at, ab) = if lay.bottom { (ky, 1.0, 0.0) } else { (ky, 0.0, 1.0) };
                     out.push(Quad {
                         rect: [lay.center(p) - sw * 0.5, y, sw, lay.kb_h],
@@ -1221,7 +1239,7 @@ impl Scene {
                     let age = (now - h.since) as f32;
                     let pulse = 1.0 + 1.5 * (-age * 6.0).exp();
                     let k = s.keys.flare_intensity * (0.4 + 0.6 * h.vel as f32 / 127.0) * pulse;
-                    let fw = lay.key_w[p as usize].max(lay.w / 52.0) * 3.0 * s.keys.flare_size;
+                    let fw = lay.key_w[p as usize].max(lay.ww) * 3.0 * s.keys.flare_size;
                     let fh = 46.0 * s.keys.flare_size * (0.7 + 0.3 * pulse);
                     let cx = lay.center(p);
                     out.push(Quad {
@@ -1249,11 +1267,16 @@ impl Scene {
             }
         }
 
+        // the hands, over the keys
+        if let Some(rig) = &self.hands {
+            self.draw_hands(now, s, lay, rig, out);
+        }
+
         // note names on the keys
         let mode = s.labels.on_keys.to_lowercase();
         if lay.kb_h > 0.0 && mode != "off" && !mode.is_empty() {
             out.begin(Blend::Alpha);
-            let ww = lay.w / 52.0;
+            let ww = lay.ww;
             let bh = lay.kb_h * 0.65;
             let k = &s.keys;
             for p in 0..128u8 {
@@ -1303,7 +1326,7 @@ impl Scene {
             } else {
                 out.begin(Blend::Add);
             }
-            let kw = lay.w / 52.0;
+            let kw = lay.ww;
             for f in &self.flares {
                 let age = (now - f.t0) as f32;
                 let env = (age * 60.0).min(1.0) * (-age * 6.5).exp();
@@ -1343,6 +1366,27 @@ impl Scene {
                     lay.edge + lay.away() * lay.area * 0.82
                 };
                 push_text(out, name, lay.w * 0.5, y, size, [1.25, 1.25, 1.3], fade * (age_in * 10.0).min(1.0), 0.55);
+            }
+        }
+
+        // the song's name
+        if let Some((a, b, t0, t1)) = &self.title {
+            let k = (((now - t0) / 0.5).min((t1 - now) / 0.7) as f32).clamp(0.0, 1.0);
+            if k > 0.0 {
+                if out.overlay_from.is_none() {
+                    out.begin_overlay(Blend::Alpha);
+                } else {
+                    out.begin(Blend::Alpha);
+                }
+                let k = k * k * (3.0 - 2.0 * k);
+                let room = lay.w * 0.86;
+                let fit = |text: &str, size: f32| size.min(size * room / text_width(text, size).max(1.0));
+                let (sa, sb) = (fit(a, lay.w * 0.068), fit(b, lay.w * 0.038));
+                let y = lay.h * 0.15 - (1.0 - k) * 10.0;
+                push_text(out, a, lay.w * 0.5, y, sa, [1.2, 1.2, 1.25], k, 0.6);
+                if !b.is_empty() {
+                    push_text(out, b, lay.w * 0.5, y + sa * 0.75 + sb * 0.8, sb, [0.75, 0.76, 0.82], k, 0.6);
+                }
             }
         }
 
@@ -1429,6 +1473,66 @@ impl Scene {
         }
     }
 
+    /// The case in front of the keys, then the hands with their shadows. `now` is the video's clock;
+    /// the rig runs on the song's.
+    fn draw_hands(&self, now: f64, s: &Settings, lay: &Layout, rig: &HandsOn, out: &mut DrawList) {
+        if !lay.bottom || lay.kb_h <= 0.0 {
+            return;
+        }
+        out.begin(Blend::Alpha);
+        let front = lay.edge + lay.kb_h;
+        // dark lacquer, catching a little light along its top edge
+        out.push(Quad {
+            rect: [0.0, front, lay.w, lay.h - front],
+            color: [0.014, 0.0135, 0.016, 1.0],
+            params: [0.0, 0.0, K_BG, 0.0],
+            extra: [0.002, 0.002, 0.003, 0.0],
+            ..Default::default()
+        });
+        for (y, h, k) in [(front, 5.0, 0.0), (front + 5.0, 2.0, 0.05)] {
+            out.push(Quad {
+                rect: [0.0, y, lay.w, h],
+                color: [k, k, k * 1.1, 1.0],
+                params: [0.0, 0.0, K_RECT, 0.0],
+                extra: [1.0, 1.0, 0.0, 0.0],
+                ..Default::default()
+            });
+        }
+        let ppm = lay.ww / crate::hands::KEY_MM;
+        let light = |l: &crate::hands::Lit| -> [f32; 3] {
+            if l.amount <= 0.0 {
+                return [0.0; 3];
+            }
+            let c = match s.keys.press_colors.iter().filter(|c| !c.trim().is_empty()).nth(1) {
+                Some(c) => hex(c),
+                None => note_color(s, l.pitch, 110, 0),
+            };
+            let m = c[0].max(c[1]).max(c[2]).max(1e-3);
+            scale3(c, (0.35 + 0.65 * l.vel) / m)
+        };
+        let (packed, areas) = rig.rig.pack(now - rig.lead, front, ppm, rig.ghost, rig.skin, rig.sleeve, &light);
+        for kind in [K_HAND_SHADOW, K_HAND] {
+            for (h, a) in areas.iter().enumerate() {
+                let Some([x0, y0, x1, y1]) = *a else { continue };
+                // shadows fall down and to the right
+                let grow = if kind == K_HAND_SHADOW { 60.0 * ppm } else { 0.0 };
+                let (x0, y0) = (x0.max(0.0), y0.max(0.0));
+                let (x1, y1) = ((x1 + grow).min(lay.w), (y1 + grow).min(lay.h));
+                if x1 <= x0 || y1 <= y0 {
+                    continue;
+                }
+                let alpha = if kind == K_HAND_SHADOW && rig.ghost { 0.35 } else { 1.0 };
+                out.push(Quad {
+                    rect: [x0, y0, x1 - x0, y1 - y0],
+                    color: [1.0, 1.0, 1.0, alpha],
+                    params: [(h * crate::hands::HAND_VECS) as f32, 0.0, kind, 0.0],
+                    ..Default::default()
+                });
+            }
+        }
+        out.hands = Some(Box::new(packed));
+    }
+
     /// Learning mode overlay: hit feedback above the keys, the running score, end-of-song results.
     fn draw_learn(&self, now: f64, s: &Settings, lay: &Layout, l: &Learn, pl: &Player, out: &mut DrawList) {
         if out.overlay_from.is_none() {
@@ -1437,7 +1541,7 @@ impl Scene {
             out.begin(Blend::Alpha);
         }
         let u = (lay.h / 800.0).clamp(0.6, 2.5); // text scale
-        let ww = lay.w / 52.0;
+        let ww = lay.ww;
         if s.learn.show_score {
             for p in &l.popups {
                 if lay.key_w[p.pitch as usize] <= 0.0 {
@@ -1593,7 +1697,7 @@ impl Scene {
         let ink = sm.mode.eq_ignore_ascii_case("ink");
         let dt = self.dt.clamp(0.001, 0.05);
         let away = lay.away();
-        let kw = lay.w / 52.0;
+        let kw = lay.ww;
         let t = now as f32;
         for p in 0..128u8 {
             let Some(h) = self.live[p as usize].or(self.file[p as usize]) else { continue };

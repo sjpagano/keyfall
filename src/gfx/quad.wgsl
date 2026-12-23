@@ -14,6 +14,7 @@ struct Globals {
     rimc: vec4<f32>,   // note outline color override, w = on
     kp: array<vec4<f32>, 4>, // pressed-key gradient stops, back to front; kp[0].w = count
     keys: vec4<f32>,   // x: flat key look
+    hands: array<vec4<f32>, 64>, // two hands, see hands.rs (pack)
 };
 
 fn maxc(c: vec3<f32>) -> f32 {
@@ -357,6 +358,266 @@ fn glow_of(d: f32, margin: f32, strength: f32) -> f32 {
     return exp(-x * 4.0) * (1.0 - smoothstep(0.8, 1.0, x)) * strength;
 }
 
+// ---- hands ------------------------------------------------------------------------------------
+// Each hand is a set of round bones seen from above, blended into one surface. For a pixel we find
+// the height of that surface, the way it faces, and how far the pixel is from its outline.
+
+struct Surf {
+    h: f32,         // height, px
+    n: vec3<f32>,   // facing
+    d: f32,         // distance to the outline, px (negative inside)
+    s: f32,         // along the bone, 0..1
+    x: f32,         // across it, -1..1
+};
+
+fn bone(p: vec2<f32>, a: vec4<f32>, b: vec4<f32>) -> Surf {
+    let ab = b.xy - a.xy;
+    let l2 = max(dot(ab, ab), 0.01);
+    let t = clamp(dot(p - a.xy, ab) / l2, 0.0, 1.0);
+    let r = mix(a.w, b.w, t);
+    let v = p - (a.xy + ab * t);
+    let dist = length(v);
+    let q = dist / r;
+    var o: Surf;
+    let z = mix(a.z, b.z, t);
+    if (q < 0.985) {
+        let c = sqrt(1.0 - q * q);
+        o.h = z + r * c;
+        o.n = vec3<f32>(v / r, c);
+    } else {
+        o.h = z + r * 0.17 - (dist - r * 0.985) * 3.0;
+        o.n = vec3<f32>(v / max(dist, 0.001) * 0.985, 0.17);
+    }
+    o.d = dist - r;
+    o.s = t;
+    o.x = (v.x * ab.y - v.y * ab.x) / (sqrt(l2) * r);
+    return o;
+}
+
+// Joins two surfaces, rounding the seam over k px.
+fn join(a: Surf, b: Surf, k: f32) -> Surf {
+    let w = clamp(0.5 + 0.5 * (b.h - a.h) / k, 0.0, 1.0);
+    let e = clamp(0.5 + 0.5 * (a.d - b.d) / k, 0.0, 1.0);
+    var o: Surf;
+    o.h = mix(a.h, b.h, w) + k * w * (1.0 - w);
+    o.n = normalize(mix(a.n, b.n, w));
+    o.d = mix(a.d, b.d, e) - k * e * (1.0 - e) * 0.6;
+    o.s = select(a.s, b.s, w > 0.5);
+    o.x = select(a.x, b.x, w > 0.5);
+    return o;
+}
+
+fn hand_shadow(p: vec2<f32>, h: i32) -> f32 {
+    let mm = g.hands[h + 24].x;
+    var lit = 1.0;
+    for (var f = 0; f < 5; f++) {
+        for (var j = 0; j < 3; j++) {
+            lit *= 1.0 - bone_shadow(p, g.hands[h + f * 4 + j], g.hands[h + f * 4 + j + 1], mm);
+        }
+        if (f > 0) {
+            lit *= 1.0 - bone_shadow(p, mix(g.hands[h + 20], g.hands[h + 21], (f32(f) - 1.0) / 3.0), g.hands[h + f * 4], mm);
+        }
+    }
+    lit *= 1.0 - bone_shadow(p, g.hands[h + 20], g.hands[h + 22], mm);
+    lit *= 1.0 - bone_shadow(p, g.hands[h + 21], g.hands[h + 23], mm);
+    return 1.0 - lit;
+}
+fn bone_shadow(p: vec2<f32>, a: vec4<f32>, b: vec4<f32>, mm: f32) -> f32 {
+    // the light is up and to the left: higher parts throw their shadow further and softer
+    let off = vec2<f32>(0.42, 0.5);
+    let q = bone(p, vec4<f32>(a.xy + off * a.z, a.z, a.w), vec4<f32>(b.xy + off * b.z, b.z, b.w));
+    let blur = 2.0 * mm + 0.38 * max(mix(a.z, b.z, q.s), 0.0);
+    return (1.0 - smoothstep(-blur, blur, q.d)) * 0.62;
+}
+
+fn hand_color(p: vec2<f32>, h: i32, alpha: f32) -> vec4<f32> {
+    let info = g.hands[h + 24];
+    let mm = info.x;
+    let ghost = info.y > 0.5;
+    // arm and the back of the hand
+    let wr = g.hands[h + 20];
+    let wu = g.hands[h + 21];
+    var palm = join(bone(p, wr, g.hands[h + 22]), bone(p, wu, g.hands[h + 23]), 16.0 * mm);
+    let arm_d = palm.d;
+    for (var f = 1; f < 5; f++) {
+        var root = mix(wr, wu, (f32(f) - 1.0) / 3.0);
+        root.w = 15.0 * mm;
+        var kn = g.hands[h + f * 4];
+        palm = join(palm, bone(p, root, kn), 13.0 * mm);
+        if (f < 4) {
+            // skin between the knuckles
+            var k1 = g.hands[h + f * 4];
+            var k2 = g.hands[h + f * 4 + 4];
+            k1.z -= 6.0 * mm;
+            k2.z -= 6.0 * mm;
+            k1.w *= 0.86;
+            k2.w *= 0.86;
+            palm = join(palm, bone(p, k1, k2), 6.0 * mm);
+        }
+    }
+    // the ball of the thumb and the web to the first finger
+    let t0 = g.hands[h];
+    let t1 = g.hands[h + 1];
+    var web = mix(wr, g.hands[h + 4], 0.62);
+    web.w = 9.0 * mm;
+    web.z -= 7.0 * mm;
+    var th = mix(t0, t1, 0.8);
+    th.w = 8.0 * mm;
+    th.z -= 4.0 * mm;
+    palm = join(palm, bone(p, wr, t0), 14.0 * mm);
+    palm = join(palm, bone(p, web, th), 16.0 * mm);
+
+    var fd: array<f32, 5>;
+    var fz: array<f32, 5>;
+    var cur = palm;
+    var seg = -1;      // which bone of a finger is on top (0 near the knuckle), -1 = palm or arm
+    var fin = -1;
+    var light = vec3<f32>(0.0);
+    for (var f = 0; f < 5; f++) {
+        let b = h + f * 4;
+        let s0 = bone(p, g.hands[b], g.hands[b + 1]);
+        let s1 = bone(p, g.hands[b + 1], g.hands[b + 2]);
+        let s2 = bone(p, g.hands[b + 2], g.hands[b + 3]);
+        var o = join(join(s0, s1, 5.0 * mm), s2, 4.0 * mm);
+        fd[f] = o.d;
+        fz[f] = mix(g.hands[b + 1].z, g.hands[b + 3].z, clamp(s2.s, 0.0, 1.0));
+        let k = select(7.0, 11.0, f == 0) * mm;
+        let whole = join(palm, o, k);
+        // on top of what's there already, with a soft edge
+        let up = smoothstep(-1.2, 1.2, whole.h - cur.h) * (1.0 - smoothstep(-0.8, 0.8, whole.d));
+        var m: Surf;
+        m.h = mix(cur.h, whole.h, up);
+        m.n = normalize(mix(cur.n, whole.n, up));
+        m.d = min(cur.d, whole.d);
+        m.s = cur.s;
+        m.x = cur.x;
+        if (up > 0.5) {
+            m.s = whole.s;
+            m.x = whole.x;
+            if (o.h > palm.h - 1.0) {
+                fin = f;
+                seg = 0;
+                m.s = s0.s;
+                m.x = s0.x;
+                if (s1.h > s0.h) { seg = 1; m.s = s1.s; m.x = s1.x; }
+                if (s2.h > max(s0.h, s1.h)) { seg = 2; m.s = s2.s; m.x = s2.x; }
+            } else {
+                fin = -1;
+                seg = -1;
+            }
+        }
+        cur = m;
+        // the lit key shines on the finger that holds it, and a little on its neighbours
+        let gl = g.hands[h + 25 + f];
+        let far = length(p - g.hands[b + 3].xy) / mm;
+        light += gl.rgb * gl.w * (exp(-far * far / 260.0) + 0.35 * exp(-far / 26.0));
+    }
+    let cover = (1.0 - smoothstep(-0.8, 0.8, cur.d)) * alpha;
+    if (cover <= 0.001) { return vec4<f32>(0.0); }
+
+    // a finger shades what is under it
+    var ao = 1.0;
+    for (var f = 0; f < 5; f++) {
+        if (f == fin) { continue; }
+        let over = smoothstep(1.0 * mm, 9.0 * mm, fz[f] - cur.h + 5.0 * mm);
+        ao *= 1.0 - 0.5 * over * exp(-max(fd[f], 0.0) / (3.0 * mm));
+    }
+    var n = cur.n;
+    if (ghost) {
+        // clear hands: a pale outline, lit from the keys
+        let rim = pow(1.0 - n.z, 2.2);
+        let tone = vec3<f32>(0.62, 0.72, 1.0);
+        let body = 0.16 + 0.55 * rim;
+        let c = tone * (0.10 + 0.95 * rim) * ao + light * (0.35 + 0.9 * rim);
+        let edge = 1.0 - smoothstep(0.0, 46.0 * mm, p.y - max(wr.y, wu.y) - 40.0 * mm);
+        let a = cover * edge;
+        return vec4<f32>(c * a, body * a);
+    }
+
+    var base = g.hands[h + 30].rgb;
+    var gloss = 0.16;
+    var tight = 22.0;
+    // sleeve
+    let sl = g.hands[h + 31];
+    let along = dot(p - (wr.xy + wu.xy) * 0.5, normalize(g.hands[h + 22].xy + g.hands[h + 23].xy - wr.xy - wu.xy));
+    let cuff = smoothstep(-0.8, 0.8, along - sl.w);
+    // skin: redder at the knuckles and fingertips, fine creases over the joints
+    var red = 0.0;
+    var dark = 1.0;
+    if (fin >= 0) {
+        let mid = 1.0 - smoothstep(0.5, 1.0, abs(cur.x));
+        let b = h + fin * 4 + seg;
+        let len = length(g.hands[b + 1].xy - g.hands[b].xy) / mm;
+        let near_mm = cur.s * len;        // mm from this bone's near joint
+        let to = (1.0 - cur.s) * len;  // and to its far one
+        if (seg == 2) { red += 0.5 * exp(-to * to / 60.0); }
+        if (seg < 2 && !(fin == 0 && seg == 0)) {
+            red += 0.35 * exp(-to * to / 40.0);
+            for (var c = 0; c < 3; c++) {
+                let y = to - f32(c) * 2.1 + 0.8 * cur.x * cur.x;
+                dark *= 1.0 - 0.13 * mid * exp(-y * y / 0.35);
+            }
+        }
+        if (seg > 0) {
+            red += 0.35 * exp(-near_mm * near_mm / 40.0);
+            let y = near_mm - 2.0;
+            dark *= 1.0 - 0.10 * mid * exp(-y * y / 0.35);
+        }
+        // nail
+        if (seg == 2) {
+            let nx = cur.x / 0.66;
+            let nl = select(11.0, 13.0, fin == 0);
+            let ny = (to - 3.0 + 1.6) / (nl * min(1.0, len / 17.0));
+            let e = max(abs(ny * 2.0 - 1.0), 0.0);
+            let shape = pow(abs(nx), 3.0) + pow(e, 3.0);
+            let nail = 1.0 - smoothstep(0.82, 1.0, shape);
+            let seam = smoothstep(0.7, 0.95, shape) * (1.0 - smoothstep(1.0, 1.3, shape));
+            base = mix(base, mix(base, vec3<f32>(0.92, 0.66, 0.60), 0.45) * 1.06, nail);
+            base = mix(base, vec3<f32>(0.86, 0.78, 0.72), nail * smoothstep(0.17, 0.08, ny));
+            dark *= 1.0 - 0.28 * seam;
+            gloss = mix(gloss, 0.55, nail);
+            tight = mix(tight, 60.0, nail);
+            red *= 1.0 - nail;
+        }
+    } else {
+        // tendons and knuckles on the back of the hand
+        for (var f = 1; f < 5; f++) {
+            let kn = g.hands[h + f * 4];
+            let v = length(p - kn.xy) / mm;
+            red += 0.30 * exp(-v * v / 70.0);
+            let root = mix(wr, wu, (f32(f) - 1.0) / 3.0);
+            let q = bone(p, kn, root);
+            let ridge = exp(-pow(q.x * kn.w / (2.6 * mm), 2.0)) * smoothstep(0.02, 0.2, q.s) * (1.0 - smoothstep(0.45, 0.9, q.s));
+            dark *= 1.0 + 0.05 * ridge;
+        }
+    }
+    let mottle = vnoise(p / (7.0 * mm)) - 0.5;
+    base *= vec3<f32>(1.0 + 0.05 * mottle, 1.0 + 0.09 * mottle, 1.0 + 0.10 * mottle);
+    base *= mix(vec3<f32>(1.0), vec3<f32>(1.06, 0.80, 0.76), clamp(red, 0.0, 1.0));
+    let L = normalize(vec3<f32>(-0.42, -0.5, 0.76));
+    let ndl = dot(n, L);
+    // light passes a little way into skin, red furthest
+    let wrap = vec3<f32>(0.46, 0.28, 0.22);
+    var diff = max((vec3<f32>(ndl) + wrap) / (1.0 + wrap), vec3<f32>(0.0));
+    diff = diff * diff * 0.25 + diff * 0.75;
+    let H = normalize(L + vec3<f32>(0.0, 0.0, 1.0));
+    let spec = pow(max(dot(n, H), 0.0), tight) * gloss;
+    var col = base * dark * (diff * 0.92 + vec3<f32>(0.075, 0.08, 0.10)) + vec3<f32>(spec);
+    // cloth
+    let rib = 0.5 + 0.5 * sin(p.x / mm * 2.2);
+    let band = 1.0 - smoothstep(9.0 * mm, 11.0 * mm, along - sl.w);
+    let fold = vnoise(vec2<f32>(p.x / (26.0 * mm), along / (13.0 * mm)));
+    let cloth = sl.rgb * (0.25 + 0.95 * max(ndl, 0.0)) * (0.8 + 0.4 * fold) * mix(1.0, 0.75 + 0.35 * rib, band);
+    let lip = exp(-max(along - sl.w, 0.0) / (1.5 * mm)) * 0.25;
+    col = mix(col * (1.0 - 0.45 * exp(-max(sl.w - along, 0.0) / (4.0 * mm))), cloth * (1.0 + lip), cuff);
+    col *= ao;
+    // glow from the keys: strongest on edges and undersides
+    col += base * light * (0.25 + 1.5 * (1.0 - n.z)) * (1.0 - cuff) + light * pow(1.0 - n.z, 3.0) * 0.35 * (1.0 - cuff);
+    // the arm goes off into the dark at the bottom of the picture
+    let dim = mix(1.0, 0.35, smoothstep(0.55, 1.0, p.y / g.screen.y));
+    return vec4<f32>(col * dim * cover, cover);
+}
+
 @fragment
 fn fs_main(v: VOut) -> @location(0) vec4<f32> {
     let kind = i32(v.params.z + 0.5);
@@ -373,6 +634,14 @@ fn fs_main(v: VOut) -> @location(0) vec4<f32> {
         let a = smoothstep(0.5 - aa, 0.5 + aa, f) * c.a;
         let halo = smoothstep(0.18, 0.5, f) * v.params.w * c.a;
         return vec4<f32>(c.rgb * a, a + halo * (1.0 - a));
+    }
+
+    // 16 / 17: a hand, and its shadow. params.x = which one (its first vec4 in g.hands)
+    if (kind == 16) {
+        return hand_color(v.pos.xy, i32(v.params.x + 0.5), c.a);
+    }
+    if (kind == 17) {
+        return vec4<f32>(0.0, 0.0, 0.0, hand_shadow(v.pos.xy, i32(v.params.x + 0.5)) * c.a);
     }
 
     // 5: vertical gradient background (extra.rgb = bottom color)

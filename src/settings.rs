@@ -22,6 +22,7 @@ pub struct Settings {
     pub labels: LabelsCfg,
     pub learn: LearnCfg,
     pub export: ExportCfg,
+    pub short: ShortCfg,
     pub clips: ClipsCfg,
     pub metronome: MetronomeCfg,
     pub particles: ParticlesCfg,
@@ -505,6 +506,8 @@ pub struct LayoutCfg {
     pub octave_lines: bool,
     pub octave_line_color: String,
     pub octave_line_alpha: f32,
+    /// Room kept free in front of the keys for the hands, as a fraction of the height.
+    pub front: f32,
 }
 impl Default for LayoutCfg {
     fn default() -> Self {
@@ -518,6 +521,7 @@ impl Default for LayoutCfg {
             octave_lines: false,
             octave_line_color: "#ffffff".into(),
             octave_line_alpha: 0.05,
+            front: 0.0,
         }
     }
 }
@@ -588,6 +592,42 @@ impl Default for ExportCfg {
             ffmpeg: String::new(),
             lead_in: 2.0,
             tail: 3.0,
+        }
+    }
+}
+
+/// Vertical videos with playing hands, for YouTube Shorts.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ShortCfg {
+    /// Longest video, in seconds.
+    pub seconds: f32,
+    /// Which part of the song: "best" (picked for you), "beginning" or "here" (where it's playing now).
+    pub start: String,
+    /// How much expression to play with: 0 = just as the file says, 1 = natural, 1.5 = a lot.
+    pub expression: f32,
+    /// "natural", "clear" (see-through) or "off".
+    pub hands: String,
+    pub skin: String,
+    pub sleeve: String,
+    /// Show the song's name for the first few seconds.
+    pub title: bool,
+    /// Finger numbers on the falling notes.
+    pub finger_numbers: bool,
+    pub fps: u32,
+}
+impl Default for ShortCfg {
+    fn default() -> Self {
+        Self {
+            seconds: 45.0,
+            start: "best".into(),
+            expression: 1.0,
+            hands: "natural".into(),
+            skin: "#d9a07c".into(),
+            sleeve: "#1c1d24".into(),
+            title: true,
+            finger_numbers: false,
+            fps: 60,
         }
     }
 }
@@ -1251,7 +1291,7 @@ impl Default for UpdatesCfg {
 
 pub const CONFIG_VERSION: u32 = 10;
 /// Sections a preset never touches.
-const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "learn", "export", "clips", "metronome", "playback", "recording", "updates", "library", "theory", "pedal"];
+const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "learn", "export", "short", "clips", "metronome", "playback", "recording", "updates", "library", "theory", "pedal"];
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
 pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("1-violet-embers.toml", include_str!("../presets/1-violet-embers.toml")),

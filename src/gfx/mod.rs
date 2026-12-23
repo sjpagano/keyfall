@@ -25,6 +25,8 @@ pub const K_CONFETTI: f32 = 12.0;
 pub const K_INK: f32 = 13.0;
 pub const K_GLYPH: f32 = 14.0;
 pub const K_INKSHAPE: f32 = 15.0;
+pub const K_HAND: f32 = 16.0;
+pub const K_HAND_SHADOW: f32 = 17.0;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable, Default)]
@@ -67,6 +69,8 @@ pub struct DrawList {
     pub glow_mask: Option<(f32, f32)>,
     /// Batches before this index are the background (sky, gradient).
     pub bg_end: usize,
+    /// The playing hands' joints for the shader (see hands.rs), when hands are shown.
+    pub hands: Option<Box<crate::hands::Packed>>,
 }
 
 impl DrawList {
@@ -138,6 +142,7 @@ impl DrawList {
         self.overlay_from = None;
         self.smoke_at = None;
         self.glow_mask = None;
+        self.hands = None;
         self.bg_end = 0;
         self.vel_splats.clear();
         self.dye_splats.clear();
@@ -197,6 +202,7 @@ struct Globals {
     kp: [[f32; 4]; 4],
     /// key look: flat, unused...
     keys: [f32; 4],
+    hands: crate::hands::Packed,
 }
 
 #[repr(C)]
@@ -943,7 +949,7 @@ impl Gfx {
         self.queue.write_buffer(
             &self.globals_buf,
             0,
-            bytemuck::bytes_of(&note_globals(s, [w as f32, h as f32], time)),
+            bytemuck::bytes_of(&note_globals(s, [w as f32, h as f32], time, list.hands.as_deref())),
         );
         if list.quads.len() > self.inst_cap {
             self.inst_cap = list.quads.len().next_power_of_two();
@@ -1352,7 +1358,7 @@ fn make_targets(
 
 use crate::scene::hex;
 
-fn note_globals(s: &Settings, screen: [f32; 2], time: f32) -> Globals {
+fn note_globals(s: &Settings, screen: [f32; 2], time: f32, hands: Option<&crate::hands::Packed>) -> Globals {
     let n = &s.notes;
     let tex = match n.texture.to_lowercase().as_str() {
         "facets" | "crystal" => 1.0,
@@ -1393,6 +1399,7 @@ fn note_globals(s: &Settings, screen: [f32; 2], time: f32) -> Globals {
             kp
         },
         keys: [if s.keys.look.eq_ignore_ascii_case("flat") { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+        hands: hands.copied().unwrap_or([[0.0; 4]; crate::hands::HAND_VECS * 2]),
     }
 }
 

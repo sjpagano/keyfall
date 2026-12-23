@@ -194,6 +194,8 @@ impl AudioEngine {
                 Err(e) => {
                     crate::log!("Audio: {e}");
                     self.status = format!("audio error: {e}");
+                    // videos have sound without a working output too
+                    self.need_font(cfg);
                     return;
                 }
             }
@@ -203,30 +205,43 @@ impl AudioEngine {
             self.font = None;
             self.status = "no piano sound yet".into();
         } else if cfg.soundfont != self.font_path {
-            self.font_path = cfg.soundfont.clone();
-            self.font = None;
-            let path = cfg.soundfont.clone();
-            let (tx, rx) = channel();
-            self.loading = Some(rx);
-            self.status = "loading piano...".into();
-            std::thread::spawn(move || {
-                let t0 = std::time::Instant::now();
-                let res = std::fs::File::open(&path)
-                    .map_err(|e| format!("can't open soundfont '{path}': {e}"))
-                    .and_then(|f| {
-                        let mut r = std::io::BufReader::with_capacity(1 << 20, f);
-                        SoundFont::new(&mut r).map_err(|e| format!("bad soundfont: {e:?}"))
-                    })
-                    .map(Arc::new);
-                if res.is_ok() {
-                    crate::log!("Audio: soundfont loaded in {:.1}s", t0.elapsed().as_secs_f32());
-                }
-                let _ = tx.send(res);
-            });
+            self.load_font(&cfg.soundfont);
         } else if need_stream || poly_changed {
             self.send_synth();
         }
         let _ = self.tx.send(AudioCmd::Params(Box::new(cfg.clone())));
+    }
+
+    fn load_font(&mut self, path: &str) {
+        self.font_path = path.to_string();
+        self.font = None;
+        let path = path.to_string();
+        let (tx, rx) = channel();
+        self.loading = Some(rx);
+        self.status = "loading piano...".into();
+        std::thread::spawn(move || {
+            let t0 = std::time::Instant::now();
+            let res = std::fs::File::open(&path)
+                .map_err(|e| format!("can't open soundfont '{path}': {e}"))
+                .and_then(|f| {
+                    let mut r = std::io::BufReader::with_capacity(1 << 20, f);
+                    SoundFont::new(&mut r).map_err(|e| format!("bad soundfont: {e:?}"))
+                })
+                .map(Arc::new);
+            if res.is_ok() {
+                crate::log!("Audio: soundfont loaded in {:.1}s", t0.elapsed().as_secs_f32());
+            }
+            let _ = tx.send(res);
+        });
+    }
+
+    /// Make sure the piano is there for a video, even with sound output off or not working.
+    /// True = it's still on its way.
+    pub fn need_font(&mut self, cfg: &AudioCfg) -> bool {
+        if self.font.is_none() && self.loading.is_none() && !cfg.soundfont.trim().is_empty() && cfg.soundfont != self.font_path {
+            self.load_font(&cfg.soundfont);
+        }
+        self.loading.is_some()
     }
 
     /// The loaded piano, if any (for rendering audio off line).
@@ -1030,6 +1045,27 @@ pub fn render_offline(
         }
     }
     Ok(out)
+}
+
+/// Bring a recording up to about the loudness other videos have (one gain for all of it, so the
+/// louds and softs stay as played), rounding off the few peaks that would clip.
+pub fn level(pcm: &mut [i16]) {
+    // loudness of the parts that aren't near silence
+    let blocks: Vec<f64> = pcm.chunks(48000 * 2 * 2 / 5).map(|c| c.iter().map(|&x| (x as f64 / 32768.0).powi(2)).sum::<f64>() / c.len().max(1) as f64).collect();
+    let top = blocks.iter().copied().fold(0.0, f64::max);
+    if top <= 1e-9 {
+        return;
+    }
+    let loud: Vec<f64> = blocks.iter().copied().filter(|b| *b > top * 0.01).collect();
+    let rms = (loud.iter().sum::<f64>() / loud.len() as f64).sqrt();
+    let peak = pcm.iter().map(|x| (*x as f64 / 32768.0).abs()).fold(0.0, f64::max);
+    let gain = (0.158 / rms).min(1.35 / peak.max(1e-6)); // -16 dB, at most 2.6 dB into the knee
+    for x in pcm.iter_mut() {
+        let v = *x as f64 / 32768.0 * gain;
+        let a = v.abs();
+        let v = if a > 0.7 { v.signum() * (0.7 + 0.22 * ((a - 0.7) / 0.22).tanh()) } else { v };
+        *x = (v * 32767.0) as i16;
+    }
 }
 
 /// 48 kHz 16-bit stereo WAV.
