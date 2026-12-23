@@ -837,12 +837,12 @@ fn touch(notes: &mut [Note], phrases: &[Phrase], grid: &Grid, ex: f32) {
     };
     let cnt = window(&|_| 1.0, 3.0);
     let section: Vec<f32> = if sd > 4.0 {
-        window(&|x| x.file_vel, 3.0).iter().zip(&cnt).map(|(s, c)| ((s / c.max(1.0) - mean) * 0.9).clamp(-18.0, 16.0)).collect()
+        window(&|x| x.file_vel, 3.0).iter().zip(&cnt).map(|(s, c)| ((s / c.max(1.0) - mean) * 1.1).clamp(-22.0, 18.0)).collect()
     } else {
         let lc: Vec<f32> = cnt.iter().map(|c| c.max(1.0).ln()).collect();
         let m = lc.iter().sum::<f32>() / n as f32;
         let s = (lc.iter().map(|x| (x - m).powi(2)).sum::<f32>() / n as f32).sqrt().max(0.15);
-        lc.iter().map(|x| ((x - m) / s * 5.0).clamp(-10.0, 9.0)).collect()
+        lc.iter().map(|x| ((x - m) / s * 7.5).clamp(-15.0, 13.0)).collect()
     };
     let m = tune(notes);
     let mut vel = vec![0f32; n];
@@ -852,7 +852,7 @@ fn touch(notes: &mut [Note], phrases: &[Phrase], grid: &Grid, ex: f32) {
         let pi = phrase_at(phrases, x.on);
         let p = &phrases[pi];
         let mut v = 78.0 + section[i];
-        v += (arch(p, x.on) - 0.45) * 17.0;
+        v += (arch(p, x.on) - 0.45) * 27.0;
         // rising lines grow, high notes sing
         let near = &m[k.saturating_sub(8)..(k + 9).min(m.len())];
         let mid = near.iter().map(|&j| notes[j].pitch as f32).sum::<f32>() / near.len() as f32;
@@ -913,8 +913,8 @@ fn touch(notes: &mut [Note], phrases: &[Phrase], grid: &Grid, ex: f32) {
             }
             let x = &notes[i];
             // follow the tune's loudness, but only in part, and leave its peaks clear
-            let mut v = 0.55 * under + 0.45 * (78.0 + section[i]) - 23.0;
-            v += (arch(p, t) - 0.45) * 5.0;
+            let mut v = 0.65 * under + 0.35 * (78.0 + section[i]) - 23.0;
+            v += (arch(p, t) - 0.45) * 8.0;
             // patterns that have become wallpaper fade, new things come out
             v += x.interest * if x.interest > 0.0 { 7.0 } else { 10.0 };
             v += (grid.strength(t) - 0.3) * 2.5;

@@ -1093,6 +1093,14 @@ impl App {
         self.ffmpeg_rx = Some(rx);
     }
 
+    /// Load the piano for a video if it isn't there yet. True = still loading.
+    fn piano_on_its_way(&mut self) -> bool {
+        if let Some(found) = find_soundfont(&self.s.audio.soundfont, &self.mgr.base_dir) {
+            self.s.audio.soundfont = found;
+        }
+        self.audio.need_font(&self.s.audio)
+    }
+
     fn start_export(&mut self) {
         if self.export.is_some() {
             return;
@@ -1105,7 +1113,7 @@ impl App {
             self.export_msg = "ffmpeg is needed for video export".into();
             return;
         };
-        if self.audio.need_font(&self.s.audio) {
+        if self.piano_on_its_way() {
             self.export_msg = "The piano sound is still loading, try again in a moment".into();
             return;
         }
@@ -1138,7 +1146,7 @@ impl App {
             self.export_msg = "ffmpeg is needed to make videos".into();
             return;
         };
-        if self.audio.need_font(&self.s.audio) {
+        if self.piano_on_its_way() {
             // starts by itself when the sound is there
             self.export_msg = "Loading the piano sound...".into();
             self.shorts.push_front(file);

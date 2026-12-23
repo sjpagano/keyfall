@@ -82,6 +82,12 @@ clips are kept.
   it, play it back, practice it or export it.
 - **Record** your playing to a MIDI file, and **export videos** (MP4) of any song with the current
   look and sound.
+- **Make YouTube Shorts**: turn a MIDI or MusicXML file into a vertical video (1080x1920) with a
+  pair of hands playing it. Each note gets a finger the way pianists are taught (scale fingerings in
+  every key, thumbs off black keys, no crossed fingers), and the song is played with expression:
+  phrases rise and fall, the tune sings over the chords, notes connect, the pedal changes with the
+  harmony, and patterns that keep repeating step back. It picks the best part of a longer song.
+  Pick several files to make a whole batch. Menu > Songs > Make a YouTube Short.
 - **Learn from a video**: paste a YouTube link or open a video file, and the tutorial plays behind
   your keyboard, lined up so its falling notes land on your keys (Keyfall finds the keyboard in
   the video; you can also drag it into place). Slow it down without changing the pitch, scrub,
@@ -180,7 +186,8 @@ Linux needs `libasound2-dev`. To cross-build the Windows exe from Linux:
 `cargo build --release --target x86_64-pc-windows-gnu`.
 
 Handy flags: `--demo` plays by itself, `--preset N` starts with a look, `--menu --tab Looks` opens the
-menu on a tab.
+menu on a tab, `--short song.mid folder/` makes Shorts and quits (add `--stills 3,7.5` to save just
+those moments as pictures).
 
 ### Layout
 
@@ -193,6 +200,10 @@ src/song.rs       .mid loading, playback, recording
 src/net/          Play together rooms: note packets, held-key sync, song sharing (mod.rs);
                   UDP on the local network and iroh over the internet (transport.rs)
 src/learn.rs      learn mode scoring and wait mode
+src/fingering.rs  which finger plays which note
+src/perform.rs    plays a song with expression: phrases, voicing, timing, pedal
+src/hands.rs      moves the two hands to the keys
+src/short.rs      vertical videos: framing, title, settings
 src/settings.rs   config, presets, hot reload, migration
 src/updater.rs    self-update from GitHub releases, piano sound download
 src/ui.rs         menu (egui)

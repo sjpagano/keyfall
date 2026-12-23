@@ -95,8 +95,11 @@ pub fn prepare(s: &Settings, song: &Song, here: f64) -> Result<Short, String> {
     o.learn.sheet_music = false;
     o.metronome.visual = false;
     o.audio.half_pedal = false;
+    // the video is levelled as a whole at the end; nothing squeezes the phrasing on the way
+    o.audio.limiter = false;
+    o.audio.gain_db = o.audio.gain_db.min(0.0) - 4.0;
     // wide enough between soft and loud for the tune to stand clear of its chords
-    o.audio.dynamics = o.audio.dynamics.max(1.35);
+    o.audio.dynamics = o.audio.dynamics.max(1.75);
 
     let hands = (c.hands != "off").then(|| {
         let centre = p.notes.iter().map(|n| n.pitch as f32).sum::<f32>() / p.notes.len() as f32;
@@ -177,5 +180,29 @@ mod tests {
     fn splits_the_title() {
         assert_eq!(title_lines("Sparkle (Your Name).mid"), ("Sparkle".into(), "Your Name".into()));
         assert_eq!(title_lines("Lemon"), ("Lemon".into(), String::new()));
+    }
+
+    /// How much louds and softs differ in the finished sound: PV_SF2=font PV_MIDI=folder.
+    #[test]
+    #[ignore]
+    fn loud_and_soft() {
+        let (Ok(font), Ok(dir)) = (std::env::var("PV_SF2"), std::env::var("PV_MIDI")) else { return };
+        let font = Arc::new(rustysynth::SoundFont::new(&mut std::fs::File::open(font).unwrap()).unwrap());
+        for f in crate::library::songs_in(Path::new(&dir)) {
+            let Ok(song) = Song::load(&f) else { continue };
+            let Ok(p) = prepare(&Settings::default(), &song, 0.0) else { continue };
+            let ev: Vec<(f64, [u8; 3])> = p.song.events.iter().map(|e| (e.t, e.bytes)).collect();
+            let mut pcm = crate::audio::render_offline(&font, &p.settings.audio, &ev, p.song.duration, &|_| {}).unwrap();
+            let raw = pcm.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0) as f32 / 32768.0;
+            crate::audio::level(&mut pcm);
+            let mut db: Vec<f64> = pcm
+                .chunks(48000 * 4)
+                .map(|c| 10.0 * (c.iter().map(|&x| (x as f64 / 32768.0).powi(2)).sum::<f64>() / c.len() as f64).max(1e-9).log10())
+                .collect();
+            db.sort_by(f64::total_cmp);
+            let at = |q: f64| db[((db.len() - 1) as f64 * q) as usize];
+            println!("{:40.40} peak before {raw:.2}, 2 s loudness {:.1} .. {:.1} .. {:.1} dB", f.file_stem().unwrap().to_string_lossy(), at(0.1), at(0.5), at(0.95));
+            assert!(raw < 0.99, "clipped");
+        }
     }
 }
