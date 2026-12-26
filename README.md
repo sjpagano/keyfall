@@ -66,7 +66,16 @@ clips are kept.
   and the next key glows while mistakes and run times are counted. *Chords of the key* walks
   through every chord in the key. *Improvise* lights up the scale over soft backing chords, with
   the notes of the chord playing now brighter.
-- **Ear training and sight-reading** (Learn > Ear and reading): rounds of 10 short questions. Hear a
+- **Know your keys** (Learn > Ear, keys and reading): quick questions about every key, answered on
+  the piano without hints. Play its black keys, its 6th or its V chord, or say whether the lit key
+  is in it. Answers are timed: what you miss or have to think about comes back within the minute,
+  what you know waits days, then weeks. A map of all 12 keys fills in as you learn them.
+- **Nonstop reading**: new music that never stops, with a steady beat and one more line always
+  waiting. The notes can vanish as you play them, or a beat or two early, so your eyes stay ahead of
+  your hands. The tempo and the level follow how well it goes, and the key changes as you go.
+- **Same tune, new key**: read a short tune, then play it in two other keys without the notes.
+- **Daily session**: 10, 15 or 25 minutes of those three, one after the other, with a streak.
+- **Ear training and sight-reading** (same page): rounds of 10 short questions. Hear a
   note, interval, chord or melody and find it on your keys, or read a note, chord or 1 to 4 bars you've
   never seen and play them, at your own pace or with the beat. Three levels, any key, either hand or
   both. Wrong keys show where they'd be written, and the best round of each drill is kept.

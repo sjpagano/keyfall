@@ -39,9 +39,11 @@ pub enum DrillAct {
     Hear,
     Show,
     Skip,
+    /// daily session: on to its next part
+    NextStep,
 }
 
-const AMBER: Color32 = Color32::from_rgb(255, 205, 110);
+pub const AMBER: Color32 = Color32::from_rgb(255, 205, 110);
 
 fn title(v: &DrillView) -> &'static str {
     match (v.plan.ear, v.plan.kind.as_str()) {
@@ -51,16 +53,17 @@ fn title(v: &DrillView) -> &'static str {
         (true, _) => "Hear the note",
         (false, "note") => "Read the note",
         (false, "chord") => "Read the chord",
+        (false, "shift") => if v.q.stage == 0 { "Read the tune" } else { "Same tune, new key" },
         (false, _) => if v.plan.bars == 1 { "Read the bar" } else { "Read the bars" },
     }
 }
 
-const LEVELS: [&str; 3] = ["Easy", "Medium", "Hard"];
+pub const LEVELS: [&str; 3] = ["Easy", "Medium", "Hard"];
 
 impl crate::ui::SettingsPanel {
     /// The drill card at the top of the free space; returns where it ends.
     pub(crate) fn drill_card(&mut self, ctx: &egui::Context, s: &mut Settings, v: &DrillView, room: (f32, f32), top: f32, acts: &mut Vec<UiAction>) -> f32 {
-        let most = if v.plan.kind == "bar" { 860.0 } else { 520.0 };
+        let most = if v.plan.kind == "bar" || v.plan.kind == "shift" { 860.0 } else { 520.0 };
         let w = (room.1 - room.0 - 72.0).clamp(320.0, most);
         let x = (room.0 + room.1) / 2.0 - (w + 44.0) / 2.0;
         let now = ctx.input(|i| i.time) as f32;
@@ -118,36 +121,10 @@ impl crate::ui::SettingsPanel {
         shown.response.rect.bottom()
     }
 
-    /// Menu page: pick a drill and set it up.
-    pub(crate) fn tab_drills(&mut self, ui: &mut Ui, s: &mut Settings) {
+    /// Menu page: the settings of ear training or sight-reading.
+    pub(crate) fn ear_read_page(&mut self, ui: &mut Ui, s: &mut Settings, ear: bool) {
         let c = &mut s.drills;
         let w = ui.available_width();
-        let cw = (w - 8.0) / 2.0;
-        crate::ui::section(ui, "Drills");
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            for (id, name, sub) in [
-                ("ear", "Ear training", "Hear something, then find it on your keys."),
-                ("read", "Sight-reading", "See new music every time and play it."),
-            ] {
-                let on = self.drill == id;
-                if option_card(ui, cw, name, sub, on, card_icon(id)).clicked() {
-                    self.drill = if on { String::new() } else { id.into() };
-                    if !on {
-                        // one kind of practice at a time
-                        s.theory.mode = "off".into();
-                    }
-                }
-            }
-        });
-        let ear = match self.drill.as_str() {
-            "ear" => true,
-            "read" => false,
-            _ => {
-                ui.label(RichText::new(format!("Pick one to start a round of {} questions. Click it again to stop.", drills::ROUND)).color(glass::FAINT));
-                return;
-            }
-        };
         crate::ui::section(ui, if ear { "What to listen for" } else { "What to read" });
         let rows: &[&[(&str, &str, &str)]] = if ear {
             &[
@@ -208,14 +185,7 @@ impl crate::ui::SettingsPanel {
             ui.add_space(4.0);
             toggle(ui, &mut c.any_key, "A new key every question");
             if !c.any_key {
-                let f = drills::fifths_of(c.key, c.minor);
-                let sig = match f {
-                    0 => "no sharps or flats".to_string(),
-                    1 => "1 sharp".into(),
-                    -1 => "1 flat".into(),
-                    f if f > 0 => format!("{f} sharps"),
-                    f => format!("{} flats", -f),
-                };
+                let sig = signature(drills::fifths_of(c.key, c.minor));
                 let label = ascii(&drills::key_name(c.key, c.minor));
                 key_wheel(ui, &mut c.key, c.minor, &sig, &label);
             }
@@ -227,7 +197,18 @@ impl crate::ui::SettingsPanel {
     }
 }
 
-fn level_text(ear: bool, kind: &str, level: u8) -> &'static str {
+/// "2 sharps"
+pub fn signature(fifths: i8) -> String {
+    match fifths {
+        0 => "no sharps or flats".to_string(),
+        1 => "1 sharp".into(),
+        -1 => "1 flat".into(),
+        f if f > 0 => format!("{f} sharps"),
+        f => format!("{} flats", -f),
+    }
+}
+
+pub fn level_text(ear: bool, kind: &str, level: u8) -> &'static str {
     match (ear, kind, level) {
         (true, "interval", 0) => "Big steps, 4ths, 5ths and octaves, going up.",
         (true, "interval", 1) => "Every interval up to an octave, going up.",
@@ -257,7 +238,8 @@ fn level_text(ear: bool, kind: &str, level: u8) -> &'static str {
 fn round_dots(ui: &mut Ui, v: &DrillView) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 12.0), Sense::hover());
     let p = ui.painter();
-    for i in 0..drills::ROUND {
+    let round = v.plan.round();
+    for i in 0..round {
         let c = egui::pos2(r.left() + 6.0 + i as f32 * 18.0, r.center().y);
         match v.results.get(i) {
             Some(true) => {
@@ -274,7 +256,7 @@ fn round_dots(ui: &mut Ui, v: &DrillView) {
             p.circle_stroke(c, 7.0, Stroke::new(1.5, glass::ACCENT_LIGHT));
         }
     }
-    let t = format!("{} of {}", (v.n + 1).min(drills::ROUND), drills::ROUND);
+    let t = format!("{} of {round}", (v.n + 1).min(round));
     p.text(egui::pos2(r.right(), r.center().y), egui::Align2::RIGHT_CENTER, t, egui::FontId::proportional(12.5), glass::FAINT);
 }
 
@@ -325,7 +307,12 @@ fn paper(ui: &mut Ui, s: &Settings, v: &DrillView) {
         "both" => &[0, 1],
         _ => &[0],
     };
-    let single = v.plan.kind != "bar";
+    let single = matches!(v.plan.kind.as_str(), "note" | "chord");
+    // a tune in a new key: the notes stay hidden until it's done or given away
+    if v.q.stage > 0 && v.phase == Phase::Asking && !v.shown {
+        from_memory(ui, v);
+        return;
+    }
     let max = if staves.len() == 1 { 13.0 } else { 10.0 };
     let w = ui.available_width();
     let h = page::card_height(score, staves, w, max);
@@ -347,12 +334,29 @@ fn paper(ui: &mut Ui, s: &Settings, v: &DrillView) {
         let (step, alter) = crate::score::spell(p, v.q.fifths);
         (if v.plan.timed { v.beat.max(0.0) } else { here.unwrap_or(0.0) }, st, step, alter)
     });
-    page::draw_card(ui.painter(), rect, s, &page::Card { score, staves, cursor, mark: &mark, wrong }, max);
+    page::draw_card(ui.painter(), rect, s, &page::Card { score, staves, cursor, mark: &mark, wrong, cover: None }, max);
 }
 
 fn name_of(p: u8, fifths: i8) -> String {
     let (st, a) = crate::score::spell(p, fifths);
     drills::step_name(st, a)
+}
+
+/// A tune to play in a new key: just the key's name, and a dot for each note found.
+fn from_memory(ui: &mut Ui, v: &DrillView) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(8.0);
+        ui.label(RichText::new(ascii(&drills::key_name(v.q.key, v.q.minor))).font(glass::semibold(46.0)).color(glass::INK));
+    });
+    let n = v.q.notes.len();
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::hover());
+    let step = (r.width() / n.max(1) as f32).min(26.0);
+    let x0 = r.center().x - step * (n as f32 - 1.0) / 2.0;
+    for (i, t) in v.q.notes.iter().enumerate() {
+        let c = egui::pos2(x0 + i as f32 * step, r.center().y);
+        ui.painter().circle_filled(c, (step * 0.3).min(7.0), if t.mark == Mark::Hit { GREEN } else { glass::tint(30) });
+    }
+    ui.add_space(8.0);
 }
 
 /// One line saying what to do or how it went.
@@ -415,6 +419,8 @@ fn status(ui: &mut Ui, v: &DrillView) {
                 match (v.plan.ear, v.plan.kind.as_str()) {
                     _ if v.plan.timed => "Keep going, even if you slip.",
                     _ if v.shown => "Play the lit keys.",
+                    (false, "shift") if v.q.stage == 0 => "Play it, and remember how it goes.",
+                    (false, "shift") => "Now the same tune here, from memory. Any octave.",
                     (true, "interval") => "The first note is marked. Play the second one.",
                     (true, "chord") if v.plan.level == 0 => "Its lowest note is marked. Hold down the whole chord.",
                     (true, "chord") => "The home note is marked. Hold down the chord that follows it.",
@@ -488,8 +494,9 @@ fn buttons(ui: &mut Ui, v: &DrillView, acts: &mut Vec<UiAction>) {
 }
 
 fn over_body(ui: &mut Ui, v: &DrillView, acts: &mut Vec<UiAction>) {
+    let round = v.plan.round();
     let stars = match v.right {
-        n if n >= drills::ROUND => 3,
+        n if n >= round => 3,
         n if n >= 7 => 2,
         n if n >= 4 => 1,
         _ => 0,
@@ -500,19 +507,19 @@ fn over_body(ui: &mut Ui, v: &DrillView, acts: &mut Vec<UiAction>) {
         for i in 0..3 {
             glass::star(ui.painter(), egui::pos2(sr.left() + 15.0 + i as f32 * 34.0, sr.center().y), 14.0, i < stars, GOLD);
         }
-        ui.label(RichText::new(format!("{} of {} on the first try", v.right, drills::ROUND)).font(glass::semibold(19.0)).color(glass::INK));
+        ui.label(RichText::new(format!("{} of {round} on the first try", v.right)).font(glass::semibold(19.0)).color(glass::INK));
     });
     let mut m = Vec::new();
     if let Some(p) = v.pace.filter(|_| !v.plan.timed) {
         m.push(format!("{p:.1} s per right answer"));
     }
     if let Some(b) = v.best.filter(|b| *b > 0) {
-        m.push(format!("best round {b} of {}", drills::ROUND));
+        m.push(format!("best round {b} of {round}"));
     }
     if !m.is_empty() {
         ui.label(RichText::new(m.join("  \u{b7}  ")).color(glass::DIM));
     }
-    if v.right >= 9 && v.plan.level < 2 {
+    if v.right + 1 >= round && v.plan.level < 2 {
         ui.label(RichText::new(format!("You're ready for {}. Change the level in the drill settings.", LEVELS[v.plan.level as usize + 1])).color(GREEN));
     }
     ui.add_space(2.0);

@@ -878,6 +878,8 @@ pub struct Card<'a> {
     pub mark: &'a dyn Fn(u32) -> Option<[f32; 3]>,
     /// a wrong key to print: (position in the score's seconds, staff, step, alteration)
     pub wrong: Option<(f64, u8, i32, i8)>,
+    /// everything before this position is hidden (the reading eye has to be ahead)
+    pub cover: Option<f64>,
 }
 
 /// Staff spaces above the first staff and below the last on a card.
@@ -920,6 +922,24 @@ pub fn draw_card(p: &egui::Painter, rect: egui::Rect, s: &Settings, card: &Card,
     let pos = card.cursor.unwrap_or(0.0);
     let view = View { pos, notes: &[], learn: None, staves: card.staves, mark: Some(card.mark), cursor: card.cursor.is_some() };
     draw_system(&mut ink, s, score, &sys, shift, y, &view, score.measure_at(pos.max(0.0)), false);
+    if let Some(at) = card.cover.filter(|c| *c > 0.0) {
+        let mi = score.measure_at(at);
+        let (m, q) = (&score.measures[mi], &sys.placed[mi]);
+        let x0 = sys.placed[0].notes_x - sp * 1.6;
+        let done = at >= score.measures.last().map_or(0.0, |m| m.end);
+        let x1 = if done { rect.right() } else { x_at(q, m.len, m.quarters_at(at)) + sp * 0.75 };
+        let hide = egui::Rect::from_min_max(egui::pos2(x0, rect.top()), egui::pos2(x1.max(x0), rect.bottom()));
+        // paper over it, with bare staff lines
+        ink.rect(hide.left(), hide.top() + 12.0, hide.width(), hide.height() - 24.0, PAPER, 1.0, 0.0);
+        let end = hide.right().min(sys.placed.last().map_or(0.0, |p| p.x1));
+        for &st in card.staves {
+            let top = y + if st == 0 { TREBLE_TOP } else { BASS_TOP } * sp;
+            for i in 0..5 {
+                let lw = (sp * 0.12).max(1.0);
+                ink.rect(hide.left(), top + i as f32 * sp - lw * 0.5, end - hide.left(), lw, INK, 0.35, 0.0);
+            }
+        }
+    }
     // the wrong key, where it would be written
     if let Some((at, st, step, alter)) = card.wrong {
         let mi = score.measure_at(at + 1e-6);

@@ -45,17 +45,17 @@ impl Rng {
         self.0
     }
     /// 0..n
-    fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         ((self.next() >> 11) % n.max(1) as u64) as usize
     }
     /// lo..=hi
     fn range(&mut self, lo: i32, hi: i32) -> i32 {
         lo + self.below((hi - lo + 1).max(1) as usize) as i32
     }
-    fn chance(&mut self, p: f64) -> bool {
+    pub fn chance(&mut self, p: f64) -> bool {
         ((self.next() >> 11) as f64 / (1u64 << 53) as f64) < p
     }
-    fn pick<T: Copy>(&mut self, v: &[T]) -> T {
+    pub fn pick<T: Copy>(&mut self, v: &[T]) -> T {
         v[self.below(v.len())]
     }
 }
@@ -65,7 +65,8 @@ impl Rng {
 pub struct Plan {
     /// hear and play (true) or read and play (false)
     pub ear: bool,
-    /// ear: "note", "interval", "chord", "melody"; reading: "note", "chord", "bar"
+    /// ear: "note", "interval", "chord", "melody"; reading: "note", "chord", "bar", or "shift"
+    /// (read a tune, then play it in two other keys without the notes)
     pub kind: String,
     /// 0 easy, 1 medium, 2 hard
     pub level: u8,
@@ -82,8 +83,27 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// Questions in a round. A tune in new keys is three of them.
+    pub fn round(&self) -> usize {
+        if self.kind == "shift" { 9 } else { ROUND }
+    }
+
     /// None when no drill is on (`mode` is "ear", "read" or anything else for off).
     pub fn new(mode: &str, c: &DrillCfg) -> Option<Plan> {
+        if mode == "shift" {
+            return Some(Plan {
+                ear: false,
+                kind: "shift".into(),
+                level: c.read_level.min(2),
+                key: 0,
+                minor: c.minor,
+                any_key: true,
+                hands: if c.hands == "left" { "left" } else { "right" }.into(),
+                bars: 2,
+                timed: false,
+                bpm: 90.0,
+            });
+        }
         let ear = match mode {
             "ear" => true,
             "read" => false,
@@ -162,6 +182,8 @@ pub struct Question {
     from: f64,
     /// reading: the music. A head's `note` is its index in `notes`.
     pub score: Option<Score>,
+    /// a tune in new keys: 0 while it's read, then 1 and 2 as it's played from memory in others
+    pub stage: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -185,6 +207,10 @@ pub enum Out {
 
 pub struct Drill {
     pub plan: Option<Plan>,
+    /// how much each key needs practice: the likelier ones when any key may come
+    pub weights: [f32; 12],
+    /// a daily session goes on without stopping for the round's score
+    pub endless: bool,
     pub q: Question,
     pub phase: Phase,
     /// question number in the round, from 0
@@ -226,6 +252,8 @@ impl Drill {
     pub fn seeded(seed: u64) -> Self {
         Drill {
             plan: None,
+            weights: [1.0; 12],
+            endless: false,
             q: Question::default(),
             phase: Phase::Ready,
             n: 0,
@@ -285,11 +313,15 @@ impl Drill {
     /// Make the next question and start it.
     fn ask(&mut self, now: f64) {
         let Some(plan) = self.plan.clone() else { return };
-        let before: Vec<u8> = self.q.notes.iter().map(|t| t.pitch).collect();
-        for _ in 0..8 {
-            self.q = make(&plan, &mut self.rng);
-            if self.q.notes.iter().map(|t| t.pitch).ne(before.iter().copied()) {
-                break;
+        if plan.kind == "shift" && self.n % 3 != 0 && self.q.score.is_some() {
+            self.q = moved(&self.q, plan.level, &self.weights, &mut self.rng);
+        } else {
+            let before: Vec<u8> = self.q.notes.iter().map(|t| t.pitch).collect();
+            for _ in 0..8 {
+                self.q = make(&plan, &self.weights, &mut self.rng);
+                if self.q.notes.iter().map(|t| t.pitch).ne(before.iter().copied()) {
+                    break;
+                }
             }
         }
         self.retry = false;
@@ -395,8 +427,13 @@ impl Drill {
     fn advance(&mut self, now: f64) {
         self.queue.retain(|e| e.1[0] == 0x80);
         self.n += 1;
-        if self.n >= ROUND {
-            self.n = ROUND;
+        let round = self.plan.as_ref().map_or(ROUND, |p| p.round());
+        if self.n >= round && self.endless {
+            self.n = 0;
+            self.results.clear();
+        }
+        if self.n >= round {
+            self.n = round;
             self.phase = Phase::Over;
             self.finished = self.plan.as_ref().map(|p| (p.best_id(), self.right() as u8));
         } else {
@@ -417,6 +454,11 @@ impl Drill {
     /// A round's score when it has just ended: (best_id, right answers).
     pub fn take_finished(&mut self) -> Option<(String, u8)> {
         self.finished.take()
+    }
+
+    /// Seconds this question has been waiting for an answer.
+    pub fn waiting(&self, now: f64) -> f64 {
+        now - self.asked
     }
 
     /// Index of the next note to play (not for ear chords).
@@ -477,6 +519,13 @@ impl Drill {
             return;
         }
         let Some(cur) = self.current() else { return };
+        // a tune in a new key may start in any octave
+        if self.q.stage > 0 && cur == 0 && self.q.notes[0].pitch % 12 == pitch % 12 {
+            let by = pitch as i32 - self.q.notes[0].pitch as i32;
+            if self.q.notes.iter().all(|n| (0..128).contains(&(n.pitch as i32 + by))) {
+                self.q.notes.iter_mut().for_each(|n| n.pitch = (n.pitch as i32 + by) as u8);
+            }
+        }
         let at = self.q.notes[cur].at;
         let same = |n: &Target| (n.at - at).abs() < 1e-6 && n.pitch == pitch;
         if let Some(n) = self.q.notes.iter_mut().find(|n| same(n) && n.mark == Mark::Open) {
@@ -652,7 +701,7 @@ pub fn key_name(key: u8, minor: bool) -> String {
     format!("{} {}", theory::root_name(key, minor), if minor { "minor" } else { "major" })
 }
 
-fn ordinal(n: i32) -> String {
+pub fn ordinal(n: i32) -> String {
     let s = match n {
         2 => "nd",
         3 => "rd",
@@ -661,12 +710,70 @@ fn ordinal(n: i32) -> String {
     format!("{n}{s}")
 }
 
-fn make(plan: &Plan, rng: &mut Rng) -> Question {
+/// A key with a signature friendly enough for the level, the ones that need practice more often.
+pub fn pick_key(level: u8, minor: bool, but: Option<u8>, weights: &[f32; 12], rng: &mut Rng) -> u8 {
+    let most = [2, 4, 7][level.min(2) as usize];
+    let ok: Vec<u8> = (0..12).filter(|&k| fifths_of(k, minor).abs() <= most && Some(k) != but).collect();
+    let total: f64 = ok.iter().map(|&k| weights[k as usize].max(0.05) as f64).sum();
+    let mut x = rng.below(1 << 20) as f64 / (1u32 << 20) as f64 * total;
+    for &k in &ok {
+        x -= weights[k as usize].max(0.05) as f64;
+        if x < 0.0 {
+            return k;
+        }
+    }
+    ok[ok.len() - 1]
+}
+
+/// The same tune in another key, to play without seeing it.
+fn moved(q: &Question, level: u8, weights: &[f32; 12], rng: &mut Rng) -> Question {
+    let key = pick_key(level, q.minor, Some(q.key), weights, rng);
+    let fifths = fifths_of(key, q.minor);
+    // the shorter way to the new home note
+    let by = (tonic_letter(fifths, q.minor) - tonic_letter(q.fifths, q.minor) + 3).rem_euclid(7) - 3;
+    let mut score = q.score.clone().unwrap_or_default();
+    let mut notes = Vec::new();
+    for m in &mut score.measures {
+        m.fifths = fifths;
+        for it in &mut m.items {
+            for h in &mut it.heads {
+                let change = h.alter - in_key(h.step, q.fifths);
+                h.step += by;
+                h.alter = in_key(h.step, fifths) + change;
+                h.pitch = pitch_of(h.step, h.alter).clamp(0, 127) as u8;
+                if change != 0 {
+                    // passing notes get the plainest name
+                    (h.step, h.alter) = score::spell(h.pitch, fifths);
+                }
+                notes.push(target(h.pitch, m.start + it.at));
+            }
+        }
+    }
+    score::finish(&mut score);
+    let sound = q.sound.iter().zip(&notes).map(|(s, n)| (s.0, n.pitch, s.2)).collect();
+    Question { key, minor: q.minor, fifths, notes, sound, score: Some(score), stage: q.stage + 1, ..Default::default() }
+}
+
+/// Bars of new music for one or both hands, always in 4/4: (music, notes to play).
+pub fn phrase(hands: &str, level: u8, key: u8, minor: bool, bars_: u8, rng: &mut Rng) -> (Score, Vec<Target>) {
+    let plan = Plan { ear: false, kind: "bar".into(), level, key, minor, any_key: false, hands: hands.into(), bars: bars_, timed: true, bpm: 60.0 };
+    let q = Question { key, minor, fifths: fifths_of(key, minor), ..Default::default() };
+    bars(&q, &plan, staves_of(hands), tonic_letter(q.fifths, minor), 4, rng).finish()
+}
+
+/// 0 treble, 1 bass
+pub fn staves_of(hands: &str) -> &'static [u8] {
+    match hands {
+        "left" => &[1],
+        "both" => &[0, 1],
+        _ => &[0],
+    }
+}
+
+/// A new question.
+fn make(plan: &Plan, weights: &[f32; 12], rng: &mut Rng) -> Question {
     let key = if plan.any_key {
-        // friendlier signatures first
-        let most = [2, 4, 7][plan.level as usize];
-        let ok: Vec<u8> = (0..12).filter(|&k| fifths_of(k, plan.minor).abs() <= most).collect();
-        rng.pick(&ok)
+        pick_key(plan.level, plan.minor, None, weights, rng)
     } else {
         plan.key % 12
     };
@@ -934,15 +1041,14 @@ fn hand_base(staff: u8, letter: i32) -> i32 {
 }
 
 fn reading(q: &mut Question, plan: &Plan, rng: &mut Rng) {
-    let staves: &[u8] = match plan.hands.as_str() {
-        "left" => &[1],
-        "both" => &[0, 1],
-        _ => &[0],
-    };
+    let staves = staves_of(&plan.hands);
     let letter = tonic_letter(q.fifths, q.minor);
     let level = plan.level;
     let w = match plan.kind.as_str() {
-        "bar" => bars(q, plan, staves, letter, rng),
+        "bar" | "shift" => {
+            let beats = if level > 0 && rng.chance(0.3) { 3 } else { 4 };
+            bars(q, plan, staves, letter, beats, rng)
+        }
         kind => {
             let mut w = Writer::new(q.fifths, 1, 4);
             let st = rng.pick(staves);
@@ -975,7 +1081,7 @@ fn reading(q: &mut Question, plan: &Plan, rng: &mut Rng) {
     };
     let (score, notes) = w.finish();
     let names: Vec<String> = score.measures.iter().flat_map(|m| m.items.iter().flat_map(|i| i.heads.iter().map(|h| step_name(h.step, h.alter)))).collect();
-    q.answer = if plan.kind == "bar" {
+    q.answer = if matches!(plan.kind.as_str(), "bar" | "shift") {
         String::new()
     } else if plan.kind == "chord" {
         let p: Vec<u8> = notes.iter().map(|n| n.pitch).collect();
@@ -1015,9 +1121,8 @@ fn sharpen_or_flatten(step: i32, fifths: i8, rng: &mut Rng) -> i8 {
 }
 
 /// Bars of music: a melody, over held notes or chords when both hands play.
-fn bars(q: &Question, plan: &Plan, staves: &[u8], letter: i32, rng: &mut Rng) -> Writer {
+fn bars(q: &Question, plan: &Plan, staves: &[u8], letter: i32, beats: u32, rng: &mut Rng) -> Writer {
     let level = plan.level;
-    let beats = if level > 0 && rng.chance(0.3) { 3 } else { 4 };
     let count = plan.bars as usize;
     let mut w = Writer::new(q.fifths, count, beats);
     let melody = staves[0];
@@ -1141,7 +1246,7 @@ mod tests {
                             p.any_key = i % 2 == 0;
                             p.minor = i % 3 == 0;
                             p.bars = 1 + (i % 4) as u8;
-                            let q = make(&p, &mut rng);
+                            let q = make(&p, &[1.0; 12], &mut rng);
                             assert!(!q.notes.is_empty());
                             assert!(q.notes.iter().all(|n| (32..=96).contains(&n.pitch)), "{kind} {level} {:?}", q.notes);
                             assert!(q.notes.windows(2).all(|w| w[0].at <= w[1].at));
@@ -1306,6 +1411,53 @@ mod tests {
         assert_eq!(d.take_finished(), None);
         d.space(t);
         assert_eq!((d.n, d.results.len()), (0, 0));
+    }
+
+    #[test]
+    fn a_tune_moves_to_other_keys() {
+        for seed in 0..60 {
+            let mut c = DrillCfg { read_level: (seed % 3) as u8, minor: seed % 2 == 0, ..Default::default() };
+            c.hands = if seed % 5 == 0 { "left" } else { "right" }.into();
+            let mut d = Drill::seeded(seed);
+            d.set_plan(Plan::new("shift", &c), 0.0);
+            let shape = |q: &Question| q.notes.iter().map(|n| n.pitch as i32 - q.notes[0].pitch as i32).collect::<Vec<_>>();
+            let tune = shape(&d.q);
+            let mut t = 1.0;
+            for stage in 0..3u8 {
+                assert_eq!((d.q.stage, d.phase), (stage, Phase::Asking));
+                assert_eq!(shape(&d.q), tune, "the same tune");
+                assert_eq!(d.q.fifths, fifths_of(d.q.key, d.q.minor));
+                assert_eq!(d.q.score.as_ref().unwrap().measures[0].fifths, d.q.fifths);
+                for h in d.q.score.as_ref().unwrap().measures.iter().flat_map(|m| &m.items).flat_map(|i| &i.heads) {
+                    assert_eq!(pitch_of(h.step, h.alter), h.pitch as i32);
+                    assert_eq!(d.q.notes[h.note as usize].pitch, h.pitch);
+                }
+                // new keys count in any octave
+                let up = if stage == 2 { 12 } else { 0 };
+                while d.phase == Phase::Asking {
+                    let lift = if d.current() == Some(0) { up } else { 0 };
+                    for k in d.answer_keys() {
+                        d.on_press(k + lift, t, 0.0);
+                        d.on_release(k + lift);
+                    }
+                    t += 0.3;
+                }
+                d.tick(t + 2.0, &mut vec![]);
+                t += 3.0;
+            }
+            assert_eq!(d.results, [true; 3]);
+            assert_eq!((d.n, d.q.stage), (3, 0));
+        }
+    }
+
+    #[test]
+    fn weak_keys_come_more_often() {
+        let mut w = [0.2; 12];
+        w[7] = 1.2;
+        let mut rng = Rng::new(4);
+        let n = (0..1000).filter(|_| pick_key(2, false, None, &w, &mut rng) == 7).count();
+        assert!((250..450).contains(&n), "{n}");
+        assert!((0..100).all(|_| pick_key(0, false, Some(7), &w, &mut rng) != 7));
     }
 
     #[test]

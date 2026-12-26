@@ -43,7 +43,7 @@ const TABS: [(Tab, &str); 17] = [
     (Tab::Playback, "Songs"),
     (Tab::Learn, "Learn"),
     (Tab::Scales, "Scales and chords"),
-    (Tab::Drills, "Ear and reading"),
+    (Tab::Drills, "Ear, keys and reading"),
     (Tab::Videos, "Videos"),
     (Tab::Clips, "Clips"),
     (Tab::Together, "Play together"),
@@ -252,6 +252,11 @@ pub struct UiInfo {
     pub theory: crate::practice_ui::TheoryView,
     /// the ear or sight-reading drill that's on
     pub drill: Option<crate::drills_ui::DrillView>,
+    pub reflex: Option<crate::coach_ui::ReflexView>,
+    pub flow: Option<crate::coach_ui::FlowView>,
+    pub daily: Option<crate::coach_ui::DailyView>,
+    /// what you know of each key
+    pub known: crate::coach_ui::Known,
     pub tutorial: Option<TutorialView>,
     /// fetching a video from a link: (status, progress)
     pub fetch: Option<(String, Option<f32>)>,
@@ -266,7 +271,7 @@ pub struct SettingsPanel {
     pub want_thumbs: bool,
     /// fitting a continuous pedal
     pub pedal_cal: Option<crate::half::Calibration>,
-    /// the drill that's on: "ear", "read" or "" (never saved, so it doesn't start by itself)
+    /// the drill that's on: "ear", "read", "keys", "shift", "flow", "daily" or "" (never saved, so it doesn't start by itself)
     pub drill: String,
     /// the keyboard shortcuts card is open
     pub show_keys: bool,
@@ -665,7 +670,7 @@ impl SettingsPanel {
                         Tab::Clips => self.tab_clips(ui, s, info, &mut acts),
                         Tab::Together => tab_together(ui, s, info, &mut acts),
                         Tab::Scales => crate::practice_ui::tab_scales(ui, s, info, &mut self.pedal_cal, &mut acts),
-                        Tab::Drills => self.tab_drills(ui, s),
+                        Tab::Drills => self.tab_drills(ui, s, &info.known),
                         Tab::Videos => self.tab_videos(ui, s, info, &mut acts),
                         Tab::About => tab_about(ui, info, s, &mut acts),
                     }

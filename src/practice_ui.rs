@@ -181,6 +181,15 @@ impl crate::ui::SettingsPanel {
             let r = self.practice_card(ctx, s, info, t, (left, right), top + 18.0);
             top = r.bottom();
         }
+        if let Some(d) = &info.daily {
+            top = self.daily_card(ctx, d, &info.known, s.reflex.minor, (left, right), top + 18.0, acts);
+        }
+        if let Some(d) = &info.reflex {
+            top = self.reflex_card(ctx, d, &info.known, (left, right), top + 18.0, acts);
+        }
+        if let Some(d) = &info.flow {
+            top = self.flow_card(ctx, s, d, (left, right), top + 18.0, bottom, acts);
+        }
         if let Some(d) = &info.drill {
             top = self.drill_card(ctx, s, d, (left, right), top + 18.0, acts);
         }
@@ -595,6 +604,33 @@ pub(crate) fn card_icon(kind: &str) -> impl FnOnce(&egui::Painter, Pos2, Color32
             "memory" => {
                 p.add(egui::Shape::line(vec![egui::pos2(c.x - 10.0, c.y), egui::pos2(c.x, c.y - 6.0), egui::pos2(c.x + 10.0, c.y), egui::pos2(c.x, c.y + 6.0), egui::pos2(c.x - 10.0, c.y)], st));
                 p.line_segment([egui::pos2(c.x - 9.0, c.y + 8.0), egui::pos2(c.x + 9.0, c.y - 8.0)], st);
+            }
+            "keys" => {
+                // three white keys and two black ones
+                for i in 0..3 {
+                    p.rect_stroke(Rect::from_min_size(egui::pos2(c.x - 10.5 + i as f32 * 7.0, c.y - 9.0), egui::vec2(7.0, 18.0)), 1.5, Stroke::new(1.4, col), egui::StrokeKind::Middle);
+                }
+                for dx in [-3.5, 3.5] {
+                    p.rect_filled(Rect::from_min_size(egui::pos2(c.x + dx - 2.2, c.y - 9.0), egui::vec2(4.4, 10.0)), 1.0, col);
+                }
+            }
+            "flow" => {
+                // notes running off a line
+                p.line_segment([egui::pos2(c.x - 11.0, c.y + 6.0), egui::pos2(c.x + 7.0, c.y + 6.0)], st);
+                p.add(egui::Shape::line(vec![egui::pos2(c.x + 5.0, c.y + 1.5), egui::pos2(c.x + 10.0, c.y + 6.0), egui::pos2(c.x + 5.0, c.y + 10.5)], st));
+                for (dx, a) in [(-8.0, 0.35), (-1.0, 0.7), (6.0, 1.0)] {
+                    p.circle_filled(egui::pos2(c.x + dx, c.y - 4.0), 3.0, col.gamma_multiply(a));
+                }
+            }
+            "shift" => {
+                // the same shape, higher
+                for (dy, a) in [(6.0, 0.45), (-5.0, 1.0)] {
+                    p.add(egui::Shape::line([(-10.0, 3.0), (-3.0, -2.0), (4.0, 1.0), (10.0, -4.0)].iter().map(|&(x, y)| egui::pos2(c.x + x, c.y + y + dy)).collect(), Stroke::new(2.0, col.gamma_multiply(a))));
+                }
+            }
+            "daily" => {
+                p.circle_stroke(c, 9.0, st);
+                p.add(egui::Shape::line(vec![egui::pos2(c.x, c.y - 5.5), c, egui::pos2(c.x + 4.5, c.y + 2.0)], st));
             }
             "read" | "bar" => crate::drills_ui::staff_icon(p, c, col),
             "ear" => {
