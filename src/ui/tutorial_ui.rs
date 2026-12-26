@@ -24,6 +24,22 @@ fn key_combo(ui: &mut Ui, id: &str, v: &mut u8) -> bool {
     changed
 }
 
+/// The piano key that pauses and rewinds, for songs and videos alike.
+pub(super) fn piano_key_rows(ui: &mut Ui, s: &mut Settings) {
+    toggle(ui, &mut s.tutorial.piano_key_on, "Pause and rewind with a piano key");
+    if !s.tutorial.piano_key_on {
+        return;
+    }
+    row(ui, "Piano key", |ui| {
+        key_combo(ui, "piano-key", &mut s.tutorial.piano_key);
+    });
+    ui.weak(format!(
+        "With a song or video open, press {} once to pause or play, twice quickly to go back 5 seconds. It makes no sound then. If a song plays that key itself, {} does it instead. On a smaller keyboard, pick its lowest key.",
+        note_name(s.tutorial.piano_key),
+        note_name(s.layout.last_key)
+    ));
+}
+
 const DEFAULT_KEYS: VideoKeys = VideoKeys { left: 0.0, right: 1.0, top: 0.8, lo: 21, hi: 108 };
 
 impl SettingsPanel {
@@ -206,16 +222,7 @@ impl SettingsPanel {
         nslider(ui, "Your keys solid", &mut s.tutorial.key_opacity, 0.0..=1.0);
         ui.weak("Lower it to see the video's own keyboard through yours.");
         toggle(ui, &mut s.tutorial.light_keys, "Light up my keys when the video's keys light up (Experimental)");
-        toggle(ui, &mut s.tutorial.piano_key_on, "Pause and rewind with a piano key");
-        if s.tutorial.piano_key_on {
-            row(ui, "Piano key", |ui| {
-                key_combo(ui, "tut-piano-key", &mut s.tutorial.piano_key);
-            });
-            ui.weak(format!(
-                "Press {} once to pause or play, twice quickly to go back 5 seconds. It makes no sound while a video is open. A0 is the lowest key of a full-size piano; on a smaller one, pick its lowest key.",
-                note_name(s.tutorial.piano_key)
-            ));
-        }
+        piano_key_rows(ui, s);
         let prefs = s.tutorial.videos.entry(t.path.clone()).or_default();
 
         section(ui, "Checkpoints");

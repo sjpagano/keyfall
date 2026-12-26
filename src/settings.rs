@@ -57,7 +57,7 @@ pub struct TutorialCfg {
     pub key_opacity: f32,
     /// Light up your keys as the video's keys light up.
     pub light_keys: bool,
-    /// A piano key pauses the video (one press) and rewinds it 5 s (two quick ones).
+    /// A piano key pauses the video or song (one press) and rewinds it 5 s (two quick ones).
     pub piano_key_on: bool,
     /// Which key does that (21 = A0, the lowest of 88).
     pub piano_key: u8,
