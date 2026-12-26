@@ -1425,6 +1425,8 @@ impl SettingsPanel {
             "wait" => "The song stops until you press the right keys.",
             _ => "Just watch and listen. Nothing is scored.",
         }).color(glass::DIM));
+        tutorial_ui::piano_key_rows(ui, s);
+        let l = &mut s.learn;
         section(ui, "Sheet music");
         sheet_music_rows(ui, l);
         section(ui, "Your part");
@@ -1654,6 +1656,7 @@ impl SettingsPanel {
         nslider(ui, "Lead-in (s)", &mut s.playback.lead_in, 0.0..=10.0);
         toggle(ui, &mut s.playback.loop_playback, "Loop");
         toggle(ui, &mut s.playback.rising_notes_from_file, "Also show rising notes for file playback");
+        tutorial_ui::piano_key_rows(ui, s);
         metronome_section(ui, s);
 
         self.export_section(ui, s, info, acts);

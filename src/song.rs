@@ -199,11 +199,19 @@ pub struct Player {
     pub pos: f64,
     pub playing: bool,
     next: usize,
+    /// every key the song plays, a bit each
+    keys: u128,
 }
 
 impl Player {
     pub fn new(song: Song, lead_in: f64) -> Self {
-        Self { song, pos: -lead_in, playing: true, next: 0 }
+        let keys = song.notes.iter().fold(0, |k, n| k | 1u128 << (n.pitch & 0x7F));
+        Self { song, pos: -lead_in, playing: true, next: 0, keys }
+    }
+
+    /// Does the song play this key anywhere?
+    pub fn plays(&self, pitch: u8) -> bool {
+        self.keys >> (pitch & 0x7F) & 1 == 1
     }
 
     /// Advance by dt (already scaled by speed), never past `limit`. Returns the events that became due.

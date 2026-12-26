@@ -184,8 +184,10 @@ struct App {
     tutorial: Option<tutorial::Tutorial>,
     /// the stretch the tutorial loops over (between two checkpoints)
     tutorial_loop: Option<(f64, f64)>,
-    /// presses of the piano key that pauses and rewinds the video
-    tutorial_taps: piano_key::Taps,
+    /// presses of the piano key that pauses and rewinds the song or video
+    piano_taps: piano_key::Taps,
+    /// the song and its pause key that were last looked at, to say once when it isn't the usual one
+    piano_key_said: Option<(String, Option<u8>)>,
     /// fetching a tutorial video from a link
     fetch: Option<ytdl::Fetch>,
     fetch_msg: String,
@@ -385,7 +387,8 @@ impl App {
             band_list: DrawList::default(),
             tutorial: None,
             tutorial_loop: None,
-            tutorial_taps: Default::default(),
+            piano_taps: Default::default(),
+            piano_key_said: None,
             fetch: None,
             fetch_msg: String::new(),
             pending_tutorial: None,
@@ -2569,22 +2572,64 @@ impl App {
         true
     }
 
-    /// The piano key that pauses (one press) and rewinds (two quick ones), while a video is open.
-    fn tutorial_piano_key(&mut self) {
-        let c = &self.s.tutorial;
-        piano_key::CATCHER.watch((c.piano_key_on && self.tutorial.is_some()).then_some(c.piano_key));
+    /// The piano key that pauses (one press) and rewinds (two quick ones) the video or song.
+    fn piano_key_frame(&mut self) {
+        let key = self.piano_key_now();
+        piano_key::CATCHER.watch(key);
         for at in piano_key::CATCHER.take() {
-            let Some(t) = self.tutorial.as_mut() else { return };
-            match self.tutorial_taps.press(at, t.pos(), t.playing) {
-                piano_key::Act::PlayPause => self.tutorial_play_pause(),
-                piano_key::Act::Rewind { to, play } => {
-                    t.seek(to, true);
-                    t.set_playing(play);
-                    log!("Tutorial back to {to:.2}");
-                    self.flash(format!("Back to {}", ui::mmss(to)));
+            if let Some(t) = self.tutorial.as_mut() {
+                match self.piano_taps.press(at, t.pos(), 0.0, t.playing) {
+                    piano_key::Act::PlayPause => self.tutorial_play_pause(),
+                    piano_key::Act::Rewind { to, play } => {
+                        t.seek(to, true);
+                        t.set_playing(play);
+                        self.flash(format!("Back to {}", ui::mmss(to)));
+                    }
+                }
+            } else if let Some(p) = self.player.as_ref() {
+                let first = -self.s.playback.lead_in;
+                match self.piano_taps.press(at, p.pos, first, p.playing) {
+                    piano_key::Act::PlayPause => self.play_pause(),
+                    piano_key::Act::Rewind { to, play } => {
+                        self.seek_to(to);
+                        if let Some(p) = self.player.as_mut() {
+                            p.playing = play;
+                        }
+                        self.flash(format!("Back to {}", ui::mmss(to.max(0.0))));
+                    }
                 }
             }
         }
+    }
+
+    /// Which piano key that is right now: none unless it's turned on and there is something to pause.
+    fn piano_key_now(&mut self) -> Option<u8> {
+        let c = &self.s.tutorial;
+        if !c.piano_key_on {
+            self.piano_key_said = None;
+            return None;
+        }
+        if self.tutorial.is_some() {
+            return Some(c.piano_key);
+        }
+        // drills need every key, and in a shared song only the host's play and pause count
+        let guest = matches!(self.tv.role, net::Role::Joined) && self.together_song.is_some();
+        let p = self.player.as_ref().filter(|_| !self.drill.active() && !guest)?;
+        let key = piano_key::for_song(c.piano_key, self.s.layout.last_key, |k| p.plays(k));
+        // say so once per song when it isn't the usual key
+        let now = (p.song.name.clone(), key);
+        if self.piano_key_said.as_ref() != Some(&now) {
+            let usual = c.piano_key;
+            self.piano_key_said = Some(now);
+            if key != Some(usual) {
+                let usual = ui::note_name(usual);
+                self.flash(match key {
+                    Some(k) => format!("This song plays {usual}, so {} pauses and rewinds it", ui::note_name(k)),
+                    None => format!("This song plays {usual}, so it can't pause this one"),
+                });
+            }
+        }
+        key
     }
 
     /// Each frame: sound, keyboard finding, the loop, and the picture lined up with the keys.
@@ -2595,7 +2640,7 @@ impl App {
                 self.open_tutorial(&p);
             }
         }
-        self.tutorial_piano_key();
+        self.piano_key_frame();
         let rate = self.audio.sample_rate();
         let running = self.audio.running();
         let Some(t) = self.tutorial.as_mut() else { return };
