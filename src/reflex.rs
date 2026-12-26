@@ -8,6 +8,8 @@ use crate::theory;
 
 /// Questions in a round.
 pub const ROUND: usize = 20;
+/// Seconds for reading the question, before the clock starts.
+const READING: f64 = 1.2;
 /// New or shaky things being learned at one time.
 const LEARNING: usize = 8;
 /// Keys opened up at one time, in the order of the circle of fifths.
@@ -67,13 +69,13 @@ impl Item {
         }
     }
 
-    /// Seconds an answer may take and still count as known by heart.
+    /// Seconds an answer may take, after reading the question, and still count as known by heart.
     pub fn target(&self) -> f32 {
         match self.ask {
-            Ask::InOut(_) => 2.0,
-            Ask::Degree(_) => 2.5,
-            Ask::Chord(_) => 3.5,
-            Ask::Blacks => 2.0 + 0.5 * self.want().len() as f32,
+            Ask::InOut(_) => 2.5,
+            Ask::Degree(_) => 3.0,
+            Ask::Chord(_) => 4.5,
+            Ask::Blacks => 3.0 + 0.6 * self.want().len() as f32,
         }
     }
 
@@ -218,11 +220,13 @@ pub struct Result {
     pub item: Item,
     pub right: bool,
     pub secs: f32,
+    /// how long it could take and still count as known by heart
+    pub target: f32,
 }
 
 impl Result {
     pub fn fast(&self) -> bool {
-        self.right && self.secs <= self.item.target()
+        self.right && self.secs <= self.target
     }
 }
 
@@ -241,6 +245,8 @@ pub struct Reflex {
     pub found: Vec<u8>,
     /// a daily session goes on without stopping for the round's score
     pub endless: bool,
+    /// time to answer, compared to normal (more is easier)
+    pub pace: f32,
     asked: f64,
     held: [bool; 128],
     recent: Vec<Item>,
@@ -266,6 +272,7 @@ impl Reflex {
             lit: None,
             found: vec![],
             endless: false,
+            pace: 1.0,
             asked: 0.0,
             held: [false; 128],
             recent: vec![],
@@ -355,9 +362,10 @@ impl Reflex {
     }
 
     fn record(&mut self, right: bool, t: f64, p: &mut Progress, unix: u64) {
-        let secs = (t - self.asked) as f32;
-        p.answer(&self.item.id(), right, secs, self.item.target(), unix);
-        self.results.push(Result { item: self.item, right, secs });
+        let secs = (t - self.asked - READING).max(0.1) as f32;
+        let target = self.item.target() * self.pace;
+        p.answer(&self.item.id(), right, secs, target, unix);
+        self.results.push(Result { item: self.item, right, secs, target });
     }
 
     /// One wrong key is a miss: the answer shows, and playing it goes on.
@@ -559,6 +567,20 @@ mod tests {
         let id = r.item.id();
         play(&mut r, &mut p, 9.0, 1009);
         assert!(!p.get(&id).solid() && r.results[0].right && !r.results[0].fast());
+    }
+
+    #[test]
+    fn reading_time_is_free_and_the_pace_counts() {
+        for (pace, secs, fast) in [(1.0, 1.0, true), (1.0, 4.0, true), (1.0, 4.4, false), (1.6, 5.8, true), (0.6, 3.1, false)] {
+            let mut p = Progress::default();
+            let mut r = Reflex::seeded(2);
+            r.pace = pace;
+            r.set_plan(plan("degree"), &p, 0.0, 1000);
+            let asked = r.asked;
+            play(&mut r, &mut p, asked + secs, 1000);
+            assert_eq!(r.results[0].fast(), fast, "{pace} {secs}");
+            assert_eq!(p.get(&r.item.id()).solid(), fast);
+        }
     }
 
     #[test]

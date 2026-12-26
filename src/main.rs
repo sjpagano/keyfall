@@ -1785,6 +1785,7 @@ impl App {
         self.flow.weights = weights(self.s.flow.minor);
         self.drill.endless = in_daily;
         self.reflex.endless = in_daily;
+        self.reflex.pace = self.s.reflex.pace_factor();
         self.drill.set_plan(drills::Plan::new(&mode, &self.s.drills), now);
         self.reflex.set_plan((mode == "keys").then(|| reflex::Plan::new(&self.s.reflex)), &self.progress, now, unix);
         self.reflex.tick(now, &self.progress, unix);

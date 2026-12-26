@@ -4,6 +4,7 @@
 **Already have it?** Click the Update button in the top-right corner of the app. Your settings and looks are kept.
 
 ## What's new
+- **More time to answer in Know your keys.** Reading the question no longer counts, the limits are looser, and you can pick Relaxed, Normal or Quick. Menu > Learn > Ear, keys and reading > Know your keys.
 - **Know your keys.** Learn what's in every key until you don't have to think: play D major's black keys, its 6th or its V chord, or say whether the lit key is in it. Every answer is timed, what you're slow at comes back sooner, and a map of all 12 keys fills in as you go. Menu > Learn > Ear, keys and reading.
 - **Nonstop reading.** Sight-read new music that never stops. The notes can vanish as you play them so your eyes stay ahead, and the tempo and level follow how well you do.
 - **Same tune, new key.** Read a short tune, then play it in two other keys without the notes.

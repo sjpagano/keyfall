@@ -238,10 +238,21 @@ pub struct ReflexCfg {
     pub all_keys: bool,
     pub key: u8,
     pub minor: bool,
+    /// How long an answer may take and still count as known: "relaxed", "normal" or "quick".
+    pub pace: String,
+}
+impl ReflexCfg {
+    pub fn pace_factor(&self) -> f32 {
+        match self.pace.as_str() {
+            "relaxed" => 1.6,
+            "quick" => 0.6,
+            _ => 1.0,
+        }
+    }
 }
 impl Default for ReflexCfg {
     fn default() -> Self {
-        Self { what: "mix".into(), all_keys: true, key: 2, minor: false }
+        Self { what: "mix".into(), all_keys: true, key: 2, minor: false, pace: "normal".into() }
     }
 }
 

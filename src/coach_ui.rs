@@ -167,7 +167,7 @@ impl SettingsPanel {
                     if r.fast() {
                         (format!("Yes!  {a}   {:.1} s", r.secs), GREEN)
                     } else {
-                        (format!("Right, {a}, but it took {:.1} s. Aim for {:.1} s.", r.secs, v.item.target()), AMBER)
+                        (format!("Right, {a}, but it took {:.1} s. Aim for {:.1} s.", r.secs, r.target), AMBER)
                     }
                 }
                 _ if done => (ascii(&v.item.answer()), GREEN),
@@ -527,6 +527,10 @@ fn reflex_page(ui: &mut Ui, s: &mut Settings, known: &Known) {
         }
     });
     ui.label(RichText::new("What you miss or have to think about comes back within the minute. What you know waits days, then weeks.").color(glass::DIM));
+    crate::ui::section(ui, "Time to answer");
+    glass::segmented(ui, &mut c.pace, &[("relaxed", "Relaxed"), ("normal", "Normal"), ("quick", "Quick")]);
+    let t = |i: Ask| Item { key: 2, minor: false, ask: i }.target() * c.pace_factor();
+    ui.label(RichText::new(format!("After a moment to read the question, a note counts as known within {:.1} s and a chord within {:.1} s.", t(Ask::Degree(1)), t(Ask::Chord(0)))).color(glass::DIM));
     crate::ui::section(ui, "Keys");
     major_minor(ui, &mut c.minor);
     ui.add_space(4.0);
