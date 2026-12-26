@@ -66,7 +66,16 @@ clips are kept.
   and the next key glows while mistakes and run times are counted. *Chords of the key* walks
   through every chord in the key. *Improvise* lights up the scale over soft backing chords, with
   the notes of the chord playing now brighter.
-- **Ear training and sight-reading** (Learn > Ear and reading): rounds of 10 short questions. Hear a
+- **Know your keys** (Learn > Ear, keys and reading): quick questions about every key, answered on
+  the piano without hints. Play its black keys, its 6th or its V chord, or say whether the lit key
+  is in it. Answers are timed: what you miss or have to think about comes back within the minute,
+  what you know waits days, then weeks. A map of all 12 keys fills in as you learn them.
+- **Nonstop reading**: new music that never stops, with a steady beat and one more line always
+  waiting. The notes can vanish as you play them, or a beat or two early, so your eyes stay ahead of
+  your hands. The tempo and the level follow how well it goes, and the key changes as you go.
+- **Same tune, new key**: read a short tune, then play it in two other keys without the notes.
+- **Daily session**: 10, 15 or 25 minutes of those three, one after the other, with a streak.
+- **Ear training and sight-reading** (same page): rounds of 10 short questions. Hear a
   note, interval, chord or melody and find it on your keys, or read a note, chord or 1 to 4 bars you've
   never seen and play them, at your own pace or with the beat. Three levels, any key, either hand or
   both. Wrong keys show where they'd be written, and the best round of each drill is kept.
@@ -82,14 +91,15 @@ clips are kept.
   it, play it back, practice it or export it.
 - **Record** your playing to a MIDI file, and **export videos** (MP4) of any song with the current
   look and sound.
+- **Pause and rewind from the piano**: your lowest key (A0, or another you pick) works as a remote
+  while a song or video is open. One press pauses or plays, two quick ones go back 5 s. Turn it on in
+  Menu > Songs, or Menu > Learn.
 - **Learn from a video**: paste a YouTube link or open a video file, and the tutorial plays behind
   your keyboard, lined up so its falling notes land on your keys (Keyfall finds the keyboard in
   the video; you can also drag it into place). Slow it down without changing the pitch, scrub,
   jump by 5 s, 1 s or a frame, and set checkpoints to jump back to or loop between. Your keys
   light up when the video's keys do, and can be made see-through so the player's hands show
-  through them. The play bar sits at the top, out of the notes' way. Turn on *Pause and rewind with a
-  piano key* to use your lowest key (A0) as a remote: one press pauses or plays, two quick ones go
-  back 5 s. Links are fetched with yt-dlp, which is downloaded the first time. Menu > Learn > Videos.
+  through them. The play bar sits at the top, out of the notes' way. Links are fetched with yt-dlp, which is downloaded the first time. Menu > Learn > Videos.
 - **Play together**: host a room and send friends the invite link (or, on the same Wi-Fi, your
   address). Up to 4 players hear and see each other's notes, each in their own color with name tags,
   played on each computer's own piano so the only delay is the network. The host can open a song

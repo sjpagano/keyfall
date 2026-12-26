@@ -37,6 +37,9 @@ pub struct Settings {
     pub together: TogetherCfg,
     pub theory: TheoryCfg,
     pub drills: DrillCfg,
+    pub reflex: ReflexCfg,
+    pub flow: FlowCfg,
+    pub daily: DailyCfg,
     pub pedal: PedalCfg,
     pub tutorial: TutorialCfg,
 }
@@ -54,7 +57,7 @@ pub struct TutorialCfg {
     pub key_opacity: f32,
     /// Light up your keys as the video's keys light up.
     pub light_keys: bool,
-    /// A piano key pauses the video (one press) and rewinds it 5 s (two quick ones).
+    /// A piano key pauses the video or song (one press) and rewinds it 5 s (two quick ones).
     pub piano_key_on: bool,
     /// Which key does that (21 = A0, the lowest of 88).
     pub piano_key: u8,
@@ -222,6 +225,60 @@ impl Default for DrillCfg {
             bpm: 60.0,
             best: Default::default(),
         }
+    }
+}
+
+/// "Know your keys": quick questions about what's in a key.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ReflexCfg {
+    /// "mix", "black", "in", "degree" or "chord".
+    pub what: String,
+    /// Every key, a new one each question (false: only `key`).
+    pub all_keys: bool,
+    pub key: u8,
+    pub minor: bool,
+}
+impl Default for ReflexCfg {
+    fn default() -> Self {
+        Self { what: "mix".into(), all_keys: true, key: 2, minor: false }
+    }
+}
+
+/// Nonstop sight-reading.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct FlowCfg {
+    /// "right", "left" or "both".
+    pub hands: String,
+    /// 0 easy, 1 medium, 2 hard.
+    pub level: u8,
+    pub bpm: f32,
+    /// Tempo and level follow how well it goes.
+    pub adapt: bool,
+    /// How many beats before they're played the notes vanish (below 0: never).
+    pub vanish: f32,
+    /// Lines before the key changes (0: stay in `key`).
+    pub key_every: u8,
+    pub key: u8,
+    pub minor: bool,
+    pub clicks: bool,
+}
+impl Default for FlowCfg {
+    fn default() -> Self {
+        Self { hands: "right".into(), level: 0, bpm: 60.0, adapt: true, vanish: 0.0, key_every: 4, key: 0, minor: false, clicks: true }
+    }
+}
+
+/// The daily session: keys, a tune in new keys, then nonstop reading.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct DailyCfg {
+    pub minutes: u32,
+}
+impl Default for DailyCfg {
+    fn default() -> Self {
+        Self { minutes: 15 }
     }
 }
 
@@ -1251,7 +1308,7 @@ impl Default for UpdatesCfg {
 
 pub const CONFIG_VERSION: u32 = 10;
 /// Sections a preset never touches.
-const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "learn", "export", "clips", "metronome", "playback", "recording", "updates", "library", "theory", "pedal"];
+const KEEP_SECTIONS: &[&str] = &["version", "audio", "midi", "display", "layout", "labels", "learn", "export", "clips", "metronome", "playback", "recording", "updates", "library", "together", "theory", "drills", "reflex", "flow", "daily", "pedal", "tutorial"];
 pub const DEFAULT_CONFIG: &str = include_str!("../config.toml");
 pub const DEFAULT_PRESETS: &[(&str, &str)] = &[
     ("1-violet-embers.toml", include_str!("../presets/1-violet-embers.toml")),
@@ -1483,8 +1540,12 @@ impl SettingsManager {
             toml::from_str(&base_src).map_err(|e| format!("config.toml: {e}"))?;
         if let Some(p) = self.active_preset.and_then(|i| self.preset_files.get(i)) {
             let src = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
-            let over: toml::Table =
+            let mut over: toml::Table =
                 toml::from_str(&src).map_err(|e| format!("{}: {e}", p.display()))?;
+            // looks saved by earlier versions carry these along
+            for k in ["together", "drills", "tutorial"] {
+                over.remove(k);
+            }
             // A preset is a complete look: start from the built-in look, not from whatever the last
             // preset left in config.toml, so nothing (sky, smoke, note style...) lingers between presets.
             // Devices, sound, display, playback and recording stay as they are.
@@ -1656,6 +1717,15 @@ fn merge(base: &mut toml::Table, over: toml::Table) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new section is part of a look or it isn't: picking a look must not reset the rest.
+    #[test]
+    fn looks_only_hold_looks() {
+        const LOOK: &[&str] = &["notes", "colors", "keys", "particles", "ripples", "smoke", "background", "bloom", "post"];
+        for k in toml::Table::try_from(Settings::default()).unwrap().keys() {
+            assert!(LOOK.contains(&k.as_str()) != KEEP_SECTIONS.contains(&k.as_str()), "{k}");
+        }
+    }
 
     /// Regenerates config.toml from the built-in defaults: `cargo test write_default_config -- --ignored`
     #[test]

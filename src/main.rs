@@ -36,6 +36,11 @@ mod piano_key;
 mod practice_ui;
 mod drills;
 mod drills_ui;
+mod reflex;
+mod flow;
+mod daily;
+mod coach_ui;
+mod progress;
 mod midi;
 mod net;
 mod scene;
@@ -96,6 +101,9 @@ struct App {
     player: Option<Player>,
     learn: Option<learn::Learn>,
     /// `--learn-sim`: plays your part with human-ish timing, to try the learning mode without a keyboard
+    /// test hook: PV_TEST_DRILL_PLAY=seconds answers each drill question after that long
+    drill_sim: Option<f64>,
+    drill_sim_at: f64,
     learn_sim: bool,
     /// computer keys held as piano keys: (key, pitch)
     pc_keys: Vec<(winit::keyboard::KeyCode, u8)>,
@@ -120,6 +128,14 @@ struct App {
     trainer: theory::Trainer,
     /// ear and sight-reading drills
     drill: drills::Drill,
+    reflex: reflex::Reflex,
+    flow: flow::Flow,
+    daily: Option<daily::Daily>,
+    /// what you know of each key, and how much of it is solid (major, minor)
+    progress: progress::Progress,
+    progress_saved: f64,
+    solid: [[f32; 12]; 2],
+    known_rev: Option<u32>,
     /// pedal practice, and the example it can play
     pedal: pedal::Coach,
     pedal_demo: Option<pedal::Demo>,
@@ -184,8 +200,10 @@ struct App {
     tutorial: Option<tutorial::Tutorial>,
     /// the stretch the tutorial loops over (between two checkpoints)
     tutorial_loop: Option<(f64, f64)>,
-    /// presses of the piano key that pauses and rewinds the video
-    tutorial_taps: piano_key::Taps,
+    /// presses of the piano key that pauses and rewinds the song or video
+    piano_taps: piano_key::Taps,
+    /// the song and its pause key that were last looked at, to say once when it isn't the usual one
+    piano_key_said: Option<(String, Option<u8>)>,
     /// fetching a tutorial video from a link
     fetch: Option<ytdl::Fetch>,
     fetch_msg: String,
@@ -291,6 +309,7 @@ impl App {
             net.join(&a, &s.together.name, net::parse_color(&s.together.color));
         }
         half::configure(&s);
+        let progress = progress::Progress::load(&mgr.base_dir.join("progress.json"));
         let ui_ctx = egui::Context::default();
         SettingsPanel::style(&ui_ctx);
         ui_ctx.set_zoom_factor(s.display.ui_scale.clamp(0.5, 3.0));
@@ -320,6 +339,8 @@ impl App {
             midi_out,
             player: None,
             learn: None,
+            drill_sim: std::env::var("PV_TEST_DRILL_PLAY").ok().and_then(|v| v.parse().ok()),
+            drill_sim_at: 0.0,
             learn_sim: std::env::args().any(|a| a == "--learn-sim"),
             pc_keys: Vec::new(),
             sim_cursor: 0,
@@ -341,6 +362,13 @@ impl App {
             demo: None,
             trainer: theory::Trainer::default(),
             drill: drills::Drill::default(),
+            reflex: reflex::Reflex::default(),
+            flow: flow::Flow::default(),
+            daily: None,
+            progress,
+            progress_saved: 0.0,
+            solid: [[0.0; 12]; 2],
+            known_rev: None,
             pedal: pedal::Coach::default(),
             pedal_demo: None,
             pedal_rounds: 0,
@@ -385,7 +413,8 @@ impl App {
             band_list: DrawList::default(),
             tutorial: None,
             tutorial_loop: None,
-            tutorial_taps: Default::default(),
+            piano_taps: Default::default(),
+            piano_key_said: None,
             fetch: None,
             fetch_msg: String::new(),
             pending_tutorial: None,
@@ -1231,15 +1260,7 @@ impl App {
                 self.net.join(&t.last_address, &t.name, net::parse_color(&t.color));
             }
             UiAction::TogetherLeave => self.net.leave(),
-            UiAction::Drill(a) => {
-                let now = self.now();
-                match a {
-                    drills_ui::DrillAct::Space => self.drill.space(now),
-                    drills_ui::DrillAct::Hear => self.drill.hear(now),
-                    drills_ui::DrillAct::Show => self.drill.show(),
-                    drills_ui::DrillAct::Skip => self.drill.skip(now),
-                }
-            }
+            UiAction::Drill(a) => self.drill_act(a),
             UiAction::PracticeRestart => {
                 self.trainer.restart();
                 self.pedal.restart(self.now());
@@ -1729,19 +1750,51 @@ impl App {
         self.scene.guide = g;
     }
 
-    /// The ear or sight-reading drill for this frame: follow the menu, play its sounds and clicks,
-    /// light its keys and keep the best rounds.
+    /// Which drill is on: the menu's, or the daily session's part.
+    fn drill_mode(&self) -> &str {
+        match &self.daily {
+            Some(d) => d.drill().unwrap_or(""),
+            None => &self.panel.drill,
+        }
+    }
+
+    fn drilling(&self) -> bool {
+        self.drill.active() || self.reflex.active() || self.flow.active()
+    }
+
+    /// The drill for this frame: follow the menu, play its sounds and clicks, light its keys, and
+    /// keep the best rounds and what's known.
     fn drill_step(&mut self, now: f64) {
         if self.s.theory.mode != "off" {
             self.panel.drill.clear(); // Scales took over
         }
-        let plan = drills::Plan::new(&self.panel.drill, &self.s.drills);
-        if plan.is_some() && !self.drill.active() && self.player.as_ref().is_some_and(|p| p.playing) {
+        let unix = progress::unix_now();
+        self.daily_step(now, unix);
+        let mode = self.drill_mode().to_string();
+        let in_daily = self.daily.is_some();
+        if !mode.is_empty() && !self.drilling() && self.player.as_ref().is_some_and(|p| p.playing) {
             self.play_pause(); // a drill needs quiet
         }
-        self.drill.set_plan(plan, now);
+        if self.known_rev != Some(self.progress.rev) {
+            self.known_rev = Some(self.progress.rev);
+            self.solid = [false, true].map(|m| reflex::solid_map(&self.progress, m));
+        }
+        // keys that aren't known yet come up more often
+        let weights = |minor: bool| self.solid[minor as usize].map(|x| 1.15 - x);
+        self.drill.weights = weights(self.s.drills.minor);
+        self.flow.weights = weights(self.s.flow.minor);
+        self.drill.endless = in_daily;
+        self.reflex.endless = in_daily;
+        self.drill.set_plan(drills::Plan::new(&mode, &self.s.drills), now);
+        self.reflex.set_plan((mode == "keys").then(|| reflex::Plan::new(&self.s.reflex)), &self.progress, now, unix);
+        self.reflex.tick(now, &self.progress, unix);
+        self.flow.set_cfg((mode == "flow").then(|| self.s.flow.clone()));
+        self.drill_play(now, unix);
         let mut out = Vec::new();
         self.drill.tick(now, &mut out);
+        if let Some((level, bpm)) = self.flow.tick(now, &mut out) {
+            (self.s.flow.level, self.s.flow.bpm) = (level, bpm);
+        }
         for o in out {
             match o {
                 drills::Out::Midi(b) => {
@@ -1767,6 +1820,131 @@ impl App {
         if self.drill.active() {
             self.drill.lights(&mut self.scene.guide);
         }
+        self.reflex.lights(&mut self.scene.guide);
+        // write what's known every few seconds, and at once when practice stops
+        if now - self.progress_saved > 5.0 || mode.is_empty() {
+            self.progress_saved = now;
+            self.progress.save();
+        }
+    }
+
+    /// Test hook: stands in for a player (every sixth answer is wrong).
+    fn drill_play(&mut self, now: f64, unix: u64) {
+        let Some(wait) = self.drill_sim else { return };
+        if self.flow.active() {
+            if self.flow.phase == flow::Phase::Ready && now > 3.0 {
+                self.flow.space(now);
+            }
+            for p in self.flow.due(now) {
+                self.flow.on_press(p, now, 0.0);
+            }
+        }
+        if self.reflex.active() && self.reflex.phase == reflex::Phase::Asking && self.reflex.waiting(now) > wait && now - self.drill_sim_at > wait {
+            self.drill_sim_at = now;
+            let mut keys = self.reflex.answer_keys();
+            if self.reflex.results.len() % 6 == 5 && !self.reflex.shown {
+                keys = vec![keys[0] + 3];
+            }
+            for k in &keys {
+                self.reflex.on_press(*k, now, &mut self.progress, unix);
+            }
+            keys.iter().for_each(|k| self.reflex.on_release(*k));
+        }
+        if self.drill.active() && self.drill.phase == drills::Phase::Asking && now - self.drill_sim_at > wait {
+            self.drill_sim_at = now;
+            for k in self.drill.answer_keys() {
+                self.drill.on_press(k, now, 0.0);
+                self.drill.on_release(k);
+            }
+        }
+    }
+
+    /// The daily session: one drill after the other, on its clock.
+    fn daily_step(&mut self, now: f64, unix: u64) {
+        if self.panel.drill != "daily" {
+            self.daily = None;
+            return;
+        }
+        let minutes = self.s.daily.minutes.clamp(3, 120);
+        if self.daily.as_ref().is_none_or(|d| d.minutes != minutes && d.drill().is_some()) {
+            self.daily = Some(daily::Daily::new(minutes, now));
+        }
+        // the clock waits while you're away; a step ends between questions, not in one
+        let (busy, between) = match self.drill_mode() {
+            "keys" => (self.reflex.active() && self.reflex.waiting(now) < 20.0, self.reflex.phase != reflex::Phase::Asking || self.reflex.waiting(now) > 20.0),
+            "shift" => (self.drill.active() && self.drill.waiting(now) < 60.0, self.drill.phase != drills::Phase::Asking || self.drill.waiting(now) > 60.0),
+            _ => (self.flow.phase == flow::Phase::Playing, true),
+        };
+        if self.daily.as_mut().is_some_and(|d| d.tick(now, busy, between)) {
+            self.progress.finish_daily(unix);
+        }
+    }
+
+    /// A button on a drill's card, or its key.
+    fn drill_act(&mut self, a: drills_ui::DrillAct) {
+        use drills_ui::DrillAct::*;
+        let (now, unix) = (self.now(), progress::unix_now());
+        if a == NextStep {
+            // skipping the last part doesn't count as a finished session
+            if let Some(d) = self.daily.as_mut() {
+                d.next();
+            }
+        } else if self.reflex.active() {
+            match a {
+                Skip => self.reflex.skip(now, &mut self.progress, unix),
+                _ => self.reflex.space(now, &mut self.progress, unix),
+            }
+        } else if self.flow.active() {
+            if a == Space {
+                self.flow.space(now);
+            }
+        } else {
+            match a {
+                Space => self.drill.space(now),
+                Hear => self.drill.hear(now),
+                Show => self.drill.show(),
+                _ => self.drill.skip(now),
+            }
+        }
+    }
+
+    fn reflex_view(&self) -> Option<coach_ui::ReflexView> {
+        let r = &self.reflex;
+        let now = self.now();
+        r.active().then(|| coach_ui::ReflexView {
+            item: r.item,
+            phase: r.phase,
+            results: r.results.clone(),
+            shown: r.shown,
+            wrong: r.wrong.map(|(p, at)| (p, (now - at) as f32)),
+            lit: r.lit,
+            found: r.found.clone(),
+            answer_keys: r.answer_keys(),
+            endless: r.endless,
+        })
+    }
+
+    fn flow_view(&self) -> Option<coach_ui::FlowView> {
+        let f = &self.flow;
+        let c = f.cfg.as_ref()?;
+        let now = self.now();
+        Some(coach_ui::FlowView {
+            phase: f.phase,
+            lines: f.lines.clone(),
+            cur: f.cur,
+            stale: f.stale,
+            tally: f.tally,
+            pos: f.pos(now),
+            cover: [f.cover(0, now), f.cover(1, now)],
+            level: c.level,
+            bpm: c.bpm,
+            vanish: c.vanish >= 0.0,
+        })
+    }
+
+    fn known_view(&self) -> coach_ui::Known {
+        let now = progress::unix_now();
+        coach_ui::Known { solid: self.solid, streak: self.progress.streak_now(now), today: now.saturating_sub(self.progress.last_daily) < 12 * 3600 }
     }
 
     /// What the drill card shows.
@@ -1803,8 +1981,8 @@ impl App {
             Key::Character(c) if c.as_str() == "?" => self.panel.show_keys = !self.panel.show_keys,
             Key::Named(NamedKey::F11) => self.s.display.fullscreen = !self.s.display.fullscreen,
             Key::Named(NamedKey::Enter) if self.mods.alt_key() => self.s.display.fullscreen = !self.s.display.fullscreen,
-            Key::Named(NamedKey::Space) if self.drill.active() => self.handle_action(UiAction::Drill(drills_ui::DrillAct::Space)),
-            Key::Named(NamedKey::Enter) if self.drill.active() => self.handle_action(UiAction::Drill(drills_ui::DrillAct::Skip)),
+            Key::Named(NamedKey::Space) if self.drilling() => self.handle_action(UiAction::Drill(drills_ui::DrillAct::Space)),
+            Key::Named(NamedKey::Enter) if self.drilling() => self.handle_action(UiAction::Drill(drills_ui::DrillAct::Skip)),
             Key::Named(NamedKey::Space) => self.play_pause(),
             Key::Named(NamedKey::F8) => self.take_clip(),
             Key::Named(NamedKey::Enter) if self.learn.as_ref().is_some_and(|l| l.results) => self.review_take(),
@@ -1953,6 +2131,10 @@ impl App {
             keys_bottom,
             theory: self.theory_view(),
             drill: self.drill_view(),
+            reflex: self.reflex_view(),
+            flow: self.flow_view(),
+            daily: self.daily.as_ref().map(|d| coach_ui::DailyView { step: d.step, left: d.left }),
+            known: self.known_view(),
             tutorial: {
                 let sz = window.inner_size();
                 self.tutorial_view(sz.width.max(1) as f32, sz.height.max(1) as f32, self.ui_ctx.pixels_per_point().max(0.1))
@@ -2067,6 +2249,7 @@ impl App {
             }
             if st == 0x80 || (st == 0x90 && ev.bytes[2] == 0) {
                 self.drill.on_release(ev.bytes[1] & 0x7F);
+                self.reflex.on_release(ev.bytes[1] & 0x7F);
                 if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
                     if p.playing {
                         let since = ev.t.saturating_duration_since(prev_start).as_secs_f64();
@@ -2079,6 +2262,8 @@ impl App {
             if (ev.bytes[0] & 0xF0) == 0x90 && ev.bytes[2] > 0 {
                 self.trainer.on_press(ev.bytes[1] & 0x7F, t);
                 self.drill.on_press(ev.bytes[1] & 0x7F, t, self.s.learn.offset_ms as f64 / 1000.0);
+                self.reflex.on_press(ev.bytes[1] & 0x7F, t, &mut self.progress, progress::unix_now());
+                self.flow.on_press(ev.bytes[1] & 0x7F, t, self.s.learn.offset_ms as f64 / 1000.0);
             }
             if (ev.bytes[0] & 0xF0) == 0x90 && ev.bytes[2] > 0 {
                 if let (Some(l), Some(p)) = (self.learn.as_mut(), self.player.as_ref()) {
@@ -2569,22 +2754,64 @@ impl App {
         true
     }
 
-    /// The piano key that pauses (one press) and rewinds (two quick ones), while a video is open.
-    fn tutorial_piano_key(&mut self) {
-        let c = &self.s.tutorial;
-        piano_key::CATCHER.watch((c.piano_key_on && self.tutorial.is_some()).then_some(c.piano_key));
+    /// The piano key that pauses (one press) and rewinds (two quick ones) the video or song.
+    fn piano_key_frame(&mut self) {
+        let key = self.piano_key_now();
+        piano_key::CATCHER.watch(key);
         for at in piano_key::CATCHER.take() {
-            let Some(t) = self.tutorial.as_mut() else { return };
-            match self.tutorial_taps.press(at, t.pos(), t.playing) {
-                piano_key::Act::PlayPause => self.tutorial_play_pause(),
-                piano_key::Act::Rewind { to, play } => {
-                    t.seek(to, true);
-                    t.set_playing(play);
-                    log!("Tutorial back to {to:.2}");
-                    self.flash(format!("Back to {}", ui::mmss(to)));
+            if let Some(t) = self.tutorial.as_mut() {
+                match self.piano_taps.press(at, t.pos(), 0.0, t.playing) {
+                    piano_key::Act::PlayPause => self.tutorial_play_pause(),
+                    piano_key::Act::Rewind { to, play } => {
+                        t.seek(to, true);
+                        t.set_playing(play);
+                        self.flash(format!("Back to {}", ui::mmss(to)));
+                    }
+                }
+            } else if let Some(p) = self.player.as_ref() {
+                let first = -self.s.playback.lead_in;
+                match self.piano_taps.press(at, p.pos, first, p.playing) {
+                    piano_key::Act::PlayPause => self.play_pause(),
+                    piano_key::Act::Rewind { to, play } => {
+                        self.seek_to(to);
+                        if let Some(p) = self.player.as_mut() {
+                            p.playing = play;
+                        }
+                        self.flash(format!("Back to {}", ui::mmss(to.max(0.0))));
+                    }
                 }
             }
         }
+    }
+
+    /// Which piano key that is right now: none unless it's turned on and there is something to pause.
+    fn piano_key_now(&mut self) -> Option<u8> {
+        let c = &self.s.tutorial;
+        if !c.piano_key_on {
+            self.piano_key_said = None;
+            return None;
+        }
+        if self.tutorial.is_some() {
+            return Some(c.piano_key);
+        }
+        // drills need every key, and in a shared song only the host's play and pause count
+        let guest = matches!(self.tv.role, net::Role::Joined) && self.together_song.is_some();
+        let p = self.player.as_ref().filter(|_| !self.drilling() && !guest)?;
+        let key = piano_key::for_song(c.piano_key, self.s.layout.last_key, |k| p.plays(k));
+        // say so once per song when it isn't the usual key
+        let now = (p.song.name.clone(), key);
+        if self.piano_key_said.as_ref() != Some(&now) {
+            let usual = c.piano_key;
+            self.piano_key_said = Some(now);
+            if key != Some(usual) {
+                let usual = ui::note_name(usual);
+                self.flash(match key {
+                    Some(k) => format!("This song plays {usual}, so {} pauses and rewinds it", ui::note_name(k)),
+                    None => format!("This song plays {usual}, so it can't pause this one"),
+                });
+            }
+        }
+        key
     }
 
     /// Each frame: sound, keyboard finding, the loop, and the picture lined up with the keys.
@@ -2595,7 +2822,7 @@ impl App {
                 self.open_tutorial(&p);
             }
         }
-        self.tutorial_piano_key();
+        self.piano_key_frame();
         let rate = self.audio.sample_rate();
         let running = self.audio.running();
         let Some(t) = self.tutorial.as_mut() else { return };
@@ -2876,6 +3103,7 @@ impl ApplicationHandler for App {
         // say goodbye so the others release your notes at once
         self.net.leave();
         std::thread::sleep(Duration::from_millis(60));
+        self.progress.save();
         if self.s != self.saved {
             let _ = self.mgr.save_config(&self.s);
         }
@@ -2924,6 +3152,10 @@ fn main() {
         app.net.join(&t.last_address, &t.name, net::parse_color(&t.color));
         app.panel.set_tab("play");
         app.panel.open = true;
+    }
+    // test hook: PV_TEST_DRILL=keys starts a drill
+    if let Ok(d) = std::env::var("PV_TEST_DRILL") {
+        app.panel.drill = d;
     }
     if demo {
         app.demo = Some(Demo { next: 0.5, step: 0, offs: Vec::new() });
